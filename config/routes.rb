@@ -76,6 +76,27 @@ Lakeraven::EHR::Engine.routes.draw do
     constraints: { dfn: /\d+/ }
 
   # Vitals on an open visit (rpms-ux S-TRI-02). RPMS checks and files them.
+  # The vaccines a patient is due for, from RPMS's immunization forecast
+  # (#865). Read only.
+  get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
+    constraints: { dfn: /\d+/ }
+
+  # Find a diagnosis by its clinical term, from RPMS's SNOMED CT (BSTS).
+  # Terminology is not patient data, so it is not under a patient.
+  get "diagnosis_search", to: "diagnosis_searches#show", as: :diagnosis_search
+  get "diagnosis_search/concepts/:dts_id", to: "diagnosis_searches#concept", as: :diagnosis_concept,
+    constraints: { dts_id: /\d+/ }
+
+  # The diagnosis found, added to the patient's problem list and, when it is
+  # why the patient came, as today's purpose of visit (rpms-ux S-VIS-02.2,
+  # S-VIS-02.3). RPMS files both; show reads back what it stored.
+  get  "patients/:dfn/problems/new", to: "problems#new", as: :new_patient_problem,
+    constraints: { dfn: /\d+/ }
+  post "patients/:dfn/problems", to: "problems#create", as: :patient_problems,
+    constraints: { dfn: /\d+/ }
+  get  "patients/:dfn/problems/:id", to: "problems#show", as: :patient_problem,
+    constraints: { dfn: /\d+/, id: /\d+/ }
+
   get  "patients/:dfn/vitals/new", to: "vitals#new", as: :new_patient_vitals, constraints: { dfn: /\d+/ }
   post "patients/:dfn/vitals", to: "vitals#create", as: :patient_vitals, constraints: { dfn: /\d+/ }
 
@@ -331,6 +352,10 @@ Lakeraven::EHR::Engine.routes.draw do
     post "access_types", to: "access_types#create"
     get "access_types/:id/edit", to: "access_types#edit", as: :edit_access_type, constraints: { id: /\d+/ }
     post "access_types/:id", to: "access_types#update", as: :access_type, constraints: { id: /\d+/ }
+    # Site-wide holidays (S-SCH-19, SDZSUP).
+    get "holidays", to: "holidays#index", as: :holidays
+    post "holidays", to: "holidays#create"
+    post "holidays/:date/remove", to: "holidays#remove", as: :remove_holiday, constraints: { date: /\d{4}-\d{2}-\d{2}/ }
     get "resource_groups", to: "resource_groups#index", as: :resource_groups
     get "resource_groups/new", to: "resource_groups#new", as: :new_resource_group
     post "resource_groups", to: "resource_groups#create"

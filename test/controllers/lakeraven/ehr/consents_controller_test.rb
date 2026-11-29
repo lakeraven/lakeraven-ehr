@@ -14,7 +14,7 @@ module Lakeraven
         ActionController::Base.allow_forgery_protection = true
         Lakeraven::EHR::AuditEvent.delete_all
         @demo_original_client = RpmsRpc.configuration.client
-        RpmsRpc.mock! { |m| LakeravenDemoSeeds.seed(m) }
+        RpmsStandIn.install! { |rpms| LakeravenDemoSeeds.seed(rpms) }
         sign_in_clinician!(scopes: WRITE_SCOPES)
         open_patient_context!(DFN)
         install_consent_templates!
@@ -182,6 +182,27 @@ module Lakeraven
 
         post_handover
         assert_response :forbidden
+      end
+
+      test "a patient-scoped token bound to another patient cannot read this one's consents" do
+        SignedConsent.create!(
+          patient_dfn: DFN,
+          consent_template: ConsentTemplate.current(TEMPLATE_BH),
+          template_key: TEMPLATE_BH,
+          template_version: 1,
+          template_body_digest: body_digest(ConsentTemplate.current(TEMPLATE_BH).body),
+          signature_png: TINY_PNG,
+          signed_at: Time.zone.now,
+          witness_duz: DUZ,
+          kind: "signature",
+          recorded_by_duz: DUZ
+        )
+        other = clinician_token(scopes: "patient/Consent.read", app_name: "smart-patient-app", duz: OTHER_DFN)
+
+        get BASE, headers: bearer_headers(other)
+
+        assert_response :forbidden
+        assert_equal "Forbidden: Patient context mismatch", response.body
       end
 
       test "GET index is audited as a read of the patient chart consents" do
