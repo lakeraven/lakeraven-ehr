@@ -22,7 +22,7 @@ module Lakeraven
       setup do
         enable_forgery_protection!
         @original_client = RpmsRpc.configuration.client
-        RpmsRpc.mock! { |m| LakeravenDemoSeeds.seed(m) }
+        RpmsStandIn.install! { |rpms| LakeravenDemoSeeds.seed(rpms) }
       end
 
       teardown do
@@ -88,6 +88,19 @@ module Lakeraven
           calls = post_chief_complaint(visit_ien: "501", chief_complaint: "Cough")
           assert_response :forbidden, keys.inspect
           assert_empty calls
+        end
+      end
+
+      # VisitCharting's gate, so every form that charts on a visit is walked.
+      test "a patient-scoped token bound to another patient cannot open charting on this one's visits" do
+        sign_in_as(MEDICAL_ASSISTANT)
+        other = clinician_token(scopes: "patient/*.read", app_name: "smart-patient-app", duz: "2")
+
+        %w[chief_complaints vitals allergy_reviews problems].each do |form|
+          with_visits([ OPEN ]) { get "#{MOUNT}/patients/#{DFN}/#{form}/new", headers: bearer_headers(other) }
+
+          assert_response :forbidden, form
+          assert_equal "Forbidden: Patient context mismatch", response.body, form
         end
       end
 
