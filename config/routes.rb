@@ -56,6 +56,50 @@ Lakeraven::EHR::Engine.routes.draw do
   post "patients/:dfn/allergies/no_known_allergies", to: "allergies#no_known_allergies",
     as: :patient_no_known_allergies, constraints: { dfn: /\d+/ }
 
+  # A progress note written and signed from the chart (#1001). The note is
+  # created, written and signed by the POST only.
+  get  "patients/:dfn/notes/new", to: "progress_notes#new", as: :new_patient_progress_note,
+    constraints: { dfn: /\d+/ }
+  post "patients/:dfn/notes", to: "progress_notes#create", as: :patient_progress_notes,
+    constraints: { dfn: /\d+/ }
+
+  # The chief complaint on an open visit (rpms-ux S-TRI-07.1). RPMS files it.
+  get  "patients/:dfn/chief_complaints/new", to: "chief_complaints#new", as: :new_patient_chief_complaint,
+    constraints: { dfn: /\d+/ }
+  post "patients/:dfn/chief_complaints", to: "chief_complaints#create", as: :patient_chief_complaints,
+    constraints: { dfn: /\d+/ }
+
+  # That the allergies were reviewed on an open visit (rpms-ux S-TRI-04.1). RPMS files it.
+  get  "patients/:dfn/allergy_reviews/new", to: "allergy_reviews#new", as: :new_patient_allergy_review,
+    constraints: { dfn: /\d+/ }
+  post "patients/:dfn/allergy_reviews", to: "allergy_reviews#create", as: :patient_allergy_reviews,
+    constraints: { dfn: /\d+/ }
+
+  # Vitals on an open visit (rpms-ux S-TRI-02). RPMS checks and files them.
+  # The vaccines a patient is due for, from RPMS's immunization forecast
+  # (#865). Read only.
+  get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
+    constraints: { dfn: /\d+/ }
+
+  # Find a diagnosis by its clinical term, from RPMS's SNOMED CT (BSTS).
+  # Terminology is not patient data, so it is not under a patient.
+  get "diagnosis_search", to: "diagnosis_searches#show", as: :diagnosis_search
+  get "diagnosis_search/concepts/:dts_id", to: "diagnosis_searches#concept", as: :diagnosis_concept,
+    constraints: { dts_id: /\d+/ }
+
+  # The diagnosis found, added to the patient's problem list and, when it is
+  # why the patient came, as today's purpose of visit (rpms-ux S-VIS-02.2,
+  # S-VIS-02.3). RPMS files both; show reads back what it stored.
+  get  "patients/:dfn/problems/new", to: "problems#new", as: :new_patient_problem,
+    constraints: { dfn: /\d+/ }
+  post "patients/:dfn/problems", to: "problems#create", as: :patient_problems,
+    constraints: { dfn: /\d+/ }
+  get  "patients/:dfn/problems/:id", to: "problems#show", as: :patient_problem,
+    constraints: { dfn: /\d+/, id: /\d+/ }
+
+  get  "patients/:dfn/vitals/new", to: "vitals#new", as: :new_patient_vitals, constraints: { dfn: /\d+/ }
+  post "patients/:dfn/vitals", to: "vitals#create", as: :patient_vitals, constraints: { dfn: /\d+/ }
+
   # In-clinic consent (#793). A signature is immutable, so there is no
   # update or delete route. Revocation is a new row. `new` and `handover`
   # are declared before any `:id` segment.
@@ -80,27 +124,35 @@ Lakeraven::EHR::Engine.routes.draw do
   # Doorkeeper models (Application, AccessToken) are used directly;
   # routes are NOT mounted here because the engine provides its own
   # BackendServicesController for OAuth token issuance.
-  # No create: registration is AG's, on the front desk's screens (#542).
-  resources :patients, path: "Patient", only: %i[index show], param: :dfn
-  resources :practitioners, path: "Practitioner", only: %i[index show], param: :ien
-  resources :allergy_intolerances, path: "AllergyIntolerance", only: %i[index show]
-  resources :conditions, path: "Condition", only: %i[index show]
-  resources :medication_requests, path: "MedicationRequest", only: %i[index show]
-  resources :observations, path: "Observation", only: %i[index show]
-  resources :encounters, path: "Encounter", only: %i[index show]
-  resources :organizations, path: "Organization", only: %i[show], param: :ien
-  resources :locations, path: "Location", only: %i[index show], param: :ien
-  resources :service_requests, path: "ServiceRequest", only: %i[index show]
-  resources :immunizations, path: "Immunization", only: %i[index show]
-  resources :procedures, path: "Procedure", only: %i[index show]
-  resources :coverage_eligibility_requests, path: "CoverageEligibilityRequest", only: %i[create]
-  resources :measures, path: "Measure", only: %i[index]
-  resources :measure_reports, path: "MeasureReport", only: %i[index]
-  resources :audit_events, path: "AuditEvent", only: %i[index show]
-  resources :value_sets, path: "ValueSet", only: %i[index show] do
-    member do
-      get "$expand", action: :expand
+  # The FHIR resource API is the :fhir_api disclosure surface (#970): these
+  # routes are not recognised until the host opens it by name, and each
+  # controller refuses a bare 404 on its own for a route drawn around this.
+  constraints Lakeraven::EHR::DisclosureSurfaces::RouteConstraint.new(:fhir_api) do
+    # No create: registration is AG's, on the front desk's screens (#542).
+    resources :patients, path: "Patient", only: %i[index show], param: :dfn
+    resources :practitioners, path: "Practitioner", only: %i[index show], param: :ien
+    resources :allergy_intolerances, path: "AllergyIntolerance", only: %i[index show]
+    resources :conditions, path: "Condition", only: %i[index show]
+    resources :medication_requests, path: "MedicationRequest", only: %i[index show]
+    resources :observations, path: "Observation", only: %i[index show]
+    resources :encounters, path: "Encounter", only: %i[index show]
+    resources :organizations, path: "Organization", only: %i[show], param: :ien
+    resources :locations, path: "Location", only: %i[index show], param: :ien
+    resources :service_requests, path: "ServiceRequest", only: %i[index show]
+    resources :immunizations, path: "Immunization", only: %i[index show]
+    resources :procedures, path: "Procedure", only: %i[index show]
+    resources :coverage_eligibility_requests, path: "CoverageEligibilityRequest", only: %i[create]
+    resources :measures, path: "Measure", only: %i[index]
+    resources :measure_reports, path: "MeasureReport", only: %i[index]
+    resources :audit_events, path: "AuditEvent", only: %i[index show]
+    resources :value_sets, path: "ValueSet", only: %i[index show] do
+      member do
+        get "$expand", action: :expand
+      end
     end
+
+    # Measure $import
+    post "Measure/$import", to: "measures#import"
   end
 
   # Transitions of Care — ONC §170.315(b)(1)
@@ -116,32 +168,36 @@ Lakeraven::EHR::Engine.routes.draw do
       format: false, file_name: %r{[^/]+}
   end
 
-  # SMART discovery + EHR Launch. smart/launch is the EHR side: a signed-in
-  # user opens a patient in a registered app, which is sent to the app's
-  # launch URI with `iss` and `launch` (#839). smart/style is the
-  # smart_style_url a launched token response names.
+  # SMART discovery. smart/style is the smart_style_url a launched token
+  # response names. Both are metadata and stay open.
   get ".well-known/smart-configuration", to: "smart_configuration#show"
-  get "smart/launch", to: "smart_launch#show", as: :smart_launch
-  post "smart/launch", to: "smart_launch#create"
   get "smart/style", to: "smart_styles#show", as: :smart_style, defaults: { format: :json }
 
-  # SMART App Launch authorization code flow (#839). The user signs in with
-  # their own RPMS codes and approves; GET and POST are both served.
-  get "oauth/authorize", to: "smart_authorizations#new", as: :smart_authorization
-  post "oauth/authorize", to: "smart_authorizations#new"
-  get "oauth/authorize/approval", to: "smart_authorizations#show", as: :smart_authorization_approval
-  post "oauth/authorize/approval", to: "smart_authorizations#decide"
-  get "oauth/authorize/patient", to: "smart_authorizations#patient", as: :smart_authorization_patient
-  post "oauth/authorize/patient", to: "smart_authorizations#choose_patient"
+  # SMART EHR Launch and the authorization code flow (#839) hand an app a
+  # patient's token, so they are the :fhir_api surface too (#970). smart/launch
+  # is the EHR side: a signed-in user opens a patient in a registered app,
+  # which is sent to the app's launch URI with `iss` and `launch`. The user
+  # signs in with their own RPMS codes and approves; GET and POST are served.
+  constraints Lakeraven::EHR::DisclosureSurfaces::RouteConstraint.new(:fhir_api) do
+    get "smart/launch", to: "smart_launch#show", as: :smart_launch
+    post "smart/launch", to: "smart_launch#create"
+    get "oauth/authorize", to: "smart_authorizations#new", as: :smart_authorization
+    post "oauth/authorize", to: "smart_authorizations#new"
+    get "oauth/authorize/approval", to: "smart_authorizations#show", as: :smart_authorization_approval
+    post "oauth/authorize/approval", to: "smart_authorizations#decide"
+    get "oauth/authorize/patient", to: "smart_authorizations#patient", as: :smart_authorization_patient
+    post "oauth/authorize/patient", to: "smart_authorizations#choose_patient"
+  end
 
-  # One token endpoint, two grants: the authorization code from a launch, and
-  # Backend Services client_credentials (JWT auth) for everything else.
-  post "oauth/token", to: "smart_tokens#create",
-    constraints: ->(req) { req.request_parameters["grant_type"] == "authorization_code" }
-  post "oauth/token", to: "backend_services#token"
-
-  # Measure $import
-  post "Measure/$import", to: "measures#import"
+  # One token endpoint, two grants: the authorization code from a launch
+  # (fhir_api), and Backend Services client_credentials (JWT auth), which
+  # stays open: bulk export depends on it. The backend route never takes an
+  # authorization code, so with fhir_api closed one falls through to a 404.
+  authorization_code = ->(req) { req.request_parameters["grant_type"] == "authorization_code" }
+  constraints Lakeraven::EHR::DisclosureSurfaces::RouteConstraint.new(:fhir_api) do
+    post "oauth/token", to: "smart_tokens#create", constraints: authorization_code
+  end
+  post "oauth/token", to: "backend_services#token", constraints: ->(req) { !authorization_code.call(req) }
 
   # Web UI — login, dashboard (accessibility / ops surface)
   get "login" => "sessions#new", as: :login
@@ -223,6 +279,12 @@ Lakeraven::EHR::Engine.routes.draw do
       get "eligibility_modifiers", to: "eligibility_modifiers#index", as: :patient_eligibility_modifiers
       post "eligibility_modifiers", to: "eligibility_modifiers#create"
       post "eligibility_modifiers/:ien/remove", to: "eligibility_modifiers#destroy", as: :remove_patient_eligibility_modifier, constraints: { ien: /\d+/ }
+      # The patient's advance directives (S-REG-17): ADVANCE DIRECTIVE (9000040).
+      get "advance_directives", to: "advance_directives#index", as: :patient_advance_directives
+      post "advance_directives", to: "advance_directives#create"
+      get "advance_directives/:ien/edit", to: "advance_directives#edit", as: :edit_patient_advance_directive, constraints: { ien: /\d+/ }
+      post "advance_directives/:ien", to: "advance_directives#update", as: :patient_advance_directive, constraints: { ien: /\d+/ }
+      post "advance_directives/:ien/remove", to: "advance_directives#destroy", as: :remove_patient_advance_directive, constraints: { ien: /\d+/ }
       get "other_names", to: "other_names#index", as: :patient_other_names
       post "other_names", to: "other_names#create"
       post "other_names/:ien/remove", to: "other_names#destroy", as: :remove_patient_other_name, constraints: { ien: /\d+/ }
@@ -290,6 +352,10 @@ Lakeraven::EHR::Engine.routes.draw do
     post "access_types", to: "access_types#create"
     get "access_types/:id/edit", to: "access_types#edit", as: :edit_access_type, constraints: { id: /\d+/ }
     post "access_types/:id", to: "access_types#update", as: :access_type, constraints: { id: /\d+/ }
+    # Site-wide holidays (S-SCH-19, SDZSUP).
+    get "holidays", to: "holidays#index", as: :holidays
+    post "holidays", to: "holidays#create"
+    post "holidays/:date/remove", to: "holidays#remove", as: :remove_holiday, constraints: { date: /\d{4}-\d{2}-\d{2}/ }
     get "resource_groups", to: "resource_groups#index", as: :resource_groups
     get "resource_groups/new", to: "resource_groups#new", as: :new_resource_group
     post "resource_groups", to: "resource_groups#create"

@@ -7,8 +7,8 @@ require_relative "../dummy/lib/lakeraven_demo_seeds"
 #
 # Exercises the content-negotiated /patients/:dfn endpoint against the test/dummy
 # host with the shared synthetic seed set — the SAME data the SPIKE dev
-# initializer loads. Installs a fully-seeded mock for the test and restores
-# the suite-wide shared mock afterward so global state stays clean.
+# initializer loads. Installs a stand-in holding the demo panel for the test
+# and restores the suite-wide client afterward so global state stays clean.
 #
 # Auth is enforced for BOTH representations (HTML + FHIR JSON): SMART bearer
 # token (Doorkeeper), per-resource read scope, and patient-context binding.
@@ -17,7 +17,7 @@ class DemoPatientChartTest < ActionDispatch::IntegrationTest
 
   setup do
     @original_client = RpmsRpc.configuration.client
-    RpmsRpc.mock! { |m| LakeravenDemoSeeds.seed(m) }
+    RpmsStandIn.install! { |rpms| LakeravenDemoSeeds.seed(rpms) }
     setup_smart_auth(scopes: "system/*.read") # @headers => full read token
   end
 
@@ -68,45 +68,45 @@ class DemoPatientChartTest < ActionDispatch::IntegrationTest
   # "Unknown" on every row (#628). The discontinued order's stop date is
   # still in the future.
   test "HTML chart shows each medication's RPMS order status" do
-    future = RpmsRpc::FilemanDateParser.format_date(Date.current + 365)
-    RpmsRpc.client.seed_text(:medication_active, "1", <<~WIRE)
-      ~OP^1R;O^Lisinopril 10mg^^3271231^3^^^120001^ACTIVE
-      \\ Sig: TAKE 1 TABLET BY MOUTH DAILY
-      ~OP^2R;O^Metformin 500mg^^#{future}^2^^^120002^DISCONTINUED
-      \\ Sig: TAKE 1 TABLET BY MOUTH TWICE A DAY
-    WIRE
+    RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, "1", with: [
+      { order_id: "1R;O", type: "OP", name: "Lisinopril 10mg", status: "ACTIVE", stop_date: Date.new(2027, 12, 31),
+        instructions: [ "Sig: TAKE 1 TABLET BY MOUTH DAILY" ], comments: [] },
+      { order_id: "2R;O", type: "OP", name: "Metformin 500mg", status: "DISCONTINUED", stop_date: Date.current + 365,
+        instructions: [ "Sig: TAKE 1 TABLET BY MOUTH TWICE A DAY" ], comments: [] }
+    ])
 
     get "/patients/1", headers: @headers
 
     assert_response :ok
     rows = css_select("tr").to_h do |tr|
       cells = tr.css("td")
-      [ cells.first&.text&.strip, cells.last&.css("span.badge")&.text&.strip ]
+      [ cells.first&.text&.strip, cells.last&.css("[data-status-badge]")&.text&.strip ]
     end
-    assert_equal "active", rows["Lisinopril 10mg"]
-    assert_equal "stopped", rows["Metformin 500mg"]
+    assert_equal "Active", rows["Lisinopril 10mg"]
+    assert_equal "Stopped", rows["Metformin 500mg"]
   end
 
-  test "HTML chart badges each screening with a class built from the WHOLE band" do
+  ENGINE_CSS = Lakeraven::EHR::Engine.root.join("app/assets/tailwind/lakeraven_ehr/engine.css")
+
+  test "HTML chart badges each screening by the WHOLE band" do
     seed_screening(band: "moderately severe", total: 18)
     get "/patients/1", headers: @headers
 
     assert_response :ok
-    assert_select "span.badge.sev-moderately-severe", text: "moderately severe"
+    assert_select "[data-status-badge='moderately severe'].status-badge--moderately-severe", text: "Moderately severe"
     # Regression: the class came from the band's first word, so this badge
-    # rendered as `sev-moderately` — matching no rule in the stylesheet.
-    assert_select "span.badge.sev-moderately", false
-    assert_no_match(/sev-moderately"/, response.body)
+    # took the colour of a neighbouring band.
+    assert_select "[data-status-badge].status-badge--moderate", false
     # Whatever class is emitted must have a rule behind it.
-    assert_includes response.body, ".badge.sev-moderately-severe{"
+    assert_includes File.read(ENGINE_CSS), "@utility status-badge--moderately-severe {"
   end
 
   test "HTML chart badges a single-word band unchanged" do
     seed_screening(band: "minimal", total: 2)
     get "/patients/1", headers: @headers
 
-    assert_select "span.badge.sev-minimal", text: "minimal"
-    assert_includes response.body, ".badge.sev-minimal{"
+    assert_select "[data-status-badge='minimal'].status-badge--minimal", text: "Minimal"
+    assert_includes File.read(ENGINE_CSS), "@utility status-badge--minimal {"
   end
 
   # -- FHIR JSON representation (authenticated) --------------------------------
