@@ -5,12 +5,20 @@ module Lakeraven
     module FHIR
       # US Core race and ethnicity for one Patient serialization.
       #
-      # PatientProfileGateway.race_ethnicity is read once, and only when the
-      # patient has a DFN. OMB and null-flavor codes become ombCategory, other
-      # CDC codes in the matching hierarchy become detailed, and everything
-      # else is text. Other Race (2131-1) is never a code. A failed or unusable
-      # read keeps the legacy Patient#race scalar and the text-only ethnicity
-      # extension, and records no collection method.
+      # Patient#race_ethnicity_on_file performs the gateway read, once per
+      # Patient. A positive Integer DFN is required; a digit String with no
+      # leading zero is accepted when that is the value that arrives. OMB
+      # codes become ombCategory. Ethnicity keeps at most one: two distinct
+      # candidates (OMB codes or null flavors) drop every ombCategory, and
+      # detailed codes stay. A null flavor is an ombCategory only when no
+      # OMB or detailed code is sent and only one distinct null flavor is
+      # on file. Other CDC codes in the matching hierarchy become detailed.
+      # A CDC code needs /\A\d{4}-\d\z/ and a LOINC mod-10 check digit.
+      # Other Race (2131-1) and the abstract roots are never codes. A row
+      # with neither a usable name nor a sendable code is ignored. A failed
+      # or skipped read keeps the legacy race scalar and the text-only
+      # ethnicity extension. A successful read with no ethnicity rows says
+      # "Not recorded".
       class PatientRaceEthnicity
         RACE_URL = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race"
         ETHNICITY_URL = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity"
@@ -39,8 +47,54 @@ module Lakeraven
         NULL_FLAVORS = %w[UNK ASKU].freeze
         CDC_CODE = /\A\d{4}-\d\z/
 
-        def initialize(patient)
+        class << self
+          # The reply Hash, or nil when there is no read, the read fails, or
+          # the reply is unusable. The caller caches nil.
+          def read(patient)
+            dfn = readable_dfn(patient.dfn)
+            return unless dfn
+
+            accept(PatientProfileGateway.race_ethnicity(dfn))
+          rescue ::RpmsRpc::Error, IOError, SystemCallError => error
+            warn_read(error.class.name)
+          end
+
+          private
+
+          # A positive Integer, or a digit String with no leading zero.
+          # Anything else is not a DFN and is not logged.
+          def readable_dfn(value)
+            case value
+            when Integer then value if value.positive?
+            when String then value.to_i if value.match?(/\A[1-9]\d*\z/)
+            end
+          end
+
+          def accept(reply)
+            return warn_read("malformed reply") unless usable_reply?(reply)
+
+            { races: reply[:races], ethnicities: reply[:ethnicities] }
+          end
+
+          def usable_reply?(reply)
+            reply.is_a?(Hash) && row_list?(reply[:races]) && row_list?(reply[:ethnicities])
+          end
+
+          def row_list?(rows)
+            rows.is_a?(Array) && rows.all? { |row| row.is_a?(Hash) }
+          end
+
+          # The class name, or "malformed reply". Never the message, the DFN,
+          # or the patient's name.
+          def warn_read(kind)
+            Rails.logger.warn("PatientSerializer: race and ethnicity read failed (#{kind}); sending legacy race")
+            nil
+          end
+        end
+
+        def initialize(patient, read: true)
           @p = patient
+          @read = read
         end
 
         def extensions
@@ -50,82 +104,76 @@ module Lakeraven
         private
 
         def race_extension
-          return legacy_race if described(:race).empty?
+          items = items_for(:race)
+          return legacy_race if items.empty?
 
-          coded_extension(RACE_URL, :race)
+          coded_extension(RACE_URL, items)
         end
 
         def ethnicity_extension
-          return legacy_ethnicity if described(:ethnicity).empty?
+          return legacy_ethnicity unless read_succeeded?
 
-          coded_extension(ETHNICITY_URL, :ethnicity)
+          items = items_for(:ethnicity)
+          return not_recorded_ethnicity if items.empty?
+
+          coded_extension(ETHNICITY_URL, items)
         end
 
         def collection_extensions
-          return [] unless profile
+          return [] unless read_succeeded?
 
-          collection_rows(:race, "race") + collection_rows(:ethnicity, "ethnicity")
+          collections_for(:race, "race") + collections_for(:ethnicity, "ethnicity")
         end
 
-        # Once per serialization. A missing DFN is not a failed read.
-        def profile
-          return @profile if @profile_loaded
+        # Nil when this serialization must not read, and when the read found
+        # nothing usable. A Hash is a successful read, including empty lists.
+        def on_file
+          return @on_file if defined?(@on_file)
 
-          @profile_loaded = true
-          @profile = read_profile
+          @on_file = @read ? @p.race_ethnicity_on_file : nil
         end
 
-        # RpmsRpc::Error, IOError, and SystemCallError are the gateway's own
-        # convention. StandardError stays unrescued.
-        def read_profile
-          return unless @p.dfn.present?
-
-          accept_reply(PatientProfileGateway.race_ethnicity(@p.dfn))
-        rescue ::RpmsRpc::Error, IOError, SystemCallError => error
-          failed_read(error.class.name)
+        def read_succeeded?
+          @read && on_file.is_a?(Hash)
         end
 
-        def accept_reply(reply)
-          return failed_read("malformed reply") unless usable_reply?(reply)
-
-          { races: reply[:races], ethnicities: reply[:ethnicities] }
+        def items_for(kind)
+          @items ||= {}
+          @items[kind] ||= build_items(kind)
         end
 
-        def usable_reply?(reply)
-          return false unless reply.is_a?(Hash)
-
-          races = reply[:races]
-          ethnicities = reply[:ethnicities]
-          races.is_a?(Array) && ethnicities.is_a?(Array) && (races + ethnicities).all? { |row| row.is_a?(Hash) }
-        end
-
-        # The class (or a fixed label), never the message, the DFN, or the name.
-        def failed_read(kind)
-          Rails.logger.warn("PatientSerializer: race and ethnicity read failed (#{kind}); sending legacy race")
-          nil
+        def build_items(kind)
+          items = rows_for(kind).filter_map { |row| describe_row(row, kind) }
+          apply_plan!(items, send_plan(kind, items))
+          items
         end
 
         def rows_for(kind)
-          data = profile
+          data = on_file
           return [] unless data
 
           kind == :race ? data[:races] : data[:ethnicities]
         end
 
-        def described(kind)
-          @described ||= {}
-          @described[kind] ||= rows_for(kind).map { |row| describe(row, kind) }
-        end
-
-        def describe(row, kind)
+        def describe_row(row, kind)
+          name = usable_text(row[:name])
           code = hl7_code(row)
           slot = category(code, kind)
-          {
-            name: row[:name],
-            slot: slot,
-            coding: coding_for(code, kind, slot),
-            method_name: collected_method(row)
-          }
+          coding = coding_for(code, kind, slot)
+          return unless name || coding
+
+          row_facts(name || code_label(coding, code), coding, slot, usable_text(row[:method_name]))
+        end
+
+        def row_facts(text, coding, slot, method)
+          { text: text, coding: coding, slot: slot, method_name: method }
+        end
+
+        def usable_text(value)
+          return unless value.is_a?(String)
+
+          text = value.strip
+          text unless text.empty?
         end
 
         def hl7_code(row)
@@ -133,79 +181,40 @@ module Lakeraven
           value.is_a?(String) ? value.strip : ""
         end
 
-        def collected_method(row)
-          value = row[:method_name]
-          return unless value.is_a?(String)
-
-          text = value.strip
-          text.empty? ? nil : text
-        end
-
-        def coded_extension(url, kind)
-          items = described(kind)
-          {
-            url: url,
-            extension: code_subs(items, :omb) + code_subs(items, :detailed) + [ text_sub(items) ]
-          }
-        end
-
-        def code_subs(items, slot)
-          url = slot == :omb ? "ombCategory" : "detailed"
-          seen = {}
-          items.filter_map do |item|
-            next unless item[:slot] == slot
-
-            code = item[:coding][:code]
-            next if seen[code]
-
-            seen[code] = true
-            { url: url, valueCoding: item[:coding] }
-          end
-        end
-
-        def text_sub(items)
-          names = items.filter_map { |item| item[:name].presence if item[:name].is_a?(String) }
-          { url: "text", valueString: names.uniq.join(", ") }
-        end
-
-        def collection_rows(kind, label)
-          described(kind).filter_map do |item|
-            next unless item[:method_name]
-
-            { url: COLLECTION_URL, extension: collection_subs(label, item) }
-          end
-        end
-
-        def collection_subs(label, item)
-          [
-            { url: "kind", valueCode: label },
-            value_extension(item),
-            { url: "method", valueString: item[:method_name] }
-          ]
-        end
-
-        def value_extension(item)
-          ext = { url: "value" }
-          if item[:coding]
-            ext[:valueCoding] = item[:coding]
-          else
-            ext[:valueString] = item[:name]
-          end
-          ext
-        end
-
-        # :omb, :detailed, or :text. Null flavors are ombCategory on either kind.
+        # :omb, :detailed, :null, or :text. Null flavors are decided later.
         def category(code, kind)
-          return :omb if NULL_FLAVORS.include?(code)
-          return :text if code.empty? || code == OTHER_RACE || !code.match?(CDC_CODE)
-          return :text unless in_hierarchy?(code, kind)
-          return :text if ABSTRACT_ROOTS.include?(code)
-          return :omb if omb_code?(code, kind)
+          return :null if NULL_FLAVORS.include?(code)
+          return :text unless cdc_code?(code, kind)
 
-          :detailed
+          omb_code?(code, kind) ? :omb : :detailed
         end
 
-        def in_hierarchy?(code, kind)
+        def cdc_code?(code, kind)
+          code.match?(CDC_CODE) && check_digit?(code) && placed_code?(code, kind)
+        end
+
+        # LOINC mod-10 over the four base digits: from the right, double the
+        # rightmost and every second digit leftward, subtract 9 from a product
+        # over 9, and the check digit is (10 - sum % 10) % 10.
+        def check_digit?(code)
+          total = luhn_sum(code[0, 4])
+          code[-1].to_i == ((10 - (total % 10)) % 10)
+        end
+
+        def luhn_sum(digits)
+          digits.reverse.chars.each_with_index.sum { |char, index| luhn_digit(char.to_i, index.even?) }
+        end
+
+        def luhn_digit(digit, double)
+          product = double ? digit * 2 : digit
+          product > 9 ? product - 9 : product
+        end
+
+        def placed_code?(code, kind)
+          code != OTHER_RACE && !ABSTRACT_ROOTS.include?(code) && hierarchy?(code, kind)
+        end
+
+        def hierarchy?(code, kind)
           prefix = code[0, 4].to_i
           return ETHNICITY_PREFIXES.cover?(prefix) if kind == :ethnicity
 
@@ -217,25 +226,131 @@ module Lakeraven
         end
 
         def coding_for(code, kind, slot)
-          return if slot == :text
+          case slot
+          when :null then null_coding(code)
+          when :omb then omb_coding(code, kind)
+          when :detailed then { system: code_system, code: code }
+          end
+        end
 
-          slot == :omb ? omb_coding(code, kind) : { system: code_system, code: code }
+        def null_coding(code)
+          coding(null_system, code, mapped_display(code, null_system))
         end
 
         def omb_coding(code, kind)
-          if NULL_FLAVORS.include?(code)
-            coding(null_system, code, mapped_display(code, null_system))
-          elsif kind == :ethnicity
-            coding(code_system, code, OMB_ETHNICITY_DISPLAYS[code])
-          else
-            coding(code_system, code, mapped_display(code, code_system))
-          end
+          display = kind == :ethnicity ? OMB_ETHNICITY_DISPLAYS[code] : mapped_display(code, code_system)
+          coding(code_system, code, display)
         end
 
         def coding(system, code, display)
           result = { system: system, code: code }
           result[:display] = display if display
           result
+        end
+
+        def code_label(coding, code)
+          coding[:display].presence || code
+        end
+
+        # Ethnicity ombCategory is 0..1. Null flavors count as candidates, so
+        # a null flavor beside an OMB code drops both. A lone null flavor is
+        # sent only when no OMB or detailed code is sent.
+        def send_plan(kind, items)
+          omb = codes_for(items, :omb)
+          detailed = codes_for(items, :detailed)
+          nulls = codes_for(items, :null)
+          omb, nulls = without_ethnicity_conflict(omb, nulls) if kind == :ethnicity
+          { omb: omb, detailed: detailed, null: lone_null(nulls, omb, detailed) }
+        end
+
+        def codes_for(items, slot)
+          items.filter_map { |item| item[:coding][:code] if item[:slot] == slot }.uniq
+        end
+
+        def without_ethnicity_conflict(omb, nulls)
+          (omb + nulls).uniq.size > 1 ? [ [], [] ] : [ omb, nulls ]
+        end
+
+        def lone_null(nulls, omb, detailed)
+          return unless nulls.one? && omb.empty? && detailed.empty?
+
+          nulls.first
+        end
+
+        def apply_plan!(items, plan)
+          items.each { |item| item[:sent] = sent?(item, plan) }
+        end
+
+        def sent?(item, plan)
+          code = item.dig(:coding, :code)
+          return false unless code
+
+          case item[:slot]
+          when :omb then plan[:omb].include?(code)
+          when :detailed then plan[:detailed].include?(code)
+          when :null then plan[:null] == code
+          else false
+          end
+        end
+
+        def coded_extension(url, items)
+          { url: url, extension: code_extensions(items) + [ text_sub(items) ] }
+        end
+
+        def code_extensions(items)
+          slot_subs(items, %i[omb null], "ombCategory") + slot_subs(items, [ :detailed ], "detailed")
+        end
+
+        def slot_subs(items, slots, url)
+          seen = {}
+          items.filter_map do |item|
+            next unless item[:sent] && slots.include?(item[:slot])
+
+            code = item[:coding][:code]
+            next if seen[code]
+
+            seen[code] = true
+            { url: url, valueCoding: item[:coding] }
+          end
+        end
+
+        def text_sub(items)
+          { url: "text", valueString: items.map { |item| item[:text] }.uniq.join(", ") }
+        end
+
+        def collections_for(kind, label)
+          items_for(kind).filter_map { |item| collection_for(label, item) }
+        end
+
+        def collection_for(label, item)
+          value = collection_value(item)
+          return unless item[:method_name] && value
+
+          { url: COLLECTION_URL, extension: collection_subs(label, value, item[:method_name]) }
+        end
+
+        # A sent coding, or the text that row contributed. Nothing when the
+        # value would be blank: no collection-method extension is emitted.
+        def collection_value(item)
+          return item[:coding] if item[:sent]
+
+          item[:text].presence
+        end
+
+        def collection_subs(label, value, method)
+          [
+            { url: "kind", valueCode: label },
+            value_extension(value),
+            { url: "method", valueString: method }
+          ]
+        end
+
+        def value_extension(value)
+          if value.is_a?(Hash)
+            { url: "value", valueCoding: value }
+          else
+            { url: "value", valueString: value }
+          end
         end
 
         # Displays already published by RACE_CODE_MAP. Nothing is invented here.
@@ -251,6 +366,13 @@ module Lakeraven
 
         def null_system
           PatientSerializer::NULL_FLAVOR_SYSTEM
+        end
+
+        def not_recorded_ethnicity
+          {
+            url: ETHNICITY_URL,
+            extension: [ { url: "text", valueString: "Not recorded" } ]
+          }
         end
 
         # Today's builder. RACE_CODE_MAP :text overrides apply only here.

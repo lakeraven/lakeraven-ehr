@@ -29,12 +29,15 @@ module Lakeraven
           "DECLINED TO ANSWER" => { system: NULL_FLAVOR_SYSTEM, code: "ASKU", display: "asked but unknown", text: "Declined to answer" }
         }.freeze
 
-        def self.call(patient)
-          new(patient).to_h
+        def self.call(patient, race_ethnicity: true)
+          new(patient, race_ethnicity: race_ethnicity).to_h
         end
 
-        def initialize(patient)
+        # race_ethnicity: false keeps the legacy race and ethnicity extensions
+        # and does not read what is on file. The default reads.
+        def initialize(patient, race_ethnicity: true)
           @p = patient
+          @race_ethnicity = race_ethnicity
         end
 
         def to_h
@@ -103,7 +106,7 @@ module Lakeraven
 
         def build_extensions
           # US Core race and ethnicity, and how each on-file value was collected.
-          exts = PatientRaceEthnicity.new(@p).extensions
+          exts = PatientRaceEthnicity.new(@p, read: @race_ethnicity).extensions
 
           # Tribal affiliation
           if @p.tribal_enrollment_number.present?
