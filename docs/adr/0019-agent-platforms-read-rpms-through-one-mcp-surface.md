@@ -168,7 +168,8 @@ data in development.
 2. Gemini Enterprise connects to it as a per-user OAuth client, on synthetic data.
 3. The connector pack: setup guide, scope and tool list, repeatable conformance run.
 4. The Vertex AI Gemini adapter behind `Suggestions`, refusing real inputs unless decision 4's
-   conditions hold. It is a sub-issue of #1136 and blocked until the owner accepts decision 4.
+   conditions hold. It is a sub-issue of #1136 and waits on #1136 slices 1 to 3 (the `Suggestions`
+   port, off switch and harness) and on the ADR 0016 approval contract for real data.
 
 Slices 1, 2 and 4 handle PHI and get the hard panel.
 
