@@ -81,7 +81,19 @@ module Lakeraven
           end
 
           def row_list?(rows)
-            rows.is_a?(Array) && rows.all? { |row| row.is_a?(Hash) }
+            rows.is_a?(Array) && rows.all? { |row| usable_row?(row) }
+          end
+
+          # rpms-rpc Registration.race_ethnicity: symbol keys; :name a String
+          # or nil; :hl7_value a String or nil; :method_name a String or nil;
+          # :method an Integer or nil; :ien an Integer.
+          def usable_row?(row)
+            row.is_a?(Hash) && row.keys.all?(Symbol) &&
+              (row[:name].nil? || row[:name].is_a?(String)) &&
+              (row[:hl7_value].nil? || row[:hl7_value].is_a?(String)) &&
+              (row[:method_name].nil? || row[:method_name].is_a?(String)) &&
+              (row[:method].nil? || row[:method].is_a?(Integer)) &&
+              row[:ien].is_a?(Integer)
           end
 
           # The class name, or "malformed reply". Never the message, the DFN,
