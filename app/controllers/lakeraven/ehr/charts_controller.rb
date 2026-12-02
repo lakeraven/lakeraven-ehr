@@ -528,8 +528,8 @@ module Lakeraven
 
       # -- FHIR Bundle ----------------------------------------------------------
 
-      def fhir_bundle
-        resources = [ @patient.to_fhir ]
+      def fhir_bundle(race_ethnicity: true)
+        resources = [ @patient.to_fhir(race_ethnicity: race_ethnicity) ]
         resources.concat(@conditions.map(&:to_fhir))
         resources.concat(@medications.map(&:to_fhir))
         resources.concat(@allergies.map(&:to_fhir))
@@ -685,7 +685,8 @@ module Lakeraven
       # The page is the filtered bundle. Loader collections are only the input
       # to fhir_bundle; they are not what the template renders.
       def render_html_chart
-        bundle = filter_fhir_for_egress(fhir_bundle)
+        # The page shows no race or ethnicity; the FHIR bundle does.
+        bundle = filter_fhir_for_egress(fhir_bundle(race_ethnicity: false))
         return refuse_unfiltered_fhir_egress unless bundle
 
         assign_chart_from_bundle(bundle)
