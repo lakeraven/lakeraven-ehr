@@ -176,7 +176,7 @@ When("the client requests a token with an HMAC assertion keyed with the publishe
              exp: 4.minutes.from_now.to_i, jti: SecureRandom.uuid }
   # Built by hand: jwt 3.2+ refuses to HMAC-sign with a PEM public key, which is exactly the attacker's token.
   b64 = ->(s) { Base64.urlsafe_encode64(s, padding: false) }
-  signing_input = [{ alg: "HS384", typ: "JWT", kid: @partner_jwk.kid }, claims].map { |part| b64.(part.to_json) }.join(".")
+  signing_input = [ { alg: "HS384", typ: "JWT", kid: @partner_jwk.kid }, claims ].map { |part| b64.(part.to_json) }.join(".")
   signature = OpenSSL::HMAC.digest("SHA384", @partner_key.public_key.to_pem, signing_input)
   assertion = "#{signing_input}.#{b64.(signature)}"
   partner_post_token(assertion, scope: "system/Patient.read")
