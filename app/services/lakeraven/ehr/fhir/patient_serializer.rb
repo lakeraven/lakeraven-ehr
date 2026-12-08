@@ -29,12 +29,15 @@ module Lakeraven
           "DECLINED TO ANSWER" => { system: NULL_FLAVOR_SYSTEM, code: "ASKU", display: "asked but unknown", text: "Declined to answer" }
         }.freeze
 
-        def self.call(patient)
-          new(patient).to_h
+        def self.call(patient, race_ethnicity: true)
+          new(patient, race_ethnicity: race_ethnicity).to_h
         end
 
-        def initialize(patient)
+        # race_ethnicity: false keeps the legacy race and ethnicity extensions
+        # and does not read what is on file. The default reads.
+        def initialize(patient, race_ethnicity: true)
           @p = patient
+          @race_ethnicity = race_ethnicity
         end
 
         def to_h
@@ -102,13 +105,8 @@ module Lakeraven
         end
 
         def build_extensions
-          exts = []
-
-          # US Core Race extension (complex extension per US Core spec)
-          exts << build_race_extension if @p.race.present?
-
-          # US Core Ethnicity extension (Inferno requires this)
-          exts << build_ethnicity_extension
+          # US Core race and ethnicity, and how each on-file value was collected.
+          exts = PatientRaceEthnicity.new(@p, read: @race_ethnicity).extensions
 
           # Tribal affiliation
           if @p.tribal_enrollment_number.present?
@@ -134,40 +132,6 @@ module Lakeraven
           end
 
           exts
-        end
-
-        def build_race_extension
-          race_upper = @p.race.upcase.strip
-          mapped = RACE_CODE_MAP[race_upper]
-          sub_extensions = []
-
-          if mapped
-            sub_extensions << {
-              url: "ombCategory",
-              valueCoding: {
-                system: mapped[:system],
-                code: mapped[:code],
-                display: mapped[:display]
-              }
-            }
-            sub_extensions << { url: "text", valueString: mapped[:text] || mapped[:display] }
-          else
-            sub_extensions << { url: "text", valueString: @p.race }
-          end
-
-          {
-            url: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race",
-            extension: sub_extensions
-          }
-        end
-
-        def build_ethnicity_extension
-          {
-            url: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity",
-            extension: [
-              { url: "text", valueString: "Unknown" }
-            ]
-          }
         end
       end
     end

@@ -43,11 +43,12 @@ module Lakeraven
         nil
       end
 
-      # A filter that withholds the Patient, or raises, did not produce an
-      # identity. Callers treat nil as the closed banner and do not go on
-      # to read allergies.
+      # The banner shows identity, not race or ethnicity, so it does not
+      # read them. A filter that withholds the Patient, or raises, did not
+      # produce an identity. Callers treat nil as the closed banner and do
+      # not go on to read allergies.
       def filtered_patient(patient)
-        filtered = @filter.call(patient.to_fhir)
+        filtered = @filter.call(patient.to_fhir(race_ethnicity: false))
         return nil unless filtered.is_a?(Hash)
 
         Patient.from_fhir(deep_stringify(filtered))
