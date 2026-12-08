@@ -26,7 +26,7 @@ module Lakeraven
         ActionController::Base.allow_forgery_protection = true
         Lakeraven::EHR::AuditEvent.delete_all
         @demo_original_client = RpmsRpc.configuration.client
-        RpmsRpc.mock! { |m| LakeravenDemoSeeds.seed(m) }
+        RpmsStandIn.install! { |rpms| LakeravenDemoSeeds.seed(rpms) }
         configure_progress_note_title!(TITLE_IEN)
         @tiu = FakeTiu.new(visits_by_dfn: default_visits)
       end
@@ -222,6 +222,17 @@ module Lakeraven
 
         assert_response :forbidden
         assert_select "form[action=?]", "#{CHART}/context"
+        assert_empty @tiu.calls
+      end
+
+      test "a patient-scoped token bound to another patient cannot open this one's note form" do
+        sign_in_provider!
+        other = clinician_token(scopes: "patient/*.read", app_name: "smart-patient-app", duz: OTHER_DFN)
+
+        with_fake_tiu(@tiu) { get NEW, headers: bearer_headers(other) }
+
+        assert_response :forbidden
+        assert_equal "Forbidden: Patient context mismatch", response.body
         assert_empty @tiu.calls
       end
 
