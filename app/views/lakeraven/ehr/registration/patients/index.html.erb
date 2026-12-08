@@ -1,0 +1,72 @@
+<% page_title "Find a patient" %>
+
+<%= page_header "Find a patient",
+      "Search before registering, so nobody gets a second chart." %>
+
+<%= form_with url: registration_search_patients_path,
+      method: :post,
+      local: true,
+      class: "card flex flex-wrap items-end gap-4" do %>
+  <%= form_field :q, "Name, health record number or SSN" do |aria| %>
+    <%= text_field_tag :q,
+          @query,
+          id: "q",
+          required: true,
+          autocomplete: "off",
+          aria: aria %>
+  <% end %>
+  <%= form_field :dob, "Date of birth (optional)" do |aria| %>
+    <%= date_field_tag :dob,
+          @dob,
+          id: "dob",
+          aria: aria %>
+  <% end %>
+  <%= submit_tag "Search",
+        name: nil,
+        class: "button-primary" %>
+<% end %>
+
+<% if @lookup_failed %>
+  <%= alert_box :error,
+        "The patient lookup did not answer, so these results are not complete.",
+        "Do not register a new patient until a search succeeds." %>
+<% elsif @searched && @matches.empty? %>
+  <%= empty_state "No patient matches “#{@query}”#{" born #{@dob.strftime('%b %-d, %Y')}" if @dob}.",
+        id: "no-match" do %>
+    <% if capability?("patient.register") %>
+      <%= link_to "Register a new patient",
+            registration_new_patient_path(registration: { name: (@query if @query.include?(",")), dob: @dob&.iso8601 }),
+            id: "register-new-patient" %>
+    <% end %>
+  <% end %>
+<% elsif @matches.any? %>
+  <table
+    id="matches"
+    class="data-table mt-6"
+  >
+    <caption class="sr-only">Patients matching “<%= @query %>”</caption>
+    <thead>
+      <tr>
+        <th scope="col">Name</th>
+        <th scope="col">Health record number</th>
+        <th scope="col">Date of birth</th>
+        <th scope="col">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @matches.each do |match| %>
+        <tr data-dfn="<%= match.dfn %>">
+          <td>
+            <%= link_to match.name, registration_patient_path(match.dfn) %>
+          </td>
+          <td><%= match.hrn || "None at this facility" %></td>
+          <td><%= match.dob&.strftime("%b %-d, %Y") %></td>
+          <td data-status="<%= match.status.downcase %>">
+            <%= status_badge match.status.downcase,
+                  "#{match.status}#{" #{match.dod.strftime('%b %-d, %Y')}" if match.deceased?}" %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

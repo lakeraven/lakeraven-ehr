@@ -1,5 +1,14 @@
 # BPRM Registration + Scheduling — Executable-Spec Twin
 
+> **Superseded (2026-10-29).** The executable twin (`features/bprm_twin/`) is retired: its scenarios never ran
+> (51 had no step definitions, 11 stopped at a pending placeholder) and described an earlier JSON API.
+> The stories now live once, independent of any UI, in rpms-ux `docs/product-cycle/STORIES.md` (S-REG, S-SCH, ...).
+> Each UI proves the same scenario ids in its own specs: BPRM in cloud-rpms browser specs, lakeraven-ehr in
+> `test/integration` (live and mock), the terminal in persona transcripts; `bin/scenario-plan` reports this
+> repo's to rpms-ux. The analysis below is kept as background.
+> The twin's scheduling and ADT gateways (`SchedulingGateway`, `AdtGateway`) were retired too: nothing
+> called them, and most of their RPC names are registered on no RPMS baseline (#542).
+
 Behavioral spec ("digital twin") for RPMS **BPRM v4** (IHS Practice Management):
 patient **registration** and appointment **scheduling**. The goal is to let
 `lakeraven-ehr` reimplement BPRM's user-facing behavior over the **VistA RPC
@@ -14,7 +23,7 @@ FileMan `^DIE`/DBS) rather than BPRM's IRIS-SQL stored procedures.
 ## Why the re-grounding is safe (and better)
 
 BPRM's server tier is `BMW.BSF.SP.*` stored procedures over the InterSystems
-SQL wire (see `rpms-ops/docs/BMW_BPRM_CORNER.md`). Its methods fall in four
+SQL wire (see `openrpms/docs/BMW_BPRM_CORNER.md`). Its methods fall in four
 buckets:
 
 | BPRM SP bucket | Count | This twin's disposition |
@@ -49,28 +58,37 @@ BSDX **reads** (available slots, clinic schedule, a patient's appointments) go
 through the BMX generic-query RPC against the BSDX files
 (`9002018.4 BSDX APPOINTMENT`, `9002018.3 BSDX ACCESS BLOCK`, …) and `^SC`.
 
-Registration re-grounds on **`VAFC VOA ADD PATIENT`** (real and on-box —
-`VAFCPTAD.m`) for the PATIENT (#2) half, plus a **to-be-authored Lakeraven
-`LR*` completion shim** for the IHS half (#9000001 / HRN / tribe / community
-via FileMan, with AG's `AGADDREG` as the reference implementation).
-Demographics edits similarly re-ground on `VAFCPTED` plus an LR/AG-faithful
-path. The HRN is **clerk-supplied**, mirroring AG1's "ENTER HEALTH RECORD
-NUMBER" prompt (1–6 digit input; uniqueness via the `^AUPNPAT("D")`
-cross-reference; filed to the `^AUPNPAT(DFN,41,DUZ(2))` facility multiple) —
-the shim takes HRN as a caller-supplied parameter with AG1-faithful
-uniqueness enforcement, **not** a counter allocation. (AG auto-assigns only
-in its optional `AGCHTMP` temp-chart flow, and stages `^XTMP("AGHL7")` for
-its HL7 interface.)
+Registration re-grounds on the IHS AG package's own registration RPCs,
+**`AGG ADD NEW PATIENT`** and **`AGG UPDATE PATIENT`**, under the stock
+`AGGRPC` option — BPRM's own registration surface, client-callable on every
+RPMS baseline. The gateway reaches them through `rpms_rpc`'s symbolic API,
+`RpmsRpc::Registration.register` / `.update` (`RpmsRpc::Patient.register` /
+`.update` delegate to it; rpms-rpc 0.4.0, rpms-rpc#409/#410). AG files the
+PATIENT (#2) and IHS PATIENT (#9000001) halves together: demographics, the
+HRN in the `^AUPNPAT(DFN,41,DUZ(2))` facility multiple, tribe / community /
+classification / eligibility (AG's "New Patient" window), the HL7/MPI
+staging and its edit checks. Nothing is filed around AG. An edit is one
+`AGG UPDATE PATIENT` call per AG window touched, under AG's edit lock.
+The HRN follows `RpmsRpc::Registration.hrn_mode`: `:derive_from_dfn` (the
+gem's default, HRN := DFN) or `:clerk_supplied`, a passthrough that mirrors
+AG1's "ENTER HEALTH RECORD NUMBER" prompt. The client never assigns or
+enforces HRN uniqueness; that is AG's.
 
 > **Provenance note:** earlier revisions grounded registration on a
 > "`BHDPTRPC`" RPC family. That name was an unverified placeholder with no
-> known server implementation anywhere — see
-> `rpms-rpc/docs/RPC_COVERAGE.md`, "BHDPTRPC provenance". The `rpms_rpc`
-> wire names stay in place until the LR shim lands.
+> known server implementation anywhere — see `rpms-rpc/docs/rpcs.md`,
+> "BHDPTRPC provenance". A later revision targeted `VAFC VOA ADD PATIENT`
+> (PATIENT #2) plus a to-be-authored Lakeraven completion shim for the IHS
+> half. That target is dropped: no RPMS context serves `VAFC VOA ADD PATIENT`
+> to a client (it is in no option's RPC multiple; openrpms removes, on
+> purpose, the grants and the option that once served it — openrpms#499,
+> #500, #674), so the shim would have had no context to run under either.
+> The gateway's `BHDPTRPC` wire names stay in place until it calls
+> `RpmsRpc::Registration`.
 
 ## Concrete RPC/file oracle (source of truth for the mapping)
 
-- Registration: `VAFC VOA ADD PATIENT` (`VAFCPTAD.m`, PATIENT #2) + LR* completion shim (to be authored: #9000001/HRN/tribe/community via FileMan; HRN caller-supplied with AG1-faithful uniqueness; `AGADDREG` as reference), `^DPT`/`^AUPNPAT`. Demographics edit: `VAFCPTED` + LR/AG-faithful path. (`rpms_rpc`'s `BHDPTRPC` wire names are unverified placeholders pending the shim.)
+- Registration: `AGG ADD NEW PATIENT` (`ADD^AGGPTADD`) under `AGGRPC`, via `RpmsRpc::Registration.register` — AG files #2 + #9000001 (HRN per `hrn_mode`, tribe/community/classification/eligibility), `^DPT`/`^AUPNPAT`. Demographics edit: `AGG UPDATE PATIENT` (`UPD^AGGPTUPD`), one call per AG window, via `RpmsRpc::Registration.update`. (The gateway's `BHDPTRPC` wire names are unverified placeholders until it calls `RpmsRpc::Registration`.)
 - Scheduling writes: `BSDX ADD NEW APPOINTMENT` / `BSDX CANCEL APPOINTMENT` / `BSDX CHECKIN APPOINTMENT` / `BSDX NOSHOW` → `BSDAPI` → `^SC` + `^BSDXAPPT` (9002018.4).
 - Scheduling reads: BMX query over `^SC`, `BSDX APPOINTMENT` (9002018.4), `BSDX ACCESS BLOCK` (9002018.3); `ORWPT APPTLST` for a patient's appt list.
 - ADT movements: `DGPMV*` / `^DIE` on `^DGPM` (INPATIENT MOVEMENT #405).
@@ -83,8 +101,8 @@ procs, reimplement as a proper FileMan/API write.
 
 | # | Feature file | Scenario group | HTTP | Underlying RPC / FileMan | BPRM SP(s) subsumed | Disposition |
 |---|---|---|---|---|---|---|
-| 1 | `register_patient.feature` | Register a new patient | `POST /patients` | `VAFC VOA ADD PATIENT` (#2) + LR* completion shim (#9000001/HRN, `AGADDREG`-faithful) → `^DPT`/`^AUPNPAT` | `AgPatientRegisterEvent` | **sql-mutate→reimpl** |
-| 2 | `edit_patient_demographics.feature` | Edit demographics | `PATCH /patients/:dfn` | `VAFCPTED` + LR/AG-faithful path → `^DIE` on `^DPT` | `AgPatientUpdateEvent`, `AgSetCorrectPatientName`, `AgSetPatientCellNumber`, `AgSetPatientDateOfDeath`, `AgSetPatientMbi` (set) | **sql-mutate→reimpl** |
+| 1 | `register_patient.feature` | Register a new patient | `POST /patients` | `RpmsRpc::Registration.register` → `AGG ADD NEW PATIENT` (`AGGRPC`; #2 + #9000001/HRN) → `^DPT`/`^AUPNPAT` | `AgPatientRegisterEvent` | **sql-mutate→reimpl** |
+| 2 | `edit_patient_demographics.feature` | Edit demographics | `PATCH /patients/:dfn` | `RpmsRpc::Registration.update` → `AGG UPDATE PATIENT` (`AGGRPC`, per AG window) → `^DPT`/`^AUPNPAT` | `AgPatientUpdateEvent`, `AgSetCorrectPatientName`, `AgSetPatientCellNumber`, `AgSetPatientDateOfDeath`, `AgSetPatientMbi` (set) | **sql-mutate→reimpl** |
 | 3 | `patient_eligibility_insurance.feature` | View/edit eligibility + insurance | `GET/PATCH/DELETE /patients/:dfn/insurances` | AG insurance API → `^DIE` on `^AUPNPAT`/insurance files; read via BMX | `BsdGetPatientInsurances`, `AgGetPatientInsuranceInUse` (read); `AgSetPatientInsuranceDelete` (7-table dynamic delete) | read + **sql-mutate→reimpl** |
 | 4 | `patient_lookup.feature` | Search / face sheet | `GET /patients?q=` , `GET /patients/:dfn` | `patient_select` + BMX search | `AgSearchPatient`, `AgGetPatientSearchResult`, `AgGetPatientFaceSheet`, `AgGetPatientErrorsAndWarnings`, `AgGetPatientMbi` (get) | read |
 | 5 | `book_appointment.feature` | Book an appointment | `POST /clinics/:ien/appointments` | `BSDX ADD NEW APPOINTMENT` → `APPADD^BSDX07` → `$$MAKE^BSDAPI` → `^SC`+`^BSDXAPPT` | `BsdSetPatientAppointment`, `BsdSetPatientAppointmentV4` | **sql-mutate→reimpl** |

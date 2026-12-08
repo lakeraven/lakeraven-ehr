@@ -7,128 +7,127 @@ require_relative "../test/dummy/config/environment"
 ActiveRecord::Migrator.migrations_paths = [ File.expand_path("../test/dummy/db/migrate", __dir__) ]
 ActiveRecord::Migrator.migrations_paths << File.expand_path("../db/migrate", __dir__)
 require "rails/test_help"
-require "rpms_rpc/version"
-require "rpms_rpc/mock_client"
 
-# Configure RpmsRpc with mock client and seed data for all tests.
-RpmsRpc.mock! do |m|
-  # Patients (DFN 1-3)
-  m.seed(:patient_select, "1", { name: "Anderson,Alice", sex: "F", dob: Date.parse("1980-05-15"), ssn: "111-11-1111", age: 45 })
-  m.seed(:patient_select, "2", { name: "MOUSE,MICKEY M", sex: "M", dob: Date.parse("2010-02-14"), ssn: "000009999", age: 16 })
-  m.seed(:patient_select, "3", { name: "DOE,JANE", sex: "F", dob: Date.parse("1990-12-25"), ssn: "555667777", age: 35 })
-
-  # patient_id_info now returns the identifier projection from ORWPT ID INFO
-  # (SSN/DOB/sex/race_code/site_ien/name) — not the extended demographics
-  # that the prior mapping hallucinated. Address, phone, tribal enrollment,
-  # service_area, coverage_type have NO known RPC source — the old
-  # "BHDPTRPC, not installed on staging" attribution was itself unverified
-  # (see rpms-rpc docs/RPC_COVERAGE.md, "BHDPTRPC provenance"); a real
-  # demographics read path is future work. Tests that need those fields construct
-  # Patient.new(...) directly rather than going through the gateway.
-  m.seed(:patient_id_info, "1", {
-    ssn: "111-11-1111", dob: Date.parse("1980-05-15"), sex: "F",
-    race_code: "I", site_ien: 7819, name: "Anderson,Alice"
-  })
-  m.seed(:patient_id_info, "2", {
-    ssn: "000009999", dob: Date.parse("2010-02-14"), sex: "M",
-    race_code: "I", site_ien: 7819, name: "MOUSE,MICKEY M"
-  })
-  m.seed(:patient_id_info, "3", {
-    ssn: "555667777", dob: Date.parse("1990-12-25"), sex: "F",
-    race_code: "I", site_ien: 7819, name: "DOE,JANE"
-  })
-
-  m.seed(:patient_ssn, "111-11-1111", { dfn: 1, name: "Anderson,Alice", ssn: "111-11-1111" })
-
-  m.seed_collection(:patient_list,
-    [
-      { dfn: 1, name: "Anderson,Alice", sex: "F", dob: Date.parse("1980-05-15") },
-      { dfn: 2, name: "MOUSE,MICKEY M", sex: "M", dob: Date.parse("2010-02-14") },
-      { dfn: 3, name: "DOE,JANE", sex: "F", dob: Date.parse("1990-12-25") }
-    ],
-    filter_field: :name)
-
-  # Practitioner — ORWU USERINFO is single-session-user (per rr-fyf); the
-  # mock dispatches on "" since the wrapper passes no params. Test code
-  # that "looks up" IEN 101 works iff the seeded duz matches; IEN 102 or
-  # any other returns nil. The practitioner_list (ORWU NEWPERS) is a
-  # genuine multi-record search and continues to surface both.
-  m.seed(:practitioner_info, "", {
-    duz: 101, name: "MARTINEZ,SARAH", user_class: 3,
-    kernel_domain: "DEMO.IHS.GOV", site_ien: 8904
-  })
-
-  m.seed_collection(:practitioner_list,
-    [ { ien: 101, name: "MARTINEZ,SARAH", title: "MD" }, { ien: 102, name: "CHEN,JAMES", title: "DO" } ],
-    filter_field: :name)
-
-  # Institutions (IEN 1)
-  m.seed(:institution, "1", { ien: 1, name: "Example Health Center", station_number: "463",
-                               address: "500 Example Way", city: "Anchorage", state: "AK",
-                               zip_code: "99508", phone: "555-0100" })
-
-  # Locations (IEN 1)
-  m.seed(:hospital_location, "1", { ien: 1, name: "Primary Care Clinic", abbreviation: "PCC",
-                                     type: "C", division: "463" })
-
-  # VFC Eligibility
-  m.seed(:vfc_eligibility, "1", { code: "V04", label: "American Indian/Alaska Native" })
-  m.seed_collection(:vfc_eligibility_list, [
-    { code: "V01", label: "Not VFC eligible" },
-    { code: "V02", label: "VFC eligible - Medicaid" },
-    { code: "V03", label: "VFC eligible - Uninsured" },
-    { code: "V04", label: "VFC eligible - AI/AN" },
-    { code: "V05", label: "VFC eligible - FQHC" },
-    { code: "V06", label: "VFC eligible - State specific" },
-    { code: "V07", label: "VFC eligible - Local specific" }
-  ])
-
-  # Tribal enrollment / eligibility seeds REMOVED with the rpms-rpc 0.3.0 bump.
-  # #235 deleted the invented placeholder mappings these seeded against
-  # (:tribal_enrollment, :tribal_validation, :enrollment_eligibility,
-  # :service_unit, :tribe_info — "no known server implementation") and rebuilt
-  # RpmsRpc::Tribal on real DDR FileMan reads. The tribal tests now stub
-  # TribalEnrollmentGateway / RpmsRpc::Tribal at the API boundary rather than
-  # seeding removed wire mappings. Interim eligibility behaviour is fail-closed
-  # (undetermined ⇒ not eligible); the eligibility_status (I/D/C/P) product
-  # mapping is tracked in #520 and is out of Sprint 1 (BH-only) scope.
-
-  # Vitals (ORQQVI VITALS) for patient DFN 1
-  m.seed_keyed_collection(:vitals, "1", [
-    { type: "BP",  value: "120/80", units: "mm[Hg]", recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "P",   value: "72",     units: "/min",   recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "T",   value: "98.6",   units: "[degF]", recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "R",   value: "16",     units: "/min",   recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "POX", value: "98",     units: "%",      recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "WT",  value: "150",    units: "[lb_av]", recorded_date: Time.new(2025, 1, 15, 9, 0, 0) },
-    { type: "HT",  value: "65",     units: "[in_i]", recorded_date: Time.new(2025, 1, 15, 9, 0, 0) }
-  ])
-
-  # Test users
-  m.seed_user("301", credentials: "testprovider;test123", name: "PROVIDER,TEST", role: :provider)
-  m.seed_user("302", credentials: "testnurse;test123", name: "NURSE,TEST", role: :nurse)
-  m.seed_user("303", credentials: "testclerk;test123", name: "CLERK,TEST", role: :clerk)
-  m.seed_user("304", credentials: "lindarodriguez;test123", name: "RODRIGUEZ,LINDA", role: :case_manager,
-                     security_keys: [ :prc_supervisor, :cprs_gui_chart ])
-
-  # Referral details (for ServiceRequestGateway delete/cancel tests)
-  m.seed(:referral_detail, "SR-DRAFT-001", { ien: "SR-DRAFT-001", status: "draft", patient_dfn: "1",
-                                              service: "Cardiology", to_service: "Cardiology Clinic" })
-  m.seed(:referral_detail, "SR-PENDING-001", { ien: "SR-PENDING-001", status: "pending", patient_dfn: "1",
-                                                service: "Orthopedics", to_service: "Ortho Clinic" })
-  m.seed(:referral_detail, "SR-AUTHORIZED-001", { ien: "SR-AUTHORIZED-001", status: "authorized", patient_dfn: "1",
-                                                    service: "Neurology", to_service: "Neuro Clinic" })
-  m.seed(:referral_delete, "SR-DRAFT-001", { success: true, message: "Referral deleted" })
-  m.seed(:referral_delete, "SR-PENDING-001", { success: true, message: "Referral deleted" })
-  m.seed(:referral_delete, "SR-AUTHORIZED-001", { success: true, message: "Referral cancelled" })
+# Integration TestResponse never picked up the success? alias LiveTestResponse
+# has. The consent specification calls response.success? for a non-2xx check.
+unless ActionDispatch::TestResponse.method_defined?(:success?)
+  ActionDispatch::TestResponse.alias_method :success?, :successful?
 end
 
-# Scripted RPC broker for the BPRM reg/sched/ADT twin gateway tests.
+# Engine pages link the Tailwind build (tailwind.css), and a missing build is
+# a template error on any page that links it. `rails test:prepare` builds
+# it in an app, but an engine's test runner never calls test:prepare, so build
+# it here: once per run, from the current views, and loudly when it fails.
+# Cucumber loads this file too.
+Tailwindcss::Engines.bundle
+system(*Tailwindcss::Commands.compile_command(silent: false), exception: true)
+
+require_relative "support/supplemental_provider_config_helper"
+require_relative "support/global_store_isolation"
+require_relative "support/host_role_expectations"
+require_relative "support/fake_gateway"
+require_relative "support/stub_helpers"
+require_relative "support/scheduling_setup_stubs"
+require_relative "support/registration_form_helper"
+require_relative "support/browser_form_helper"
+require_relative "support/patient_profile_stubs"
+require_relative "support/ihs_feature_availability_test_helper"
+require_relative "support/rpms_stand_in"
+require_relative "support/rate_limit_test_helper"
+require_relative "support/live_stack"
+require_relative "support/sensitive_patient_access_seeds"
+
+# The suite runs on the engine's own stand-in for RPMS (support/rpms_stand_in.rb):
+# a pass proves the engine's logic, not what RPMS answers.
 #
-# The reg/sched gateways call RpmsRpc.client.call_rpc(rpc_name, *params)
-# directly and parse the caret response, so a gateway unit test just needs a
-# client that (a) records the calls it received and (b) returns a scripted
-# response per RPC name. `on(rpc, *responses)` queues responses (a single
+# LIVE_RPMS=1 runs it against a real broker instead
+# (cucumber --profile live). The broker is the one the engine built at boot
+# from config/rpms.yml (VISTA_BROKER, VISTA_RPC_HOST, VISTA_RPC_PORT), the
+# path a deployed app takes, and the run signs on through the engine's own
+# AuthenticationService as LIVE_RPMS_ACCESS / LIVE_RPMS_VERIFY. It never falls
+# back to the mock: a missing broker or a refused sign-on aborts the run.
+#
+# LIVE_STACK=1 (cucumber --profile stack, #962) binds the run from
+# LiveStack::VARIABLES alone and signs on as that persona, who must not hold
+# XUPROGMODE. A stack it cannot confirm runs on the mock, and @live scenarios
+# report not run (features/support/live_stack.rb).
+LIVE_STACK = LiveStack.requested?(ENV) ? LiveStack.prepare(ENV) : nil
+LIVE_STACK_BINDING = (LiveStack.binding(ENV) if LIVE_STACK&.ready?)
+LIVE_RPMS = ENV["LIVE_RPMS"] == "1" || LIVE_STACK&.ready? == true
+warn "[stack] #{LiveStack.not_run_message(LIVE_STACK)}" if LIVE_STACK && !LIVE_STACK.ready?
+if LIVE_RPMS
+  abort "LIVE_RPMS=1: no broker configured (set VISTA_RPC_HOST)" unless RpmsRpc.configuration.client
+
+  module LiveRpmsSession
+    module_function
+
+    # Sign the shared broker session on as the run's persona. Scenarios that
+    # sign on as someone else call this afterwards, since one process holds
+    # one broker identity (rpms-rpc#234).
+    def sign_on!
+      if LIVE_STACK_BINDING
+        stack_sign_on!
+      else
+        result = Lakeraven::EHR::AuthenticationService.new.authenticate(
+          access_code: ENV.fetch("LIVE_RPMS_ACCESS"), verify_code: ENV.fetch("LIVE_RPMS_VERIFY")
+        )
+        abort "LIVE_RPMS=1: sign-on refused: #{result.error}" unless result.success?
+        result
+      end
+    end
+
+    # The stack persona again, and again without XUPROGMODE, for scenarios
+    # that signed on as someone else (LiveStack.re_sign_on). Called from an
+    # After hook: a failure clears LIVE_STACK_CLIENT's identity and raises
+    # NotRun (LiveStack.decline_sign_on!), so this scenario is skipped as not
+    # run and every later one fails the verdict's DUZ check.
+    def stack_sign_on!
+      result, reason = LiveStack.re_sign_on(client: LIVE_STACK_CLIENT, binding: LIVE_STACK_BINDING)
+      LiveStack.decline_sign_on!(LIVE_STACK_CLIENT, reason) if reason
+      result
+    end
+  end
+
+  if LIVE_STACK_BINDING
+    # prepare signed the persona on and checked XUPROGMODE: no second sign-on.
+    # The client the persona is signed on through: a call counts as evidence,
+    # and a scenario as run, only on this very object (LiveStack.verdict).
+    # install! arms the watch and watches the client, the mock and gateway
+    # stubs.
+    LIVE_STACK_CLIENT = RpmsRpc.configuration.client
+    LiveStack.install!(client: LIVE_STACK_CLIENT, persona_duz: LIVE_STACK.persona_duz)
+    warn "[stack] ready: #{LIVE_STACK_BINDING.broker} #{LIVE_STACK_BINDING.host}:#{LIVE_STACK_BINDING.port}"
+  else
+    live_user = LiveRpmsSession.sign_on!.value
+    settings = Lakeraven::EHR::Engine.rpms_settings
+    warn "[live] RPMS #{settings[:broker]} #{settings[:host]}:#{settings[:port]} signed on as #{live_user.inspect[0, 120]}"
+  end
+else
+  RpmsStandIn.install_baseline!
+  # The stand-in has no division, so the registration settings read
+  # (REGISTRATION PARAMETERS, #980/#981) answers as a site with none set:
+  # nothing required beyond the forms' own rules, every section asked. A test
+  # that needs a site's settings stubs RegistrationSettingsGateway.current.
+  Lakeraven::EHR::RegistrationSettingsGateway.reader = -> { Lakeraven::EHR::RegistrationSiteSettings.not_on_file }
+  # The stand-in has no server clock, so the site's clock (ORWU DT "NOW",
+  # #1065, #1114) is the app's. A test that needs the site's clock elsewhere
+  # sets SiteTime.reader, or clears it and answers RpmsRpc::Orwu.fileman_datetime. The process
+  # runs in UTC, as CI and the deployed host do, so the app's date
+  # (Date.current) and its wall clock (Time.now) are the same day on any
+  # workstation.
+  ENV["TZ"] = "UTC"
+  # Guarded so red-before-green can load this helper against the base app
+  # code, where SiteTime does not exist yet; drop the guard once it is on main.
+  Lakeraven::EHR::SiteTime.reader = -> { Time.now } if defined?(Lakeraven::EHR::SiteTime)
+end
+
+# A scripted RPC client, for the tests whose subject is the client itself: the
+# audited wrapper (AuditedBroker, RpcSupport.broker), the backend registry, a
+# backend that must not be called, and the few that check what the real gem
+# sends. A test of what a gateway answers states it on RpmsStandIn instead.
+#
+# It records the calls it received and returns a scripted response per RPC
+# name. `on(rpc, *responses)` queues responses (a single
 # response is reused for every call; multiple are consumed in order — handy
 # for composite flows like rebook). `raise_with` simulates a broker-unreachable
 # socket error. Swap it in with `use_broker(fake) { ... }` from a test.
@@ -188,7 +187,6 @@ class FakeBroker
     end
   end
 
-  def supports?(_feature) = true
   def connected? = true
   def hostname = "fake-broker.test"
   def received_calls = @calls
@@ -197,7 +195,7 @@ class FakeBroker
 end
 
 # Install a FakeBroker as RpmsRpc.client for the duration of the block,
-# restoring the shared MockClient afterward.
+# restoring the stand-in's connection afterward.
 module BrokerStubbing
   def use_broker(fake)
     original = RpmsRpc.configuration.client
@@ -234,3 +232,7 @@ if ActiveSupport::TestCase.respond_to?(:fixture_paths=)
   ActiveSupport::TestCase.file_fixture_path = "#{File.expand_path('fixtures', __dir__)}/files"
   ActiveSupport::TestCase.fixtures :all
 end
+
+ActiveSupport::TestCase.include GlobalStoreIsolation
+ActiveSupport::TestCase.include StubHelpers
+ActiveSupport::TestCase.include SchedulingSetupStubs

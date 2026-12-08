@@ -3,31 +3,16 @@
 module Lakeraven
   module EHR
     class ObservationsController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
-      compartment_bound :index, param: :patient, require_param: true
-
-      def index
-        dfn = patient_compartment_dfn
-        raw = Observation.for_patient(dfn)
-        observations = Observation.from_vital_hashes(raw, patient_dfn: dfn)
-        observations = filter_observations(observations)
-        render_bundle(observations.map(&:to_fhir))
-      end
-
-      def show
-        render_not_found("Observation", params[:id])
-      end
+      # category and code are token parameters: FHIRSearchBundle filters the
+      # served resources on them (FHIR::SearchCapabilities), system included.
 
       private
 
-      def filter_observations(observations)
-        observations = observations.select { |o| o.category == params[:category] } if params[:category].present?
-        if params[:code].present?
-          codes = params[:code].split(",")
-          observations = observations.select { |o| codes.include?(o.code) }
-        end
-        observations
+      def patient_resources(dfn)
+        SupplementalClinicalResources.merged_observations_for_patient(dfn).map(&:to_fhir)
       end
     end
   end

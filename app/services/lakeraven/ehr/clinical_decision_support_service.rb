@@ -17,6 +17,18 @@ module Lakeraven
     class ClinicalDecisionSupportService
       CONFIG_PATH = Lakeraven::EHR::Engine.root.join("db/data/cds_rules.yml")
 
+      UNAVAILABLE_CHECK_ALERT =
+        "Drug interactions could not be checked: drug interaction checking is not available on this server."
+      GENERIC_INCOMPLETE_CHECK_ALERT =
+        "Drug interactions could not be checked: the drug interaction check did not complete."
+      DATA_FETCH_INCOMPLETE_ALERT =
+        "Drug interactions could not be checked: the patient's medications or allergies could not be retrieved."
+
+      # DUE FLAG 1 is due, as the reminder engine sets it (AVAL^PXRMRPCA);
+      # 0 applicable but not due, 2 not applicable, 3 error, 4 cannot be
+      # determined (#986).
+      DUE_FLAG_DUE = 1
+
       def self.rules_config
         @rules_config ||= YAML.safe_load_file(CONFIG_PATH, permitted_classes: [ Symbol ]).deep_symbolize_keys
       end
@@ -66,12 +78,18 @@ module Lakeraven
 
           proposed = OpenStruct.new(medication_display: proposed_drug, medication_code: nil)
 
-          # Use the local knowledge base service for interaction checking
-          service = DrugInteractionService.new
+          # A failed fetch is not an empty chart. Do not check against missing data.
           active_meds = fetch_active_medications(patient_dfn)
           allergies = fetch_allergies(patient_dfn)
+          if active_meds.nil? || allergies.nil?
+            return CdsResult.new(
+              patient_dfn: patient_dfn,
+              alerts: [ incomplete_drug_interaction_alert(DATA_FETCH_INCOMPLETE_ALERT) ]
+            )
+          end
 
-          result = service.check(
+          # Configured backend; the local YAML knowledge base when none is set.
+          result = DrugInteractionService.new.check(
             active_medications: active_meds,
             proposed_medication: proposed,
             allergies: allergies
@@ -91,6 +109,11 @@ module Lakeraven
             }
           end
 
+          # An incomplete check carries no interaction list. One high alert
+          # records that the check did not run. Unavailable is the only cause
+          # that uses the unavailable wording; exception text is never shown.
+          alerts << incomplete_drug_interaction_alert(incomplete_alert_message(result)) if result.incomplete?
+
           CdsResult.new(patient_dfn: patient_dfn, alerts: alerts)
         end
 
@@ -99,7 +122,7 @@ module Lakeraven
           alerts = []
           patient = Patient.find_by_dfn(patient_dfn)
 
-          alerts.concat(evaluate_clinical_reminders)
+          alerts.concat(evaluate_clinical_reminders(patient_dfn))
           alerts.concat(evaluate_lab_results)
           alerts.concat(evaluate_conditions(patient))
           alerts.concat(evaluate_demographics(patient))
@@ -120,35 +143,64 @@ module Lakeraven
           }
         end
 
-        # Stubbable data fetch methods
-        def fetch_clinical_reminders
-          []
+        # The patient's cover-sheet reminders as RPMS evaluated them
+        # (ORQQPX REMINDERS LIST, through RpmsRpc::HealthSummary). nil when
+        # the read failed, so no reminder alert is made from a guess.
+        def fetch_clinical_reminders(patient_dfn)
+          RpmsRpc::HealthSummary.clinical_reminders(patient_dfn)
+        rescue RpmsRpc::Error, IOError, SystemCallError => e
+          Rails.logger.error("[cds] clinical reminders read failed: #{e.class}")
+          nil
         end
 
+        # Stubbable data fetch method
         def fetch_recent_labs
           []
         end
 
         private
 
+        def incomplete_drug_interaction_alert(message)
+          {
+            id: "cds-di-#{SecureRandom.hex(4)}",
+            category: "drug-interaction-check-incomplete",
+            severity: "high",
+            message: message,
+            source: "DrugInteractionService",
+            created_at: Time.current
+          }
+        end
+
+        # AdapterNotAvailable is the fixed unavailable reason. Anything else,
+        # including a builder failure or a check error, stays generic so the
+        # alert cannot repeat exception text or patient identifiers.
+        def incomplete_alert_message(result)
+          if result.incomplete_reason == DrugInteractionService::UNAVAILABLE_INCOMPLETE_REASON
+            UNAVAILABLE_CHECK_ALERT
+          else
+            GENERIC_INCOMPLETE_CHECK_ALERT
+          end
+        end
+
+        # nil means the load raised. An empty list is a real empty chart.
         def fetch_active_medications(patient_dfn)
-          MedicationRequest.for_patient(patient_dfn)
+          MedicationRequest.checked_for_patient(patient_dfn)
         rescue
-          []
+          nil
         end
 
         def fetch_allergies(patient_dfn)
-          AllergyIntolerance.for_patient(patient_dfn)
+          SupplementalClinicalResources.merged_allergy_intolerances_for_patient(patient_dfn)
         rescue
-          []
+          nil
         end
 
-        def evaluate_clinical_reminders
-          reminders = fetch_clinical_reminders
+        def evaluate_clinical_reminders(patient_dfn)
+          reminders = fetch_clinical_reminders(patient_dfn)
           return [] unless reminders.is_a?(Array)
 
           reminders.filter_map do |reminder|
-            next unless reminder[:status] == "DUE"
+            next unless reminder[:due_flag] == DUE_FLAG_DUE
 
             {
               id: "cds-rem-#{reminder[:ien] || SecureRandom.hex(4)}",

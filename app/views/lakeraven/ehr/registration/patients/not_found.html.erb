@@ -1,0 +1,9 @@
+<% page_title "No such patient" %>
+
+<%= page_header "No such patient" %>
+
+<%= empty_state "There is no patient with that identifier.",
+      "No record was opened.",
+      id: "no-such-patient" do %>
+  <%= link_to "Back to search", registration_patients_path %>
+<% end %>

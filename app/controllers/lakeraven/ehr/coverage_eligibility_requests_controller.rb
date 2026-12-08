@@ -3,7 +3,10 @@
 module Lakeraven
   module EHR
     class CoverageEligibilityRequestsController < ApplicationController
+      disclosure_surface :fhir_api
       include PatientCompartment
+
+      rate_limit only: :create
 
       # Returns the patient's coverage, so: read as well as write, and bound
       # to the compartment.
@@ -25,7 +28,7 @@ module Lakeraven
         end
 
         result = EligibilityCheck.call(request)
-        render_fhir(result.to_fhir)
+        render_fhir_egress(result.to_fhir)
       end
 
       private

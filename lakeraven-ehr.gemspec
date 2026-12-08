@@ -20,7 +20,7 @@ Gem::Specification.new do |spec|
     'changelog_uri' => 'https://github.com/lakeraven/lakeraven-ehr/blob/main/CHANGELOG.md'
   }
 
-  spec.required_ruby_version = '>= 3.4.0'
+  spec.required_ruby_version = '>= 4.0.0'
 
   spec.files = Dir.chdir(File.expand_path(__dir__)) do
     Dir['{app,config,db,docs,lib}/**/*', 'MIT-LICENSE', 'Rakefile', 'README.md']
@@ -29,6 +29,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'csv'
   spec.add_dependency 'ostruct'
   spec.add_dependency 'doorkeeper', '~> 5.8'
+  spec.add_dependency 'jwt', '>= 2.7', '< 4.0'
   spec.add_dependency 'pundit', '~> 2.4'
   spec.add_dependency 'rails', '>= 8.1.0'
   spec.add_dependency 'rpms-rpc', '~> 0.1'

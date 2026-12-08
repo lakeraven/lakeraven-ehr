@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+# red-before-green — do a PR's new tests fail without the PR's fix?
+#
+# For a PR that changes app code AND adds or changes minitest files, run those
+# test files against the BASE branch's app code and require at least one to
+# fail. A test that passes either way does not test the change. This automates
+# the manual mutation check (on lakeraven-ehr#631, 2 of 3 new tests failed
+# without the fix).
+#
+# How: find the merge-base, put every app path the PR touched (app/ lib/
+# config/ db/) back to its merge-base content in a scratch worktree at HEAD
+# (delete files the PR added, restore files it deleted), and run only the
+# changed *_test.rb files there. The PR's own checkout is never touched.
+#
+# Verdicts                exit  meaning
+#   EXEMPT                 0    nothing to check; the reason is printed
+#   RED                    0    >=1 test failed (or errored for a real reason) without the fix
+#   RED-FOR-WRONG-REASON   0    only missing-code errors (NameError / LoadError / NoMethodError);
+#                               the tests may fail merely because the new code is absent.
+#                               Printed as a WARNING: read them.
+#   GREEN-WITHOUT-FIX      1    every test passed without the fix
+#   UNDETERMINED           2    could not tell. Never a pass: no merge-base, no parseable
+#                               summary, zero tests run, every test skipped, unreadable errors,
+#                               a Gemfile/lockfile/gemspec/Rakefile or bin/ change alongside
+#                               tests (not revertible by restoring app paths), the scratch
+#                               worktree's Rails config resolves the test database to a name
+#                               other than the printed scratch name, or the throwaway database
+#                               setup failed.
+#
+# The summary is read only from the single "Finished in" block minitest prints; a run
+# with no such block, or more than one, is UNDETERMINED (test output can imitate a summary).
+# Known floor: a single forged "Finished in" block, printed by any process in the run (a test,
+# a subprocess, an at_exit hook) while the real summary never appears, is indistinguishable
+# from minitest's own and can give a false RED or a false GREEN-WITHOUT-FIX. This script
+# cannot close that; it is a known floor of an advisory check, which is why a RED is a
+# prompt to read the tests and not a proof that they test the change.
+# HARNESS-CHANGED is printed when the PR also changes test/test_helper.rb, test/support or
+# test/dummy: the base run used the PR's version of those, so read the verdict with care.
+# DB-CHANGED is printed when the PR also changes db/schema.rb, db/structure.sql or a
+# migration: the test database is loaded from the PR's schema before this script runs and is
+# not reverted, so the base app code ran against a schema it may not have had.
+#
+# This runs the PR's own copy of this script. It therefore cannot police a PR that edits
+# the script (or its workflow) to say what it likes. That is why it is advisory, and why the
+# workflow must stay on `pull_request`: it executes the PR's tests, so it must never gain
+# the secrets or write token that `pull_request_target` would give it.
+#
+# When DATABASE_URL is unset, the scratch worktree has no database of its own: the
+# name would be derived from a path that was just created. The script exports
+# TEST_DATABASE=lakeraven_ehr_rbg_<unique suffix> (a PostgreSQL identifier, at most
+# 63 bytes, different every run), unsets TEST_ENV_NUMBER for every command it runs
+# inside that worktree, and prints the name. The printed name is verified, not
+# assumed: the worktree runs the PR's own test/dummy/config/database.yml, which may
+# ignore TEST_DATABASE, in which case setup would act on, and teardown would drop,
+# somebody else's database. So before setup the script runs $RBG_DB_RESOLVE_CMD in
+# the worktree, with the same environment setup gets, and takes the last non-blank
+# line of its stdout (CR and trailing whitespace stripped; stderr is passed through)
+# as the database Rails resolves. By default that is a bin/rails runner printing the
+# one database in configs_for(env_name: "test"), the set db:create and db:drop act
+# on; it does not need the database to exist, and exits non-zero if more than one
+# database is configured. A non-zero exit, no output, or a name that is not byte for
+# byte the printed one is UNDETERMINED, naming both names; setup, the tests, and
+# teardown do not run, and nothing is created or dropped. Only after that match does
+# the script own the database. Setup is $RBG_DB_SETUP_CMD, defaulting to
+# "RAILS_ENV=test bin/rails db:create db:schema:load"; if it fails the verdict is
+# UNDETERMINED. Teardown is $RBG_DB_TEARDOWN_CMD, or by default
+# "RAILS_ENV=test bin/rails db:drop" (Rails' config, as setup uses, so a PGHOST
+# cannot aim the drop at another server). It runs from the cleanup trap only after
+# the test process group is gone, before the worktree is removed, on every exit
+# path including RED and a caught signal, and only when setup was started. Before
+# the drop, the script resolves the name again in the worktree; if that fails, prints
+# nothing, or differs from the printed name, the drop is skipped and a WARNING names
+# the scratch database as possibly left behind, with the dropdb command for it. A
+# teardown failure or skip does not change the verdict. With DATABASE_URL set, CI's
+# database is used and this script neither resolves, creates, nor drops one.
+#
+# On the first INT, TERM, or HUP, those three stay trapped to a handler that only
+# records later signals — they are not reset to the default — while the child is
+# stopped. Stopping sends TERM, escalates to KILL after a short grace period, and
+# waits until the whole process group is gone before teardown. During cleanup the
+# script ignores further INT/TERM/HUP so teardown, worktree removal, and scratch
+# removal always finish. An ignored signal is inherited, so the teardown command
+# survives a Ctrl-C delivered to the process group. The exit status is the verdict's
+# code when a verdict was reached, otherwise 128 plus the first signal.
+#
+# Not checked: a modified existing test file can be RED because of one new test
+# while other tests in it are vacuous; a test file that fails for an unrelated
+# reason can look RED. This is a floor, not a proof (SOFTWARE-FACTORY.md: green
+# CI is not evidence of correctness; neither is a red one).
+#
+# Usage: bin/red-before-green [--base REF] [--dry-classify]
+#   --base REF       where the PR branches from (default $RBG_BASE or origin/main)
+#   --dry-classify   print the classification only; run nothing
+# Env:
+#   RBG_EXEMPT=1     skip the check (CI sets it from the `red-green-exempt` label)
+#   RBG_TEST_CMD     the test command (default "bundle exec rails test"); changed test
+#                    files are appended as arguments
+#   RBG_DB_RESOLVE_CMD
+#                    when DATABASE_URL is unset, print the test database the scratch
+#                    worktree's Rails config resolves. Run in the worktree with the
+#                    same environment as setup (TEST_DATABASE exported, TEST_ENV_NUMBER
+#                    and DATABASE_URL unset); the answer is the last non-blank line
+#                    of its stdout, stderr is passed through. Default: a
+#                    "RAILS_ENV=test bin/rails runner" that prints the one database in
+#                    configs_for(env_name: "test") and exits non-zero if there is not
+#                    exactly one. It must not need the database to exist. Run once
+#                    before setup (a failure, no output, or a name other than the
+#                    printed TEST_DATABASE is UNDETERMINED, and nothing is set up,
+#                    run, or dropped) and again before teardown (then a failure or a
+#                    different name skips the drop with a warning).
+#   RBG_DB_SETUP_CMD when DATABASE_URL is unset, create the throwaway test database
+#                    (default "RAILS_ENV=test bin/rails db:create db:schema:load").
+#                    Runs only after RBG_DB_RESOLVE_CMD reported the printed name.
+#                    A failure is UNDETERMINED, naming the database setup.
+#   RBG_DB_TEARDOWN_CMD
+#                    drop that database. Default: "RAILS_ENV=test bin/rails db:drop"
+#                    (Rails' config, same as setup, so PGHOST cannot redirect it).
+#                    Runs from the cleanup trap, only when setup was started, after
+#                    the test process group is gone and before the worktree is
+#                    removed, including after INT, TERM, or HUP, and only if
+#                    RBG_DB_RESOLVE_CMD again reports the printed name. A failure or
+#                    a skipped drop prints a warning naming the database and does
+#                    not change the verdict. Unused when DATABASE_URL is set.
+#   RBG_REPORT=FILE  also append the verdict block to FILE (CI: $GITHUB_STEP_SUMMARY)
+#   RBG_ANNOTATE=1   also print ::warning:: workflow commands for warnings (CI sets it)
+set -uo pipefail
+
+BASE="${RBG_BASE:-origin/main}"
+DRY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) BASE="${2:?--base needs a ref}"; shift 2 ;;
+    --dry-classify) DRY=1; shift ;;
+    -h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d'; exit 0 ;;
+    *) echo "red-before-green: unknown argument '$1'" >&2; exit 2 ;;
+  esac
+done
+
+TEST_CMD="${RBG_TEST_CMD:-bundle exec rails test}"
+APP_PATHS="app lib config db"
+
+# verdict NAME EXIT_CODE [detail lines...] — print the verdict block and leave.
+HARNESS_FILES=""; DB_FILES=""
+verdict() {
+  local name="$1" code="$2"; shift 2
+  local block="VERDICT: $name"
+  local line harness_msg="" db_msg=""
+  for line in "$@"; do block="$block"$'\n'"  $line"; done
+  if [ -n "$HARNESS_FILES" ]; then
+    harness_msg="HARNESS-CHANGED: the PR also changes $(printf '%s\n' "$HARNESS_FILES" | sed '/^$/d' | paste -sd' ' -); the base run used the PR's version of these, so this verdict may not reflect the app code alone."
+    block="$block"$'\n'"  WARNING $harness_msg"
+  fi
+  if [ -n "$DB_FILES" ]; then
+    db_msg="DB-CHANGED: the PR also changes $(printf '%s\n' "$DB_FILES" | sed '/^$/d' | paste -sd' ' -); the test database was loaded from the PR's schema before the base run and is not reverted, so the base app code may have run against a schema it never had."
+    block="$block"$'\n'"  WARNING $db_msg"
+  fi
+  echo "$block"
+  if [ "${RBG_ANNOTATE:-0}" = "1" ]; then
+    case "$name" in
+      RED-FOR-WRONG-REASON|GREEN-WITHOUT-FIX|UNDETERMINED) echo "::warning title=red-before-green::$name: ${1:-}" ;;
+    esac
+    [ -n "$harness_msg" ] && echo "::warning title=red-before-green::$harness_msg"
+    [ -n "$db_msg" ] && echo "::warning title=red-before-green::$db_msg"
+  fi
+  [ -n "${RBG_REPORT:-}" ] && printf '### Red before green\n\n```\n%s\n```\n' "$block" >> "$RBG_REPORT"
+  # A signal during cleanup must exit with this code, not 128+signal.
+  VERDICT_CODE=$code
+  exit "$code"
+}
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || verdict UNDETERMINED 2 "not inside a git checkout"
+cd "$ROOT" || verdict UNDETERMINED 2 "cannot enter $ROOT"
+
+MB=$(git merge-base "$BASE" HEAD 2>/dev/null) \
+  || verdict UNDETERMINED 2 "no merge-base between '$BASE' and HEAD (unknown ref or shallow clone: fetch full history)"
+
+# Status + path of every app file the PR touched. No rename detection: a rename
+# is a delete (restore) plus an add (remove).
+APP_CHANGES=$(git diff --name-status --no-renames "$MB" HEAD -- $APP_PATHS) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+APP_FILES=$(printf '%s\n' "$APP_CHANGES" | awk -F'\t' 'NF>=2 {print $2}')
+
+# Added/copied/modified/renamed-to test files; deleted ones cannot run.
+CHANGED_TESTS=$(git diff --name-only --no-renames --diff-filter=ACMRT "$MB" HEAD -- test features) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+MINITEST_FILES=$(printf '%s\n' "$CHANGED_TESTS" | grep -E '^test/.*_test\.rb$' | grep -v '^test/dummy/' || true)
+FEATURE_FILES=$(printf '%s\n' "$CHANGED_TESTS" | grep -E '^features/' || true)
+
+# Build and dependency files: putting app paths back cannot revert these.
+DEP_FILES=$(git diff --name-only --no-renames "$MB" HEAD -- Gemfile Gemfile.lock '*.gemspec' Rakefile) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+# bin/ scripts are not app paths either: they can change behavior and are not put back.
+BIN_FILES=$(git diff --name-only --no-renames "$MB" HEAD -- bin) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+# The PR's schema and migrations: the test database is built from the PR's, not the base's.
+DB_FILES=$(git diff --name-only --no-renames "$MB" HEAD -- db/schema.rb db/structure.sql db/migrate) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+# The PR's test harness: what runs the base app code in the scratch worktree.
+HARNESS_FILES=$(git diff --name-only --no-renames "$MB" HEAD -- test/test_helper.rb test/support test/dummy) \
+  || verdict UNDETERMINED 2 "git diff failed against merge-base ${MB:0:7}"
+
+oneline() { printf '%s\n' "$1" | sed '/^$/d' | paste -sd' ' -; }
+
+EXEMPT_REASON=""; UNDET_REASON=""
+if [ "${RBG_EXEMPT:-0}" = "1" ]; then
+  EXEMPT_REASON="RBG_EXEMPT=1 (the red-green-exempt label is set); a person chose to skip this check"
+elif [ -n "$DEP_FILES$BIN_FILES" ] && [ -n "$MINITEST_FILES" ]; then
+  UNDET_REASON="$(oneline "$DEP_FILES
+$BIN_FILES") changed alongside tests; reverting app paths cannot revert dependencies or bin/ scripts, so this check cannot tell whether the tests need the change"
+elif [ -z "$APP_FILES" ]; then
+  EXEMPT_REASON="no app-code change (nothing under $APP_PATHS differs from the base)"
+elif [ -z "$MINITEST_FILES" ]; then
+  EXEMPT_REASON="no changed minitest files to run"
+  [ -n "$FEATURE_FILES" ] && EXEMPT_REASON="$EXEMPT_REASON; features changed but cucumber features are not run by this check"
+fi
+
+echo "base: ${MB:0:7} ($BASE)"
+echo "app: $(oneline "$APP_FILES")"
+echo "tests: $(oneline "$MINITEST_FILES")"
+[ -n "$DEP_FILES" ] && echo "deps: $(oneline "$DEP_FILES")"
+[ -n "$BIN_FILES" ] && echo "bin: $(oneline "$BIN_FILES")"
+[ -n "$DB_FILES" ] && echo "db: $(oneline "$DB_FILES")"
+[ -n "$HARNESS_FILES" ] && echo "harness: $(oneline "$HARNESS_FILES")"
+[ -n "$FEATURE_FILES" ] && echo "features: $(oneline "$FEATURE_FILES")"
+if [ -n "$EXEMPT_REASON" ]; then echo "exempt: yes ($EXEMPT_REASON)"; else echo "exempt: no"; fi
+[ -n "$UNDET_REASON" ] && echo "undetermined: $UNDET_REASON"
+
+[ $DRY -eq 1 ] && exit 0
+[ -n "$UNDET_REASON" ] && verdict UNDETERMINED 2 "$UNDET_REASON"
+[ -n "$EXEMPT_REASON" ] && verdict EXEMPT 0 "$EXEMPT_REASON"
+
+# --- scratch worktree at HEAD with the app code put back to the base ---------
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/rbg.XXXXXX") || verdict UNDETERMINED 2 "cannot create a scratch directory"
+WT="$SCRATCH/wt"
+# 0 until this script's own setup of the throwaway TEST_DATABASE has started, which
+# happens only after the worktree's Rails config was seen to resolve that exact
+# name. The trap drops the database (after resolving it again), then the worktree.
+RBG_OWN_DB=0
+# eval, not a bare expansion: these are command lines (the defaults start with
+# RAILS_ENV=test), same as TEST_CMD below. Teardown uses Rails' config, as setup
+# does, and runs only after the test process group is gone.
+# The resolver prints the database Rails would use for the test environment in the
+# worktree. configs_for(env_name: "test") is the set db:create and db:drop act on,
+# so the answer covers what setup and teardown would touch; with more than one
+# database configured, one name could not vouch for the rest, so it exits non-zero.
+# Reading the configuration does not connect, so the database need not exist.
+read -r -d '' DEFAULT_DB_RESOLVE_CMD <<'RUBY' || true
+RAILS_ENV=test bin/rails runner 'c = ActiveRecord::Base.configurations.configs_for(env_name: Rails.env).map(&:database).uniq; abort %(red-before-green: #{c.size} test databases configured, not 1) unless c.size == 1; print c.first'
+RUBY
+DB_RESOLVE_CMD="${RBG_DB_RESOLVE_CMD:-$DEFAULT_DB_RESOLVE_CMD}"
+DB_SETUP_CMD="${RBG_DB_SETUP_CMD:-RAILS_ENV=test bin/rails db:create db:schema:load}"
+DB_TEARDOWN_CMD="${RBG_DB_TEARDOWN_CMD:-RAILS_ENV=test bin/rails db:drop}"
+
+# PID of the setup or test command while it runs; empty otherwise. That command
+# is a process-group leader so a signal can kill it and its children
+# (bin/rails test) without killing this script.
+CHILD_PID=""
+# Process-group leader of the last setup or test command, until that group is gone.
+GROUP_PID=""
+# First caught HUP/INT/TERM (1/2/15). Empty until one arrives. Later signals do not replace it.
+FIRST_SIGNAL=""
+# Verdict exit code, once verdict() is reached. A later signal must not replace it.
+VERDICT_CODE=""
+# 1 while the first signal is stopping the child, or while cleanup is running.
+STOPPING=0
+
+# True while pid or its process group still has a live or zombie member.
+# kill -0 succeeds on a zombie, which teardown would still see as alive.
+group_alive() {
+  kill -0 -"$1" 2>/dev/null || kill -0 "$1" 2>/dev/null
+}
+
+# Reap pid when it is a zombie. A live process is left alone (wait would block).
+reap_leader() {
+  local pid="$1" stat
+  stat=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)
+  case "$stat" in
+    Z*) wait "$pid" 2>/dev/null || true ;;
+  esac
+}
+
+# TERM the group, escalate to KILL after the grace period, then wait until every
+# member is gone (zombies reaped). Teardown runs only after this returns, so no
+# leftover connection blocks db:drop. 30 tenths is 3s: long enough for a rails
+# process to exit, short enough that a TERM-ignoring process is still killed
+# promptly.
+terminate_child() {
+  local pid="${CHILD_PID:-}" i=0
+  [ -n "$pid" ] || pid="${GROUP_PID:-}"
+  [ -n "$pid" ] || return 0
+  CHILD_PID=""
+  reap_leader "$pid"
+  if group_alive "$pid"; then
+    kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 30 ]; do
+      reap_leader "$pid"
+      group_alive "$pid" || break
+      i=$((i + 1))
+      sleep 0.1
+    done
+  fi
+  if group_alive "$pid"; then
+    kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 50 ]; do
+      reap_leader "$pid"
+      group_alive "$pid" || break
+      i=$((i + 1))
+      sleep 0.1
+    done
+  fi
+  reap_leader "$pid"
+  if ! group_alive "$pid"; then
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+
+# Before teardown, and before a later command replaces GROUP_PID.
+ensure_group_gone() {
+  local pid="${CHILD_PID:-}"
+  [ -n "$pid" ] || pid="${GROUP_PID:-}"
+  [ -n "$pid" ] || return 0
+  if group_alive "$pid"; then
+    CHILD_PID=$pid
+    terminate_child
+  else
+    reap_leader "$pid"
+    wait "$pid" 2>/dev/null || true
+  fi
+  if [ "${GROUP_PID:-}" = "$pid" ]; then
+    GROUP_PID=""
+  fi
+}
+
+# Remember the first signal only. Must not `return`: in a trap, return leaves
+# the function that was interrupted (the stop wait), which would start teardown
+# while the test process is still alive.
+record_signal() {
+  [ -n "$FIRST_SIGNAL" ] || FIRST_SIGNAL=$1
+}
+
+# Bash delivers traps during wait, not while a foreground command runs.
+# Further INT/TERM/HUP only record until cleanup ignores them. Do not restore
+# the default disposition: the next signal would kill this script and skip the
+# rest of the stop.
+on_signal() {
+  record_signal "$1"
+  trap 'record_signal 1' HUP
+  trap 'record_signal 2' INT
+  trap 'record_signal 15' TERM
+  if [ "$STOPPING" -eq 0 ]; then
+    STOPPING=1
+    set +m
+    terminate_child
+    if [ -n "${VERDICT_CODE:-}" ]; then
+      exit "$VERDICT_CODE"
+    fi
+    exit $((128 + FIRST_SIGNAL))
+  fi
+}
+
+cleanup() {
+  local status=$?
+  STOPPING=1
+  # Ignore, not catch: the child inherits it, so a Ctrl-C to the process group
+  # does not kill teardown, worktree removal, or scratch removal either.
+  trap '' HUP INT TERM
+  set +m
+  ensure_group_gone
+  if [ "$RBG_OWN_DB" -eq 1 ]; then
+    # Drop before the worktree is removed, on every exit path, and only once
+    # the test process group is gone. The drop acts on whatever Rails resolves
+    # in the worktree, so resolve again first and drop only when that is still
+    # the database this run's setup created; otherwise leave it and say so.
+    # The verdict's code, when one was reached, is what this trap exits with;
+    # otherwise 128 plus the first signal.
+    if ! resolve_db "$SCRATCH/resolve.teardown.out"; then
+      echo "red-before-green: WARNING: not dropping test database ${TEST_DATABASE}: ${RESOLVE_PROBLEM}. If ${TEST_DATABASE} exists it was created by this run and is left behind; drop it with: dropdb ${TEST_DATABASE}" >&2
+    elif ! ( cd "$WT" && eval "$DB_TEARDOWN_CMD" ); then
+      echo "red-before-green: WARNING: failed to drop test database ${TEST_DATABASE}; drop it with: dropdb ${TEST_DATABASE}" >&2
+    fi
+  fi
+  git worktree remove --force "$WT" >/dev/null 2>&1 || true
+  git worktree prune >/dev/null 2>&1 || true
+  rm -rf "$SCRATCH" || true
+  if [ -n "${VERDICT_CODE:-}" ]; then
+    status=$VERDICT_CODE
+  elif [ -n "${FIRST_SIGNAL:-}" ]; then
+    status=$((128 + FIRST_SIGNAL))
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'on_signal 1' HUP
+trap 'on_signal 2' INT
+trap 'on_signal 15' TERM
+
+# Run argv in its own process group and wait for it. "-" inherits stdout and
+# stderr (the setup command); any other argument is the test log path.
+run_group() {
+  local log="$1"
+  shift
+  # Monitor mode gives the background command its own process group.
+  set -m
+  if [ "$log" = "-" ]; then
+    "$@" &
+  else
+    "$@" >"$log" 2>&1 &
+  fi
+  CHILD_PID=$!
+  GROUP_PID=$CHILD_PID
+  set +m
+  local rc=0
+  wait "$CHILD_PID" || rc=$?
+  CHILD_PID=""
+  return "$rc"
+}
+
+# resolve_db OUTFILE — run $DB_RESOLVE_CMD in the scratch worktree, in its own
+# process group like setup, with stdout in OUTFILE and stderr passed through. The
+# answer is the last non-blank line of that stdout, CR and trailing whitespace
+# stripped. Returns 0 only when the command exited 0 and the answer is byte for
+# byte $TEST_DATABASE. Otherwise RESOLVE_PROBLEM says why, and the caller must not
+# touch any database: an absent or different answer is not a name to act on.
+RESOLVE_PROBLEM=""
+resolve_db() {
+  local out="$1" rc=0 resolved
+  RESOLVE_PROBLEM=""
+  run_group - bash -c 'cd "$1" && exec >"$3" && eval "$2"' rbg "$WT" "$DB_RESOLVE_CMD" "$out" || rc=$?
+  ensure_group_gone
+  if [ "$rc" -ne 0 ]; then
+    RESOLVE_PROBLEM="database resolution failed (RBG_DB_RESOLVE_CMD exited $rc in the scratch worktree), so the database Rails resolves there is unknown"
+    return 1
+  fi
+  resolved=$(tr -d '\r' < "$out" 2>/dev/null | sed -e 's/[[:space:]]*$//' -e '/^$/d' | tail -n 1)
+  if [ -z "$resolved" ]; then
+    RESOLVE_PROBLEM="database resolution printed no database name (RBG_DB_RESOLVE_CMD wrote no non-blank line to stdout in the scratch worktree), so the database Rails resolves there is unknown"
+    return 1
+  fi
+  if [ "$resolved" != "$TEST_DATABASE" ]; then
+    RESOLVE_PROBLEM="the scratch worktree resolves the test database to '$resolved', not to the scratch name '$TEST_DATABASE' (its database.yml, or RBG_DB_RESOLVE_CMD, does not follow TEST_DATABASE)"
+    return 1
+  fi
+  return 0
+}
+
+git worktree add -q --detach "$WT" HEAD >/dev/null 2>&1 \
+  || verdict UNDETERMINED 2 "cannot create a scratch worktree at HEAD"
+
+while IFS=$'\t' read -r status path; do
+  [ -z "$path" ] && continue
+  case "$status" in
+    A) rm -f "$WT/$path" ;;
+    *) git -C "$WT" checkout -q "$MB" -- "$path" 2>/dev/null \
+         || verdict UNDETERMINED 2 "cannot restore $path from ${MB:0:7}" ;;
+  esac
+done <<EOF
+$APP_CHANGES
+EOF
+
+# A scratch worktree's path-derived database does not exist. Without DATABASE_URL,
+# name one for this run (valid identifier, <=63 bytes, different every invocation)
+# and create it here. CI sets DATABASE_URL and has already loaded that database.
+if [ -z "${DATABASE_URL:-}" ]; then
+  unset DATABASE_URL
+  # Rails appends _<n> when TEST_ENV_NUMBER is set, so setup, the tests, and
+  # teardown would not use the printed name. Unset for all three.
+  unset TEST_ENV_NUMBER
+  raw=$(basename "$SCRATCH" | tr -cd 'A-Za-z0-9' | tr '[:upper:]' '[:lower:]')
+  [ -n "$raw" ] || raw="run"
+  rand=$(printf '%04x' "$RANDOM")
+  TEST_DATABASE="lakeraven_ehr_rbg_${raw}_$$_${rand}"
+  [ "${#TEST_DATABASE}" -le 63 ] || TEST_DATABASE="${TEST_DATABASE:0:63}"
+  export TEST_DATABASE
+  echo "test database: $TEST_DATABASE"
+  # The worktree runs the PR's database.yml, which may ignore TEST_DATABASE and
+  # name a database that already belongs to somebody. Setup, and so the later
+  # drop, may act only on a config seen to resolve the printed name; anything
+  # else, including a resolver that fails or says nothing, is a refusal.
+  resolve_db "$SCRATCH/resolve.setup.out" \
+    || verdict UNDETERMINED 2 "$RESOLVE_PROBLEM; refusing to set up, test against, or drop a database for scratch name $TEST_DATABASE"
+  # Ownership starts here, after the verified match and right before setup:
+  # from now on the cleanup trap drops the database (after resolving it again).
+  RBG_OWN_DB=1
+  if ! run_group - bash -c 'cd "$1" && eval "$2"' rbg "$WT" "$DB_SETUP_CMD"; then
+    verdict UNDETERMINED 2 "database setup failed (TEST_DATABASE=$TEST_DATABASE)"
+  fi
+  ensure_group_gone
+else
+  unset TEST_DATABASE
+fi
+
+echo "running against the base app code: $(oneline "$MINITEST_FILES")"
+LOG="$SCRATCH/run.log"
+TESTS=()
+while IFS= read -r f; do [ -n "$f" ] && TESTS+=("$f"); done <<EOF
+$MINITEST_FILES
+EOF
+# TEST_CMD is intentionally word-split: it is a command line, not one word.
+# exec makes that command the process-group leader so a signal kills it and
+# its children (bin/rails test), not only the shell that launched it.
+# shellcheck disable=SC2086
+run_group "$LOG" bash -c 'cd "$1" && shift && exec "$@"' rbg "$WT" $TEST_CMD "${TESTS[@]}"
+RC=$?
+cat "$LOG"
+echo
+# A runner on Windows-style line endings must not hide a complete run: parse a copy without CRs.
+CLEAN="$SCRATCH/run.clean.log"
+tr -d '\r' < "$LOG" > "$CLEAN"
+
+# Read the summary only from the one "Finished in" block minitest prints: its first non-blank
+# line, anchored at the start of the line. Any process in the run can print a line shaped like
+# a summary, so a run with more than one such block is not trusted either.
+FINISHED=$(grep -c '^Finished in ' "$CLEAN" || true)
+[ "$FINISHED" = "1" ] \
+  || verdict UNDETERMINED 2 "the test run (exit $RC) printed ${FINISHED} 'Finished in' blocks, not exactly 1; it did not run to completion or its output cannot be trusted"
+SUMMARY=$(awk '/^Finished in / {f=1; next} f && NF == 0 {next} f {print; exit}' "$CLEAN" \
+  | grep -E '^[0-9]+ runs, [0-9]+ assertions, [0-9]+ failures, [0-9]+ errors(, [0-9]+ skips)?' || true)
+[ -n "$SUMMARY" ] || verdict UNDETERMINED 2 "no 'N runs, ... failures, ... errors' summary directly after the 'Finished in' line (exit $RC)"
+
+num() { printf '%s\n' "$SUMMARY" | sed -nE "s/.*[^0-9]([0-9]+) $1.*/\1/p;s/^([0-9]+) $1.*/\1/p" | head -1; }
+RUNS=$(num runs); FAILURES=$(num failures); ERRORS=$(num errors); SKIPS=$(num skips)
+RUNS=${RUNS:-0}; FAILURES=${FAILURES:-0}; ERRORS=${ERRORS:-0}; SKIPS=${SKIPS:-0}
+
+[ "$RUNS" -gt 0 ] || verdict UNDETERMINED 2 "0 tests ran: $SUMMARY"
+[ $((RUNS - SKIPS)) -gt 0 ] || verdict UNDETERMINED 2 "every test was skipped, which proves nothing: $SUMMARY"
+
+if [ "$FAILURES" -gt 0 ]; then
+  verdict RED 0 "$SUMMARY" "the new tests fail without the fix, as they should"
+fi
+
+if [ "$ERRORS" -gt 0 ]; then
+  # The exception line follows "Error:" and the test name.
+  EXC=$(awk '/^Error:$/ {getline; getline; print}' "$CLEAN" | sed '/^$/d')
+  READABLE=$(printf '%s\n' "$EXC" | sed '/^$/d' | wc -l | tr -d ' ')
+  OTHER=$(printf '%s\n' "$EXC" | sed '/^$/d' | grep -Evc '^(NameError|LoadError|NoMethodError)' || true)
+  if [ "${OTHER:-0}" -gt 0 ]; then
+    verdict RED 0 "$SUMMARY" "$OTHER error(s) are not missing-code errors, so the tests are red for a real reason"
+  fi
+  # "Every error is missing code" is only a claim when every error was read.
+  [ "$READABLE" -eq "$ERRORS" ] \
+    || verdict UNDETERMINED 2 "$SUMMARY" "$ERRORS error(s) reported but only $READABLE exception line(s) could be read, so they cannot be classed as missing code"
+  verdict RED-FOR-WRONG-REASON 0 "$SUMMARY" \
+    "WARNING: every error is a NameError / LoadError / NoMethodError. The tests may fail only because the" \
+    "new code is absent, not because they check its behavior. Read them before trusting this."
+fi
+
+[ "$RC" -eq 0 ] || verdict UNDETERMINED 2 "$SUMMARY" "no failures reported, but the runner exited $RC"
+verdict GREEN-WITHOUT-FIX 1 "$SUMMARY" \
+  "these tests pass with the app code reverted to the base, so they do not test this change" \
+  "(add the label red-green-exempt only if the change is not testable this way, e.g. a refactor)"

@@ -1,0 +1,33 @@
+# The RPMS broker this app signs on to and reads through; the engine reads it
+# with config_for(:rpms). lakeraven-ehr is a front end for RPMS: without a
+# host here, the app boots, logs "No RPMS backend configured", and sign-in fails.
+#
+#   broker  cia (an RPMS CIA broker: a YottaDB stack's 9100, an IRIS stack's 9200)
+#           or xwb (a stock VistA XWB broker)
+#   host    the broker's host
+#   port    the broker's port
+#
+# There is no UCI (namespace) setting: the CIA client asks for an empty one, which
+# the broker reads as its own namespace, on a YottaDB or an IRIS stack alike
+# (rpms-rpc#572). RPMS_UCI in the environment overrides that, and is needed only
+# to run in a namespace other than the broker's own.
+#
+# Each value can come from the environment, as database.yml takes DATABASE_URL.
+# broker and host are quoted: a bare `on` or `null` would otherwise load as a boolean or nil.
+default: &default
+  broker: "<%= ENV.fetch("VISTA_BROKER", "cia") %>"
+  host: "<%= ENV["VISTA_RPC_HOST"] %>"
+  port: <%= ENV.fetch("VISTA_RPC_PORT", 9100) %>
+
+# A local openrpms image: docker run -p 127.0.0.1:9100:9100 ghcr.io/lakeraven/openrpms:$TAG
+development:
+  <<: *default
+  host: "<%= ENV.fetch("VISTA_RPC_HOST", "127.0.0.1") %>"
+
+# The suite runs on the engine's stand-in for RPMS (test_helper.rb), which replaces any
+# client built here. Only test/system/live names a broker, through VISTA_*.
+test:
+  <<: *default
+
+production:
+  <<: *default

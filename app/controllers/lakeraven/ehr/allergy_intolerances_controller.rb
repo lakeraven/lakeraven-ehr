@@ -3,18 +3,13 @@
 module Lakeraven
   module EHR
     class AllergyIntolerancesController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
-      compartment_bound :index, param: :patient, require_param: true
+      private
 
-      def index
-        dfn = patient_compartment_dfn
-        results = AllergyIntolerance.for_patient(dfn)
-        render_bundle(results.map { |r| { resourceType: "AllergyIntolerance" }.merge(r) })
-      end
-
-      def show
-        render_not_found("AllergyIntolerance", params[:id])
+      def patient_resources(dfn)
+        SupplementalClinicalResources.merged_allergy_intolerances_for_patient(dfn).map(&:to_fhir)
       end
     end
   end

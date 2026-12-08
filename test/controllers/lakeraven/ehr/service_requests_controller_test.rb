@@ -31,10 +31,17 @@ module Lakeraven
       end
 
       test "entries have correct resourceType" do
+        RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
+          { ien: "1001", patient_dfn: 1, status: "active", type: "C",
+            date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
+        ])
+
         get "/lakeraven-ehr/ServiceRequest", params: { patient: "1" }, headers: @headers
         assert_response :ok
         body = JSON.parse(response.body)
-        body["entry"]&.each do |entry|
+        entries = body["entry"]
+        assert entries.is_a?(Array) && entries.any?, "ServiceRequest bundle should include entries"
+        entries.each do |entry|
           assert_equal "ServiceRequest", entry.dig("resource", "resourceType")
         end
       end

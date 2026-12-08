@@ -5,41 +5,29 @@ require "test_helper"
 module Lakeraven
   module EHR
     class RemindersGatewayTest < ActiveSupport::TestCase
-      # Test double for the eventual RpmsRpc::Reminders module — captures
-      # calls so we can prove the gateway actually delegates.
-      class FakeRemindersAPI
-        attr_reader :calls
-
-        def initialize(returns)
-          @returns = returns
-          @calls = []
-        end
-
-        def for_visit(dfn, visit_ien)
-          @calls << { dfn: dfn, visit_ien: visit_ien }
-          @returns
-        end
-      end
-
-      test "for_visit returns empty array when no provider is available" do
-        result = RemindersGateway.for_visit(8791, 2090061, via: nil)
+      test "applicable returns empty array when no provider is available" do
+        result = RemindersGateway.applicable(8791, 44, via: nil)
         assert_equal [], result
       end
 
-      test "for_visit delegates to the provider's for_visit with dfn and visit_ien" do
-        reminders = [ { id: 1, name: "Annual physical due" } ]
-        fake = FakeRemindersAPI.new(reminders)
-        result = RemindersGateway.for_visit(8791, 2090061, via: fake)
+      # The gateway asks rpms-rpc's Reminders.applicable for the patient at
+      # the location, as strings, and hands back its rows: the engine's due
+      # flag is already the row's status there.
+      test "applicable reads the reminder engine for the patient at the location" do
+        RpmsStandIn.answer(RpmsRpc::Reminders, :applicable, "8791", "44", with: [
+          { id: 12, name: "Diabetic eye exam", status: :due, due_flag: 1, due_now: true, has_dialog: false },
+          { id: 13, name: "Tobacco screen", status: :not_applicable, due_flag: 2, due_now: false, has_dialog: false }
+        ])
 
-        assert_equal reminders, result
-        # Gateway normalizes identifiers to strings before delegating.
-        assert_equal [ { dfn: "8791", visit_ien: "2090061" } ], fake.calls
+        result = RemindersGateway.applicable(8791, 44)
+
+        assert_equal [ %w[8791 44] ], RpmsStandIn.calls(RpmsRpc::Reminders, :applicable).map { |c| c[:args] }
+        assert_equal [ [ "Diabetic eye exam", :due, true ], [ "Tobacco screen", :not_applicable, false ] ],
+          result.map { |r| [ r[:name], r[:status], r[:due_now] ] }
       end
 
-      test "default_provider resolves to RpmsRpc::Reminders now that the gem ships it" do
-        provider = RemindersGateway.default_provider
-        refute_nil provider, "expected RpmsRpc::Reminders to be loaded via the gateway's guarded require"
-        assert_equal "RpmsRpc::Reminders", provider.name
+      test "default_provider resolves to RpmsRpc::Reminders" do
+        assert_equal "RpmsRpc::Reminders", RemindersGateway.default_provider.name
       end
     end
   end

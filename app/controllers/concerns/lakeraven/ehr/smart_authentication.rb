@@ -8,6 +8,7 @@ module Lakeraven
   module EHR
     module SmartAuthentication
       extend ActiveSupport::Concern
+      include SessionIdleLimit
 
       # Doorkeeper application that owns every browser-session token. Tokens
       # minted for a browser are recognisable by it, which is what lets them be
@@ -15,12 +16,6 @@ module Lakeraven
       # them. #491's screening surface depends on this predicate — keep its
       # semantics stable.
       BROWSER_SSO_APP_NAME = "Lakeraven EHR Browser SSO"
-
-      # How long a browser session may sit idle before its token stops being
-      # accepted. The token's own 12-hour expiry is the outer bound; this is
-      # the inner one, and without it a signed-in workstation stayed signed in
-      # for half a day of inactivity.
-      SESSION_IDLE_TIMEOUT = 30.minutes
 
       # GET/HEAD/OPTIONS are reads. Defined here rather than assumed from a
       # sibling branch: #501 introduces the same constant in this same module
@@ -31,8 +26,35 @@ module Lakeraven
       # rule to remember.
       READ_METHODS = %w[GET HEAD OPTIONS].freeze unless defined?(READ_METHODS)
 
+      # "Bearer <token>", any case: the one shape both the token lookup and
+      # the fhir_api gate read a header credential from.
+      BEARER_HEADER = /\ABearer\s+(.+)\z/i
+      BEARER_RULE_KEY = :smart_bearer
+
+      # True when +request+ carries a header bearer token (headers only).
+      def self.bearer_authorization?(request)
+        request.headers["Authorization"].to_s.match?(BEARER_HEADER)
+      end
+
       included do
         attr_reader :current_token
+
+        # A header bearer token to any controller here is the FHIR API
+        # (#970): closed until the host opens fhir_api, refused in #process
+        # ahead of every callback. A browser session (no Authorization
+        # header, or a non-Bearer one) is untouched. Plain objects that
+        # borrow these helpers (BannerToken) have no #process to gate.
+        if self < AbstractController::Base
+          include DisclosureSurfaceGate
+          bearer_disclosure_surface :fhir_api
+        end
+      end
+
+      class_methods do
+        # Restates which surface a header bearer request here belongs to.
+        def bearer_disclosure_surface(surface)
+          disclosure_surface surface, if: :disclosure_bearer_request?, key: BEARER_RULE_KEY
+        end
       end
 
       def authenticate_smart_token!
@@ -60,6 +82,15 @@ module Lakeraven
         # replayed from a log, lifted from a proxy — it is refused, and a
         # header token claiming to be one of ours is refused too.
         unless session_token_binding_holds?(token, source)
+          render_unauthorized("Invalid or revoked token")
+          return
+        end
+
+        # A token from a SMART launch (#839, #844) lives only as long as the
+        # browser session its user approved it in, and that session's RPMS
+        # connection. Once either is gone the token is revoked here, so it
+        # never reads RPMS as anyone, and the app has to launch again.
+        unless launched_token_binding_holds?(token)
           render_unauthorized("Invalid or revoked token")
           return
         end
@@ -145,11 +176,13 @@ module Lakeraven
         false
       end
 
-      # Check if token can read the given FHIR resource type.
-      def can_read?(resource_type)
+      # Check if token can read the given FHIR resource type. SMART v2 splits
+      # reading in two: `r` reads by id, `s` searches. A v1 `.read` carries
+      # both (SmartScope).
+      def can_read?(resource_type, permission = "r")
         return false unless current_token
 
-        scope_permits?(resource_type, %w[read *])
+        scope_permits?(resource_type, permission)
       end
 
       # Authorization for the CURRENT request's HTTP verb. A read scope must
@@ -168,7 +201,21 @@ module Lakeraven
       end
 
       def can_perform?(resource_type)
-        read_request? ? can_read?(resource_type) : can_write?(resource_type)
+        read_request? ? can_read?(resource_type, read_permission) : can_write?(resource_type)
+      end
+
+      # An index action is a FHIR search (`s`); every other read, a show or
+      # an operation such as $expand, reads by id (`r`).
+      def read_permission
+        action_name == "index" ? "s" : "r"
+      end
+
+      # The SMART v2 permission a state-changing verb needs. An unrecognised
+      # verb needs update, never nothing.
+      WRITE_PERMISSIONS = { "POST" => "c", "PUT" => "u", "PATCH" => "u", "DELETE" => "d" }.freeze
+
+      def write_permission
+        WRITE_PERMISSIONS.fetch(request.request_method, "u")
       end
 
       # Resource types pulled into a bundle by _include / _revinclude are
@@ -178,11 +225,13 @@ module Lakeraven
         Array(types).select { |t| can_read?(t) }
       end
 
-      # Check if token can write the given FHIR resource type (SMART v2).
-      def can_write?(resource_type)
+      # Check if token can change the given FHIR resource type: create for a
+      # POST, update for PUT/PATCH, delete for DELETE. A v1 `.write` carries
+      # all three (SmartScope).
+      def can_write?(resource_type, permission = write_permission)
         return false unless current_token
 
-        scope_permits?(resource_type, %w[write c *])
+        scope_permits?(resource_type, permission)
       end
 
       # Enforce patient compartment for patient-context tokens.
@@ -227,12 +276,8 @@ module Lakeraven
 
       private
 
-      def scope_permits?(resource_type, actions)
-        token_scopes = current_token.scopes.to_s.split
-        allowed = %w[patient user system].flat_map do |context|
-          actions.flat_map { |a| [ "#{context}/#{resource_type}.#{a}", "#{context}/*.#{a}" ] }
-        end
-        (token_scopes & allowed).any?
+      def scope_permits?(resource_type, permission, contexts: SmartScope::CONTEXTS)
+        SmartScope.permits?(current_token.scopes.to_s, resource_type, permission, contexts: contexts)
       end
 
       def extract_bearer_token
@@ -240,7 +285,7 @@ module Lakeraven
         # is what the browser-credential rules below are decided on.
         auth = request.headers["Authorization"]
         if auth.present?
-          match = auth.match(/\ABearer\s+(.+)\z/i)
+          match = auth.match(BEARER_HEADER)
           # A present-but-non-Bearer header (a proxy-injected `Basic`, say) is
           # "no bearer token FOUND", not "a header arrived, so refuse" — so it
           # falls through to the session path below rather than short-circuiting.
@@ -274,6 +319,10 @@ module Lakeraven
       # controller (ActionController::API) stays bearer-only.
       def session_token_fallback_allowed?
         false
+      end
+
+      def disclosure_bearer_request?
+        SmartAuthentication.bearer_authorization?(request)
       end
 
       # A browser-session token is valid ONLY when it arrives through the
@@ -338,26 +387,23 @@ module Lakeraven
         nil
       end
 
-      def session_idle_expired?
-        last_seen = session[:last_seen_at]
-        return false if last_seen.blank?
-
-        Time.current.to_i - last_seen.to_i > SESSION_IDLE_TIMEOUT.to_i
-      end
-
       # Revoke whatever SMART token this session carries, then clear it. Every
       # path that ends a session goes through here or WebController's
       # equivalent — sign-out, idle expiry, a failed sign-on, a broker outage,
       # and a DIFFERENT human signing in at the same workstation.
       def revoke_session_smart_token!
+        release_consent_kiosk_lock! if respond_to?(:release_consent_kiosk_lock!, true)
         raw = session[:smart_token].presence
         if raw
           token = Doorkeeper::AccessToken.by_token(raw)
           token.revoke if token && !token.revoked?
+          # The token's RPMS connection goes with it (ADR 0011 §4).
+          RpmsSessions.release(RpmsSessions.key_for(token)) if token && RpmsSessions.enabled?
         end
         session.delete(:smart_token)
         session.delete(:duz)
         session.delete(:last_seen_at)
+        session.delete(:rpms_pool_key)
       rescue StandardError => e
         Rails.logger.error("Session token revocation failed: #{e.class}")
       end
@@ -400,6 +446,9 @@ module Lakeraven
       # construction. A header/system token has no DUZ and gets nil: system
       # callers must not inherit a human's signature.
       def current_duz
+        # A launched token acts for the user who approved it: their DUZ, kept
+        # on the authorization, never read from the token's resource owner.
+        return launched_authorization.duz if launched_authorization
         return nil unless current_token && browser_sso_token?(current_token)
         # resource_owner_id carries the DUZ for a browser token and the patient
         # DFN for a patient-context token — two identifier namespaces in one
@@ -413,11 +462,29 @@ module Lakeraven
 
       # Display name of the signed-in clinician, for the audit trail.
       def current_user_name
+        return launched_authorization.user_name if launched_authorization
         return nil unless current_token && browser_sso_token?(current_token)
 
         session[:user_name].presence
       rescue StandardError
         nil
+      end
+
+      # The SMART launch the current token came from, or nil. Memoized per token.
+      def launched_authorization
+        return nil unless current_token
+        return @launched_authorization if defined?(@launched_authorization_for) && @launched_authorization_for == current_token.id
+
+        @launched_authorization_for = current_token.id
+        @launched_authorization = SmartAuthorization.for_access_token(current_token)
+      end
+
+      def launched_token_binding_holds?(token)
+        authorization = SmartAuthorization.for_access_token(token)
+        return true if authorization.nil? || authorization.binding_live?
+
+        token.revoke unless token.revoked?
+        false
       end
 
       def patient_context_scope?

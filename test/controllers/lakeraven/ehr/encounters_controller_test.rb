@@ -9,6 +9,7 @@ module Lakeraven
 
       setup do
         setup_smart_auth
+        seed_encounters
       end
 
       teardown do
@@ -31,9 +32,30 @@ module Lakeraven
         get "/lakeraven-ehr/Encounter", params: { patient: "1" }, headers: @headers
         assert_response :ok
         body = JSON.parse(response.body)
-        body["entry"]&.each do |entry|
+        entries = body["entry"]
+        assert entries.is_a?(Array) && entries.any?, "Encounter bundle should include entries"
+        entries.each do |entry|
           assert_equal "Encounter", entry.dig("resource", "resourceType")
         end
+      end
+
+      test "a visit is served as a finished US Core Encounter with what RPMS holds" do
+        get "/lakeraven-ehr/Encounter/1-71", headers: @headers
+
+        assert_response :ok
+        encounter = JSON.parse(response.body)
+        assert_equal "1-71", encounter["id"]
+        assert_equal "finished", encounter["status"]
+        assert_equal "AMB", encounter.dig("class", "code")
+        assert_equal "AMBULATORY", encounter.dig("type", 0, "text")
+        assert_equal "Location/1", encounter.dig("location", 0, "location", "reference")
+        assert_equal "Practitioner/101", encounter.dig("participant", 0, "individual", "reference")
+      end
+
+      test "a visit's service category sets its encounter class" do
+        get "/lakeraven-ehr/Encounter/1-70", headers: @headers
+
+        assert_equal "IMP", JSON.parse(response.body).dig("class", "code")
       end
 
       test "returns FHIR JSON content type" do
@@ -128,7 +150,9 @@ module Lakeraven
       test "all bundle entries have Encounter resourceType" do
         get "/lakeraven-ehr/Encounter", params: { patient: "1" }, headers: @headers
         body = JSON.parse(response.body)
-        body["entry"]&.each do |entry|
+        entries = body["entry"]
+        assert entries.is_a?(Array) && entries.any?, "Encounter bundle should include entries"
+        entries.each do |entry|
           assert_equal "Encounter", entry.dig("resource", "resourceType"),
             "Expected all entries to be Encounter resources"
         end
@@ -154,6 +178,17 @@ module Lakeraven
       test "FHIR content type on 401 responses" do
         get "/lakeraven-ehr/Encounter", params: { patient: "1" }
         assert_equal "application/fhir+json", response.media_type
+      end
+
+      private
+
+      def seed_encounters
+        RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1, with: [
+          { visit_ien: 71, location_ien: 1, location: "Primary Care Clinic", service_category: "A", category: "AMBULATORY",
+            datetime: Time.new(2026, 3, 10, 9, 0, 0), locked: nil, provider_ien: 101, provider: "MARTINEZ,SARAH" },
+          { visit_ien: 70, location_ien: 1, location: "Ward", service_category: "H", category: "HOSPITALIZATION",
+            datetime: Time.new(2026, 2, 15, 10, 0, 0), locked: nil, provider_ien: nil, provider: nil }
+        ])
       end
     end
   end

@@ -3,33 +3,47 @@
 module Lakeraven
   module EHR
     class PatientsController < ApplicationController
+      disclosure_surface :fhir_api
       include PatientCompartment
+
+      rate_limit only: %i[index show]
 
       before_action :enforce_patient_context!, only: :show
       before_action :enforce_patient_search_context!, only: :index
-      before_action :require_registration_scope!, only: :create
+      before_action :validate_patient_search_values!, only: :index
 
       def index
-        patients = resolve_patient_search
+        matches = resolve_patient_search
+        # Same as render_bundle / fhir_search_bundle: total is the length of
+        # the whole match set, not of this page. _revinclude rows are appended
+        # after the page and are not counted.
+        total = matches.length
+        # A sort reads FHIR elements, so a sorted search orders every match
+        # before paging; an unsorted one serializes only the page. Sort keys
+        # come from a serialization that does not read race or ethnicity
+        # (name, gender, birthDate, and id do not depend on it). The page
+        # is serialized afterwards, and that serialization does the read.
+        page = if fhir_sort_keys.any?
+          fhir_page(patients_in_sort_order(matches)).map(&:to_fhir)
+        else
+          fhir_page(matches).map(&:to_fhir)
+        end
 
-        entries = patients.map { |p| build_patient_entry(p) }
+        entries = page.map { |resource| { resource: resource, search: { mode: "match" } } }
 
         # _revinclude hands the caller resources of ANOTHER type, so it needs
         # that type's read scope like any other read. A `user/Patient.read`
         # token used to receive Provenance entries — including their agent
         # references — because the inclusion was never authorized.
         if params[:_revinclude] == "Provenance:target" && readable_included_types(%w[Provenance]).any?
-          patients.each do |p|
-            ProvenanceStore.instance.for_target("Patient", "rpms-#{p.dfn}").each do |prov|
+          page.each do |resource|
+            ProvenanceStore.instance.for_target("Patient", "rpms-#{resource[:id]}").each do |prov|
               entries << { resource: prov.to_fhir, search: { mode: "include" } }
             end
           end
         end
 
-        render json: {
-          resourceType: "Bundle", type: "searchset",
-          total: entries.length, entry: entries
-        }, status: :ok, content_type: FHIR_CONTENT_TYPE
+        render_fhir_egress(paged_search_bundle(entries, total: total))
       end
 
       def show
@@ -45,35 +59,7 @@ module Lakeraven
           return
         end
 
-        render_fhir(patient.to_fhir)
-      end
-
-      def create
-        raw = request.body.read
-        fhir = begin
-          JSON.parse(raw)
-        rescue JSON::ParserError
-          return render_operation_outcome(status: :bad_request, severity: "error",
-            code: "invalid", diagnostics: "Request body is not valid JSON")
-        end
-        unless fhir.is_a?(Hash) && fhir["resourceType"] == "Patient"
-          return render_operation_outcome(status: :bad_request, severity: "error",
-            code: "invalid", diagnostics: "Request body must be a FHIR Patient resource")
-        end
-
-        reg = registration_params_from_fhir(fhir)
-        result = RegistrationGateway.register(reg)
-
-        if result[:success] && result[:dfn].to_i.positive?
-          response.headers["Location"] = "#{request.base_url}#{request.path}/#{result[:dfn]}"
-          render_fhir(created_patient_fhir(result[:dfn], reg), status: :created)
-        elsif result[:success]
-          render_operation_outcome(status: :bad_gateway, severity: "error", code: "exception",
-            diagnostics: "Registration reported success but returned no patient identifier")
-        else
-          render_operation_outcome(status: gateway_http_status(result[:status]),
-            severity: "error", code: gateway_issue_code(result[:status]), diagnostics: result[:error])
-        end
+        render_fhir_egress(patient.to_fhir)
       end
 
       private
@@ -90,26 +76,34 @@ module Lakeraven
         authorize_patient_search!(params[:_id])
       end
 
-      def require_registration_scope!
-        return if system_scope? || user_context_scope?
-        render_forbidden("Patient registration requires a user- or system-level write scope")
-      end
-
+      # Every parameter given narrows the match set: FHIR search parameters
+      # combine with AND. birthdate and gender used to apply only alongside
+      # name, and _id discarded every other parameter, so `?birthdate=` alone
+      # or `?_id=1&gender=male` returned patients the search had excluded.
+      # Each parameter here is declared in FHIR::SearchCapabilities; identifier
+      # is not (see there).
       def resolve_patient_search
-        if params[:_id].present?
+        results = if params[:_id].present?
           patient = Patient.find_by_dfn(params[:_id])
           patient ? [ patient ] : []
         elsif params[:identifier].present?
           ssn = extract_ssn_from_identifier(params[:identifier])
           ssn ? Patient.search_by_ssn(ssn) : []
-        elsif params[:name].present?
-          results = Patient.search(params[:name])
-          results = filter_by_birthdate(results) if params[:birthdate].present?
-          results = filter_by_gender(results) if params[:gender].present?
-          results
         else
-          Patient.search("")
+          Patient.search(params[:name].to_s)
         end
+        results = filter_by_name(results) if params[:name].present? && (params[:_id].present? || params[:identifier].present?)
+        if params.key?(:birthdate)
+          results = results.select { |patient| date_searches_match?(fhir_without_race_ethnicity(patient)) }
+        end
+        results = filter_by_gender(results) if params.key?(:gender)
+        results
+      end
+
+      # The patients the name lookup itself would return, among these.
+      def filter_by_name(patients)
+        named = Patient.search(params[:name]).map { |p| p.dfn.to_s }
+        patients.select { |p| named.include?(p.dfn.to_s) }
       end
 
       def extract_ssn_from_identifier(identifier)
@@ -118,75 +112,35 @@ module Lakeraven
         parts.length == 2 ? parts[1] : identifier
       end
 
-      def filter_by_birthdate(patients)
-        target = Date.parse(params[:birthdate]) rescue nil
-        return patients unless target
-
-        patients.select { |p| p.dob == target }
-      end
-
+      # Compared as served: PatientSerializer is what turns RPMS sex into a
+      # FHIR gender, so a patient matches the gender its own resource shows.
+      # Gender and birthDate do not depend on race or ethnicity, so this
+      # comparison and the birthdate predicate serialize without reading them.
       def filter_by_gender(patients)
-        sex_code = case params[:gender]
-        when "male" then "M"
-        when "female" then "F"
-        else nil
-        end
-        return patients unless sex_code
-
-        patients.select { |p| p.sex == sex_code }
+        patients.select { |patient| fhir_without_race_ethnicity(patient)[:gender] == params[:gender] }
       end
 
-      def build_patient_entry(patient)
-        { resource: patient.to_fhir, search: { mode: "match" } }
+      # fhir_sort's stable order, applied to resources that do not read race
+      # or ethnicity, mapped back onto these patients.
+      def patients_in_sort_order(patients)
+        resources = patients.map { |patient| fhir_without_race_ethnicity(patient) }
+        by_resource = resources.zip(patients).to_h { |resource, patient| [ resource.object_id, patient ] }
+        fhir_sort(resources).map { |resource| by_resource.fetch(resource.object_id) }
       end
 
-      SSN_SYSTEMS = [
-        "http://hl7.org/fhir/sid/us-ssn",
-        "urn:oid:2.16.840.1.113883.4.1"
-      ].freeze
-
-      def registration_params_from_fhir(fhir)
-        name = Array(fhir["name"]).first
-        name = {} unless name.is_a?(Hash)
-        family = name["family"].to_s
-        given = Array(name["given"]).join(" ")
-        {
-          name: [ family, given ].reject(&:empty?).join(","),
-          sex: { "male" => "M", "female" => "F" }[fhir["gender"]],
-          date_of_birth: fhir["birthDate"],
-          ssn: ssn_from_identifiers(fhir["identifier"])
-        }
+      def fhir_without_race_ethnicity(patient)
+        patient.to_fhir(race_ethnicity: false)
       end
 
-      def ssn_from_identifiers(identifiers)
-        Array(identifiers).each { |i| return i["value"] if i.is_a?(Hash) && SSN_SYSTEMS.include?(i["system"]) }
-        nil
-      end
+      GENDERS = %w[male female other unknown].freeze
 
-      def created_patient_fhir(dfn, reg)
-        {
-          resourceType: "Patient",
-          id: dfn.to_s,
-          identifier: [ { system: "https://lakeraven.com/fhir/sid/dfn", value: dfn.to_s } ],
-          name: patient_name_fhir(reg[:name]),
-          gender: { "M" => "male", "F" => "female" }[reg[:sex]],
-          birthDate: reg[:date_of_birth]
-        }.compact
-      end
+      # A value this filter cannot apply is refused, not skipped: skipping it
+      # answers a search the client did not send. birthdate is a date parameter
+      # (FHIRSearchBundle), refused there.
+      def validate_patient_search_values!
+        return unless params.key?(:gender) && GENDERS.exclude?(params[:gender])
 
-      def patient_name_fhir(joined)
-        return nil if joined.to_s.empty?
-        family, given = joined.split(",", 2)
-        [ { family: family, given: (given ? given.split(" ") : []) }.compact ]
-      end
-
-      def gateway_http_status(status)
-        { 422 => :unprocessable_content, 409 => :conflict, 503 => :service_unavailable }
-          .fetch(status, :internal_server_error)
-      end
-
-      def gateway_issue_code(status)
-        { 422 => "invalid", 409 => "conflict", 503 => "transient" }.fetch(status, "exception")
+        refuse_search_parameter("gender", "one of #{GENDERS.join(', ')}")
       end
     end
   end

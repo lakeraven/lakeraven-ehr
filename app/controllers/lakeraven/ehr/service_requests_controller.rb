@@ -3,13 +3,13 @@
 module Lakeraven
   module EHR
     class ServiceRequestsController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
-      compartment_bound :index, param: :patient, require_param: true
+      private
 
-      def index
-        results = ServiceRequest.for_patient(patient_compartment_dfn)
-        render_bundle(results.map { |r| { resourceType: "ServiceRequest" }.merge(r) })
+      def patient_resources(dfn)
+        ServiceRequest.for_patient(dfn).map { |row| ServiceRequest.from_rpms_row(row, patient_dfn: dfn).to_fhir }
       end
     end
   end

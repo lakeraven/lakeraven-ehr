@@ -1,0 +1,14 @@
+<% page_title "No known allergies" %>
+
+<%= page_header "No known allergies" %>
+
+<%= alert_box :error, id: "nka-failure" do %>
+  <h2 class="mt-0 text-lg"><%= nka_failure_heading %></h2>
+  <p><%= nka_failure_detail %></p>
+<% end %>
+
+<div class="form-actions">
+  <%= link_to "Back to chart",
+        patient_chart_path(@dfn),
+        class: "button-secondary no-underline" %>
+</div>

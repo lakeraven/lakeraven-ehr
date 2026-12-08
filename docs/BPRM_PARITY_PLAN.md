@@ -7,14 +7,14 @@ is a proven stand-in for BPRM v4's reg/sched, on either engine. Tracks lakeraven
 
 ## What the two systems actually are
 
-Established from the artifacts, not assumption (`rpms-ops/manifests/clients/bprm-4.00.06.yml`,
+Established from the artifacts, not assumption (`openrpms/manifests/clients/bprm-4.00.06.yml`,
 scanned from 1,040 `.cs` sources; `bprm0400.06.xml`, the IRIS class layer):
 
 | | lakeraven-ehr | BPRM v4 |
 |---|---|---|
 | Kind | Rails web app | **Blazor _Server_ web app** |
 | HTTP surface | HTTP/JSON **API** | Blazor UI over HTTP+SignalR — **no API/REST/RPC tier** (`transport.rpc: none`, 0 `%CSP.REST`/`WebMethod`) |
-| Data path | RPMS **RPCs** (`VAFC VOA ADD PATIENT` + LR* completion shim, `BSDX`, `DGPMV*`) via `rpms_rpc` | **ADO.NET SQL** (`InterSystems.Data.IRISClient`) → `BMW.BSF.SP.*` SqlProcs (174) |
+| Data path | RPMS **RPCs** (`AGG ADD NEW PATIENT` / `AGG UPDATE PATIENT`, `BSDX`, `DGPMV*`) via `rpms_rpc` | **ADO.NET SQL** (`InterSystems.Data.IRISClient`) → `BMW.BSF.SP.*` SqlProcs (174) |
 | Engine | YottaDB **or** IRIS | IRIS only (SQL/BMW class layer) |
 
 Both terminate in the **same FileMan files** — that shared layer is the parity oracle:
@@ -70,7 +70,7 @@ byte-identical HTTP bodies (the two apps' JSON differs by design).
 ## Harness shape
 
 ```
-features/bprm_twin/*.feature        # domain scenarios (exist) + parity.feature (new)
+test/integration/*registration*_test.rb, *scheduling*_test.rb  # the scenarios, by rpms-ux id (the Cucumber twin is retired)
 features/support/
   backends.rb                       # BACKEND=ydb|iris → rpms_rpc connection
   bprm_golden.rb                    # invoke BMW.BSF.SP procs on IRIS, capture FileMan read-back
@@ -84,7 +84,7 @@ job gated on a `BPRM_E2E=1` env with a reachable BPRM base URL.
 
 ## Sequencing / blockers
 
-- **Blocked on RPMS Kernel sign-on on YDB (rpms-ops#343)** for the live YDB backend arm — RPC
+- **Blocked on RPMS Kernel sign-on on YDB (openrpms#343)** for the live YDB backend arm — RPC
   round-trips can't sign on until that gate is cleared (same `Logins prohibited` gate seen on
   keyless IRIS). **Not** blocked for building Tier-1 engine-parity against IRIS or the
   BPRM-SQL golden capture — those can land first.

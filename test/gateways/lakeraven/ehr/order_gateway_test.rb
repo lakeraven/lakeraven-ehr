@@ -7,70 +7,59 @@ require "test_helper"
 module Lakeraven
   module EHR
     class OrderGatewayTest < ActiveSupport::TestCase
-      class FakeOrderAPI
-        attr_reader :calls
+      # Replies as a fresh rpms-ydb e9b78c8 sent them for DFN 4 (DEMO,PATIENT
+      # ONE, whose one order the openrpms demo seed files), replayed through the
+      # real RpmsRpc::Order, so a change to the gem's signature fails here.
+      AGET_DFN4 = [ "1^2^3261024.062548", "1;1^13^3261023.2048^^" ].freeze
+      UNSIGN_DFN4 = [ "1;1^206^Nursing^0^0^0^0" ].freeze
 
-        def initialize(returns: {})
-          @returns = returns
-          @calls = []
-        end
-
-        def unsigned_for_user(user_duz)
-          @calls << { method: :unsigned_for_user, args: [ user_duz ] }
-          @returns[:unsigned_for_user] || []
-        end
-
-        def list(dfn, status: :all, view: :default)
-          @calls << { method: :list, args: [ dfn ], status: status, view: view }
-          @returns[:list] || []
-        end
+      def replay_live_replies
+        RpmsStandIn.connection.replay("ORWORR AGET", AGET_DFN4, first_param: "4")
+        RpmsStandIn.connection.replay("ORWOR UNSIGN", UNSIGN_DFN4, first_param: "4")
       end
 
       # --- via: nil ---
 
-      test "unsigned_for_user returns empty when no provider is available" do
-        assert_equal [], OrderGateway.unsigned_for_user("301", via: nil)
+      test "unsigned_for_patient returns empty when no provider is available" do
+        assert_equal [], OrderGateway.unsigned_for_patient(4, via: nil)
       end
 
       test "list returns empty when no provider is available" do
-        assert_equal [], OrderGateway.list(1, via: nil)
+        assert_equal [], OrderGateway.list(4, via: nil)
       end
 
-      # --- delegation + coercion ---
+      # --- through RpmsRpc::Order ---
 
-      test "unsigned_for_user delegates with duz coerced to a string" do
-        orders = [ { ien: 1, type: "LAB" } ]
-        fake = FakeOrderAPI.new(returns: { unsigned_for_user: orders })
+      test "unsigned_for_patient sends the patient and reads the order actions" do
+        replay_live_replies
 
-        assert_equal orders, OrderGateway.unsigned_for_user(301, via: fake)
-        assert_equal [ "301" ], fake.calls.first[:args]
+        assert_equal [ { order_id: "1;1", ien: 1, action_ien: 1 } ], OrderGateway.unsigned_for_patient(4)
+        assert_equal [ "4" ], RpmsRpc.client.received_calls.last[:params]
       end
 
-      test "list delegates with dfn coerced and symbolic taxonomies passed through" do
-        orders = [ { ien: 1, status: "A" } ]
-        fake = FakeOrderAPI.new(returns: { list: orders })
+      test "list sends the active view and the default display group, and reads the rows" do
+        replay_live_replies
 
-        result = OrderGateway.list(1, status: :pending, view: :active, via: fake)
+        rows = OrderGateway.list(4)
 
-        assert_equal orders, result
-        assert_equal [ "1" ], fake.calls.first[:args]
-        assert_equal :pending, fake.calls.first[:status]
-        assert_equal :active, fake.calls.first[:view]
+        assert_equal [ "1;1" ], rows.map { |r| r[:order_id] }
+        assert_equal [ "4", "2", "1" ], RpmsRpc.client.received_calls.last[:params]
       end
 
-      test "list defaults to status: :all and view: :default when omitted" do
-        fake = FakeOrderAPI.new(returns: { list: [] })
+      test "list passes a named view through to ORWORR AGET" do
+        replay_live_replies
 
-        OrderGateway.list(1, via: fake)
+        OrderGateway.list(4, filter: :unsigned, display_group: 13)
 
-        assert_equal :all, fake.calls.first[:status]
-        assert_equal :default, fake.calls.first[:view]
+        assert_equal [ "4", "11", "13" ], RpmsRpc.client.received_calls.last[:params]
       end
 
       # --- default_provider ---
 
       test "default_provider resolves to RpmsRpc::Order when the gem ships it" do
-        provider = OrderGateway.default_provider
+        # default_provider is not public API (#904: it hands out RpmsRpc::Order,
+        # whose save/check/sign_and_release are order writes).
+        provider = OrderGateway.send(:default_provider)
         refute_nil provider, "expected RpmsRpc::Order to be loaded via the gateway's guarded require"
         assert_equal "RpmsRpc::Order", provider.name
       end

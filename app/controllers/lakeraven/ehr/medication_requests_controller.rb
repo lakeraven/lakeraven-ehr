@@ -3,18 +3,16 @@
 module Lakeraven
   module EHR
     class MedicationRequestsController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
-      compartment_bound :index, param: :patient, require_param: true
+      # status and intent are token parameters: FHIRSearchBundle filters the
+      # served resources on them (FHIR::SearchCapabilities), system included.
 
-      def index
-        dfn = patient_compartment_dfn
-        results = MedicationRequest.for_patient(dfn)
-        render_bundle(results.map { |r| { resourceType: "MedicationRequest" }.merge(r) })
-      end
+      private
 
-      def show
-        render_not_found("MedicationRequest", params[:id])
+      def patient_resources(dfn)
+        MedicationRequest.for_patient(dfn).map { |row| MedicationRequest.from_rpms_row(row, patient_dfn: dfn).to_fhir }
       end
     end
   end

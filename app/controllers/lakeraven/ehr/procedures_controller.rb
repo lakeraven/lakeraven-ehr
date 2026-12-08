@@ -3,14 +3,13 @@
 module Lakeraven
   module EHR
     class ProceduresController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
-      compartment_bound :index, param: :patient, require_param: true
+      private
 
-      def index
-        dfn = patient_compartment_dfn
-        results = Procedure.for_patient(dfn)
-        render_bundle(results.map { |r| { resourceType: "Procedure" }.merge(r) })
+      def patient_resources(dfn)
+        Procedure.for_patient(dfn).map { |row| Procedure.from_rpms_row(row, patient_dfn: dfn).to_fhir }
       end
     end
   end

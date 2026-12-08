@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 # Provider Search Steps — lakeraven-ehr
-# Data comes from RpmsRpc.mock! seeds in test_helper.rb
 
-Given("the following practitioners are seeded:") do |_table|
-  # Data is pre-seeded via RpmsRpc.mock! in test_helper.rb.
-  # The table documents what's available; no runtime action needed.
+# Names demo providers in the feature's own words; the rows must match
+# features/support/rpms_demo_site.rb (checked against RPMS on a live run).
+Given("these RPMS demo providers:") do |table|
+  rows = table.hashes.map { |r| { ien: r["ien"], name: r["name"] } }
+  assert_equal RpmsDemoSite::PROVIDERS, rows, "The table differs from the demo site"
 end
 
 When("I search for providers with name {string}") do |name|
@@ -25,6 +26,12 @@ When("I search for providers who can prescribe controlled substances") do
   # Search returns minimal data; full lookup needed for DEA check
   full_providers = search_results.filter_map { |p| Lakeraven::EHR::Practitioner.find_by_ien(p.ien) }
   @provider_results = full_providers.select(&:can_prescribe_controlled?)
+end
+
+# The demo site's whole NEW PERSON page, so a new seed user is one edit to
+# features/support/rpms_demo_site.rb.
+Then("I should find every demo provider in the results") do
+  assert_equal RpmsDemoSite::PROVIDERS.size, @provider_results.length
 end
 
 Then("I should find {int} provider(s) in the results") do |count|

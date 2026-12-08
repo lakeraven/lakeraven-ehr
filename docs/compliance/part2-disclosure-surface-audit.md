@@ -21,11 +21,11 @@ such. **Absence of evidence is called out as UNKNOWN rather than reported as abs
 
 | # | Path | Content it can carry | Gate today | Reachable in Phase 1? | Disable-able for Phase 1? |
 |---|---|---|---|---|---|
-| 1 | **HTML chart UI** — `charts#show`, `screenings#index/show/new`, `demo_visits` (`config/routes.rb:13,17,24,37,39,40`) | Full chart as rendered to the clinician, incl. PHQ-9/GAD-7 items | Session auth + `SessionScopePolicy`; audited via `AuditableClinicalAccess` | **Yes — this IS the therapist's workflow** | **No.** Must stay on |
-| 2 | **Bulk EHI export** — `POST/GET/DELETE /exports`, `GET /exports/:id/files/:name` (`routes.rb:76-78`) | **Widest path.** `Patient, AllergyIntolerance, Condition, MedicationRequest, Observation` + audit CSV + configuration + manifest (`ehi_export_service.rb:17-21,29-37`) | `create` → write scope (`exports_controller.rb:27`); `show/destroy/files` → `authorize_export_owner!` (`:15`, `export_files_controller.rb:12`), **fail-closed as of #528** | Yes, if a token has the scope | **Yes** — no Phase 1 therapist workflow needs it |
-| 3 | **C-CDA / transitions of care** — `POST /transitions_of_care` (`routes.rb:72`) | `Patient, AllergyIntolerance, Condition, MedicationRequest` (`transitions_of_care_controller.rb:14-15`) | `discloses_clinical_data` + write scope | Only if a referral-out flow is used | **Yes** — interop is out of Phase 1 scope |
-| 4 | **FHIR REST read API** — ~20 resource types (`routes.rb:45-67`) incl. `Condition`, `Observation`, `DiagnosticReport`, `CarePlan`, `Encounter`, `AuditEvent` | Per-type record content | SMART scopes, verb-aware + compartment-aware + deny-by-default (#528) | Yes, for any issued token | **Mostly** — the therapist uses the HTML UI, not the API |
-| 5 | **SMART launch / discovery** — `.well-known/smart-configuration`, `smart/launch` (`routes.rb:81-82`) | No record content (metadata only) | Public by design | Yes | Keep (metadata only) |
+| 1 | **HTML chart UI** — `charts#show`, `screenings#index/show/new`, `demo_visits` (`config/routes.rb:13,17,24,37,39,40`) | Full chart as rendered to the clinician, incl. PHQ-9/GAD-7 items | Session auth + `SessionScopePolicy`; audited via `AuditableClinicalAccess`; the chart's FHIR form (`.json`, `?_format=json`, `Accept: application/fhir+json`) is `fhir_api` even for a browser session (#969) | **Yes — this IS the therapist's workflow** | **No.** Must stay on |
+| 2 | **Bulk EHI export** — `POST/GET/DELETE /exports`, `GET /exports/:id/files/:name` (`routes.rb:76-78`) | **Widest path.** `Patient, AllergyIntolerance, Condition, MedicationRequest, Observation` + audit CSV + configuration + manifest (`ehi_export_service.rb:17-21,29-37`) | `create` → write scope (`exports_controller.rb:27`); `show/destroy/files` → `authorize_export_owner!` (`:15`, `export_files_controller.rb:12`), **fail-closed as of #528**; closed (404) unless the host opens `bulk_export` (#968) | Only if the host opens it | **Yes** — no Phase 1 therapist workflow needs it |
+| 3 | **C-CDA / transitions of care** — `POST /transitions_of_care` (`routes.rb:72`) | `Patient, AllergyIntolerance, Condition, MedicationRequest` (`transitions_of_care_controller.rb:14-15`) | `discloses_clinical_data` + write scope; closed (404) unless the host opens `ccda`; `POST /ccda_imports` also needs `fhir_api` (#969) | Only if the host opens it | **Yes** — interop is out of Phase 1 scope |
+| 4 | **FHIR REST read API** — ~20 resource types (`routes.rb:45-67`) incl. `Condition`, `Observation`, `DiagnosticReport`, `CarePlan`, `Encounter`, `AuditEvent` | Per-type record content | SMART scopes, verb-aware + compartment-aware + deny-by-default (#528); closed (routes unrecognised, controllers 404) unless the host opens `fhir_api` (#970), as is any header-bearer request to a SMART controller | Yes, for any issued token | **Mostly** — the therapist uses the HTML UI, not the API |
+| 5 | **SMART launch / discovery** — `.well-known/smart-configuration`, `smart/launch` (`routes.rb:81-82`) | Discovery: no record content (metadata only). Launch: a patient-bound token | Discovery (`.well-known`, `/metadata`, `smart/style`) open by design; `smart/launch`, `oauth/authorize*` and the authorization-code `oauth/token` closed (404) unless the host opens `fhir_api` (#970); the backend services (client_credentials) token stays open | Yes | Keep discovery; launch only with `fhir_api` |
 | 6 | **Outbound — GUDID** (`gudid_lookup_service.rb:58-60`) | **Device identifier only**, to FDA. Verified: sends `?di=<device_identifier>`; no patient data | n/a | Only if device lookup used | Yes |
 | 7 | **Outbound — VSAC** (`vsac_client.rb:88-97`) | **Value-set OIDs only**, to NLM, with API key. Verified: no patient data | n/a | Terminology only | Yes |
 | 8 | **File write** (`measure_import_service.rb:220`) | Measure *definitions* (YAML), not patient data | n/a | Admin/import only | Yes |
@@ -41,9 +41,11 @@ such. **Absence of evidence is called out as UNKNOWN rather than reported as abs
 
 ## 2. The path that is *not* in this codebase
 
-**Write-back to the shared RPMS backend.** The engine writes to RPMS through
-`RpcSupport`-based gateways: `scheduling_gateway`, `adt_gateway`,
-`registration_gateway` (`app/gateways/`). Anything written there is readable by **other
+**Write-back to the shared RPMS backend.** The engine writes to RPMS through its
+gateways (`app/gateways/`). The scheduling and ADT twin gateways named here when this was
+written were retired unused (#542): scheduling now writes through
+`appointment_booking_gateway`, `appointment_cancellation_gateway` and
+`appointment_checkin_gateway`. Anything written there is readable by **other
 RPMS consumers** (CPRS, VueCentric, BPRM, reporting) and **cannot be gated by this
 engine**.
 
@@ -57,7 +59,7 @@ Postgres table** `lakeraven_ehr_screening_responses` (`screening_response.rb:16-
 notes (rpms-rpc#219, TIU documents) are **not built yet** and are expected to write to
 RPMS. When they do, Part 2 content lands in the shared backend. **Whether that is a
 disclosure depends on the tenancy and access model of the pilot's RPMS instance —
-an infrastructure/config question (cloud-rpms#30, rpms-ops#536), not an engine one.**
+an infrastructure/config question (cloud-rpms#30, openrpms#536), not an engine one.**
 
 ---
 
@@ -99,7 +101,7 @@ marker does not have to be invented — it has to be *derived and respected*.
 
 **"Can separate" ≠ "is separated."** The BH keys and sensitive-record configuration must
 actually be set on the pilot instance and **verified on the live system**, not assumed.
-That is site configuration (rpms-ops#536, an L3 tribe-owned item) plus a live-dispatch
+That is site configuration (openrpms#536, an L3 tribe-owned item) plus a live-dispatch
 proof (rpms-rpc#224), not engine code.
 
 ---
@@ -117,7 +119,7 @@ does not need.**
 **(c) UNKNOWN — must be answered by a human, not inferred from code:**
 1. **Is the RPMS BH separation actually configured and verified on the pilot instance?**
    RPMS *can* segregate BH records by security key; whether it *does* on this instance is
-   site config (rpms-ops#536) and needs a live-dispatch proof (rpms-rpc#224), not an
+   site config (openrpms#536) and needs a live-dispatch proof (rpms-rpc#224), not an
    assumption. *This is the load-bearing unknown — see §2c.*
 2. **Does the clinic "hold itself out as" providing SUD treatment or referral** (the
    §2.11 program test)? A legal/operational question about the service list and marketing,

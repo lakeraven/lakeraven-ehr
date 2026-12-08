@@ -3,8 +3,8 @@
 require "test_helper"
 
 # Tests for SessionGateway — the cold-launch bootstrap that resolves a user
-# DUZ to the client-config root, registry hints, and default division IEN.
-# Wraps RpmsRpc::Session (lakeraven/rpms-rpc#99).
+# DUZ to VIM info (CIAVCXUS VIMINFO). Wraps RpmsRpc::Session
+# (lakeraven/rpms-rpc#99).
 module Lakeraven
   module EHR
     class SessionGatewayTest < ActiveSupport::TestCase
@@ -28,7 +28,7 @@ module Lakeraven
       end
 
       test "bootstrap delegates and coerces duz to a string" do
-        payload = { config_root: 'c:\\CEHRTT15\\lib\\', default_site_ien: 539, vim_info: {}, registry: {} }
+        payload = { vim_info: {} }
         fake = FakeSessionAPI.new(payload)
 
         result = SessionGateway.bootstrap(301, via: fake)
@@ -39,7 +39,7 @@ module Lakeraven
 
       test "default_provider returns RpmsRpc::Session when it ships" do
         skip "Requires RpmsRpc::Session.bootstrap (lakeraven/rpms-rpc#99)" unless
-          defined?(::RpmsRpc::Session) && ::RpmsRpc::Session.respond_to?(:bootstrap)
+          SessionGateway.default_provider.respond_to?(:bootstrap)
         assert_equal ::RpmsRpc::Session, SessionGateway.default_provider
       end
 
@@ -49,16 +49,14 @@ module Lakeraven
         skip "Requires RpmsRpc::Session.bootstrap (lakeraven/rpms-rpc#99)" unless
           SessionGateway.default_provider
 
-        RpmsRpc.client.seed_scalar(:session_default_source, "CIAVM DEFAULT SOURCE", 'c:\\CEHRTT15\\lib\\')
-        RpmsRpc.client.seed(:session_registry, "", { root: 'HKLM\\Software\\IHS\\CIAVM' })
-        RpmsRpc.client.seed(:session_vim_info, "301", {
-          site_ien: 539, site_name: "TEST SERVICE UNIT", user_name: "PROVIDER,TEST"
+        RpmsStandIn.answer(RpmsRpc::Session, :bootstrap, "301", with: {
+          vim_info: { duz: 301, user_name: "PROVIDER,TEST", timeouts: "300", compose_mode: nil, design_mode: nil }
         })
 
         result = SessionGateway.bootstrap("301")
 
-        assert_equal 'c:\\CEHRTT15\\lib\\', result[:config_root]
-        assert_equal 539, result[:default_site_ien]
+        assert_includes result.keys, :vim_info
+        assert_equal "PROVIDER,TEST", result[:vim_info][:user_name]
       end
     end
   end

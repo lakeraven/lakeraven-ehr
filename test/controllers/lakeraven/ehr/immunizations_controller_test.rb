@@ -31,10 +31,22 @@ module Lakeraven
       end
 
       test "entries have correct resourceType" do
+        # One dose as RpmsRpc::Immunization.for_patient returns it: what
+        # BGOVIMM GET carries, the performer and the site by name
+        # (rpms-rpc #378).
+        RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [
+          { ien: "7001", vaccine_display: "COVID-19 Pfizer-BioNTech, mRNA",
+            lot_number: "EX1234", occurrence_datetime: Time.utc(2026, 1, 15, 10, 0, 0),
+            site: "Left deltoid", performer_duz: "301", performer_name: "PROVIDER,TEST",
+            dose_quantity: 0.3, manufacturer: "Pfizer-BioNTech" }
+        ])
+
         get "/lakeraven-ehr/Immunization", params: { patient: "1" }, headers: @headers
         assert_response :ok
         body = JSON.parse(response.body)
-        body["entry"]&.each do |entry|
+        entries = body["entry"]
+        assert entries.is_a?(Array) && entries.any?, "Immunization bundle should include entries"
+        entries.each do |entry|
           assert_equal "Immunization", entry.dig("resource", "resourceType")
         end
       end
@@ -57,13 +69,14 @@ module Lakeraven
       # Entries should be proper FHIR resources from Immunization#to_fhir,
       # not raw gateway hashes merged into a thin envelope.
       test "entries render as FHIR-conformant Immunization resources" do
-        RpmsRpc.client.seed_keyed_collection(:immunization_list, "1", [
-          { ien: 7001, vaccine_code: "207", vaccine_display: "COVID-19 Pfizer-BioNTech, mRNA",
-            status: "completed", lot_number: "EX1234",
-            occurrence_datetime: Time.utc(2026, 1, 15, 10, 0, 0),
-            site: "Left deltoid", route: "IM", performer_duz: "301",
-            dose_quantity: 0.3, dose_unit: "mL", manufacturer: "Pfizer-BioNTech",
-            vfc_eligibility_code: "V04", funding_source: "VFC" }
+        # One dose as RpmsRpc::Immunization.for_patient returns it: what
+        # BGOVIMM GET carries, the performer and the site by name
+        # (rpms-rpc #378).
+        RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [
+          { ien: "7001", vaccine_display: "COVID-19 Pfizer-BioNTech, mRNA",
+            lot_number: "EX1234", occurrence_datetime: Time.utc(2026, 1, 15, 10, 0, 0),
+            site: "Left deltoid", performer_duz: "301", performer_name: "PROVIDER,TEST",
+            dose_quantity: 0.3, manufacturer: "Pfizer-BioNTech" }
         ])
 
         get "/lakeraven-ehr/Immunization", params: { patient: "1" }, headers: @headers
@@ -71,7 +84,7 @@ module Lakeraven
 
         body = JSON.parse(response.body)
         assert body["entry"].is_a?(Array), "bundle should have entries"
-        assert_equal 1, body["entry"].length, "expected one seeded immunization to render"
+        assert_equal 1, body["entry"].length, "expected the one immunization to render"
 
         resource = body["entry"].first["resource"]
 
@@ -79,7 +92,8 @@ module Lakeraven
         assert_equal "Immunization", resource["resourceType"]
         assert_equal "completed", resource["status"]
         assert_equal "Patient/1", resource.dig("patient", "reference")
-        assert_equal "207", resource.dig("vaccineCode", "coding", 0, "code")
+        # BGOVIMM GET names the vaccine but sends no CVX code.
+        assert_equal "COVID-19 Pfizer-BioNTech, mRNA", resource.dig("vaccineCode", "text")
         assert_equal "EX1234", resource["lotNumber"]
         assert_includes resource["occurrenceDateTime"].to_s, "2026-01-15"
 
