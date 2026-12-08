@@ -142,4 +142,4 @@ The chart's FHIR form (`.json`, `?_format=json`, `Accept: application/fhir+json`
 Contribution directions go here.
 
 ## License
-The gem is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
+The gem is available as open source under the terms of the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). See `LICENSE` and `NOTICE`.

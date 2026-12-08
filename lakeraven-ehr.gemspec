@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description = 'Rails engine providing FHIR R4 Patient/Practitioner reads ' \
                      'against RPMS/VistA backends via rpms-rpc. US Core conformant, ' \
                      'SMART auth, PHI audit logging.'
-  spec.license     = 'MIT'
+  spec.license     = 'Apache-2.0'
 
   spec.metadata = {
     'homepage_uri' => 'https://github.com/lakeraven/lakeraven-ehr',
@@ -23,7 +23,7 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = '>= 4.0.0'
 
   spec.files = Dir.chdir(File.expand_path(__dir__)) do
-    Dir['{app,config,db,docs,lib}/**/*', 'MIT-LICENSE', 'Rakefile', 'README.md']
+    Dir['{app,config,db,docs,lib}/**/*', 'LICENSE', 'NOTICE', 'Rakefile', 'README.md']
   end
 
   spec.add_dependency 'csv'
