@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           # The minor .ruby-version names; setup-ruby takes the newest patch the runner offers
           # (ubuntu-latest has only the latest 4.0.x), while .ruby-version pins what rbenv installs.
@@ -44,7 +44,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/lakeraven_ehr_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           # The minor .ruby-version names; setup-ruby takes the newest patch the runner offers
           # (ubuntu-latest has only the latest 4.0.x), while .ruby-version pins what rbenv installs.
@@ -101,7 +101,7 @@ jobs:
       VALIDATOR_SHA256: 1106b9d58f9e363e47bea7c4fc065841e5fc91fe9d062775c3bfdd212bd653cc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           # The minor .ruby-version names; setup-ruby takes the newest patch the runner offers
           # (ubuntu-latest has only the latest 4.0.x), while .ruby-version pins what rbenv installs.
@@ -159,7 +159,7 @@ jobs:
       CUCUMBER_PUBLISH_QUIET: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           # The minor .ruby-version names; setup-ruby takes the newest patch the runner offers
           # (ubuntu-latest has only the latest 4.0.x), while .ruby-version pins what rbenv installs.
@@ -210,7 +210,7 @@ jobs:
       LIVE_RPMS_VERIFY: PMD123!!
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           # The minor .ruby-version names; setup-ruby takes the newest patch the runner offers
           # (ubuntu-latest has only the latest 4.0.x), while .ruby-version pins what rbenv installs.
