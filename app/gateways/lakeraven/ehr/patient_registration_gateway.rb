@@ -11,6 +11,16 @@ module Lakeraven
     # :duplicate_identity with the candidates' DFNs, and only allow_duplicate:
     # true, after a person has reviewed them, files anyway. Nothing here second-
     # guesses that answer.
+    #
+    # Front-desk registration asks the gem to mint the site health record number
+    # (hrn_source: :derive, HRN := DFN) and to read that number back from HEALTH
+    # RECORD NO. before it reports success. A success reply is :registered only
+    # when that hrn is present, and the result carries the reply's hrn. The DFN
+    # is where the chart lives, never the number shown. A success reply whose
+    # hrn is blank is :hrn_not_filed with the reply's DFN (the chart exists and
+    # no number was confirmed), or :unknown when the reply has no DFN either.
+    # :hrn_already_assigned with a DFN is that same missing-number outcome, and
+    # keeps the reply's message; without a DFN it stays :refused.
     class PatientRegistrationGateway
       Result = Data.define(:status, :dfn, :candidate_dfns, :message, :hrn) do
         def registered? = status == :registered
@@ -46,16 +56,15 @@ module Lakeraven
         Array(via.communities(part: part.to_s.strip.upcase)).first(PICK_LIMIT)
       end
 
+      # Errors where AG created the chart and then did not file a health record
+      # number. :hrn_already_assigned counts only when the reply names the DFN.
+      HRN_UNCONFIRMED = %i[hrn_file_failed hrn_already_assigned].freeze
+
       def self.result_for(reply)
         # No answer: the add may have filed, so a retry could file a second chart.
         return unknown if reply.nil?
-        return Result.new(status: :registered, dfn: reply[:dfn], candidate_dfns: [], message: nil, hrn: reply[:hrn]) if reply[:success]
-
-        # The chart was filed and only the health record number failed: the
-        # patient exists, so say where, not "not registered".
-        if reply[:error] == :hrn_file_failed && reply[:dfn]
-          return Result.new(status: :hrn_not_filed, dfn: reply[:dfn], candidate_dfns: [], message: reply[:message].to_s, hrn: nil)
-        end
+        return confirmed_registration(reply) if reply[:success]
+        return unconfirmed_hrn(reply) if reply[:dfn].present? && HRN_UNCONFIRMED.include?(reply[:error])
 
         if reply[:error] == :duplicate_identity
           return Result.new(status: :possible_matches, dfn: nil, candidate_dfns: Array(reply[:candidate_dfns]), message: nil, hrn: nil)
@@ -64,8 +73,22 @@ module Lakeraven
         Result.new(status: :refused, dfn: nil, candidate_dfns: [], message: reply[:message].to_s, hrn: nil)
       end
 
+      # Success counts only when HEALTH RECORD NO. was read back. A blank hrn
+      # is a chart with no confirmed number, or unknown when there is no DFN.
+      def self.confirmed_registration(reply)
+        return unconfirmed_hrn(reply) if reply[:hrn].blank?
+
+        Result.new(status: :registered, dfn: reply[:dfn], candidate_dfns: [], message: nil, hrn: reply[:hrn])
+      end
+
+      def self.unconfirmed_hrn(reply)
+        return unknown if reply[:dfn].blank?
+
+        Result.new(status: :hrn_not_filed, dfn: reply[:dfn], candidate_dfns: [], message: reply[:message].to_s, hrn: nil)
+      end
+
       def self.unknown = Result.new(status: :unknown, dfn: nil, candidate_dfns: [], message: nil, hrn: nil)
-      private_class_method :result_for, :unknown
+      private_class_method :result_for, :confirmed_registration, :unconfirmed_hrn, :unknown
     end
   end
 end

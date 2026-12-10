@@ -64,8 +64,12 @@ module Lakeraven
 
       # What RpmsRpc::Patient.register takes. The community dates from birth:
       # the front desk records where the patient lives, not when they moved.
+      # hrn_source: :derive asks the site to mint the health record number
+      # (HRN := DFN) and read it back from HEALTH RECORD NO. The form never
+      # sends an HRN.
       def register_attrs
-        attrs = { name: name, sex: sex, dob: dob, ssn: ssn.to_s, tribe: tribe_ien, community_ien: community_ien, community_since: :birth }
+        attrs = { name: name, sex: sex, dob: dob, ssn: ssn.to_s, tribe: tribe_ien,
+                  community_ien: community_ien, community_since: :birth, hrn_source: :derive }
         no_ssn_reason.present? ? attrs.merge(no_ssn_reason: no_ssn_reason) : attrs
       end
 

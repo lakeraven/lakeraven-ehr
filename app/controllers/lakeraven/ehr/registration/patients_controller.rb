@@ -164,7 +164,8 @@ module Lakeraven
 
         def handle(result)
           if result.registered?
-            flash[:registered_hrn] = result.dfn.to_s
+            # The number RPMS read back. The DFN only locates the chart.
+            flash[:registered_hrn] = result.hrn
             redirect_to registration_patient_path(result.dfn)
           elsif result.hrn_not_filed?
             flash[:alert] = "The patient was registered, but RPMS did not file a health record number. Ask a registration manager to assign one before the patient is seen."
