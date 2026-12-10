@@ -15,12 +15,13 @@ module Lakeraven
     # Front-desk registration asks the gem to mint the site health record number
     # (hrn_source: :derive, HRN := DFN) and to read that number back from HEALTH
     # RECORD NO. before it reports success. A success reply is :registered only
-    # when that hrn is present, and the result carries the reply's hrn. The DFN
-    # is where the chart lives, never the number shown. A success reply whose
-    # hrn is blank is :hrn_not_filed with the reply's DFN (the chart exists and
-    # no number was confirmed), or :unknown when the reply has no DFN either.
-    # :hrn_already_assigned with a DFN is that same missing-number outcome, and
-    # keeps the reply's message; without a DFN it stays :refused.
+    # when both the DFN and that hrn are present, and the result carries the
+    # reply's hrn. The DFN is where the chart lives, never the number shown. A
+    # success reply with no DFN (blank) is :unknown, whatever its hrn. A success
+    # reply with a DFN and a blank hrn is :hrn_not_filed (the chart exists and
+    # no number was confirmed). :hrn_already_assigned with a DFN is that same
+    # missing-number outcome, and keeps the reply's message; without a DFN it
+    # stays :refused.
     class PatientRegistrationGateway
       Result = Data.define(:status, :dfn, :candidate_dfns, :message, :hrn) do
         def registered? = status == :registered
@@ -73,9 +74,11 @@ module Lakeraven
         Result.new(status: :refused, dfn: nil, candidate_dfns: [], message: reply[:message].to_s, hrn: nil)
       end
 
-      # Success counts only when HEALTH RECORD NO. was read back. A blank hrn
-      # is a chart with no confirmed number, or unknown when there is no DFN.
+      # :registered only when both the DFN and HEALTH RECORD NO. are present.
+      # A blank DFN is an unknown outcome, whatever the hrn. A DFN with a blank
+      # hrn is a chart with no confirmed number.
       def self.confirmed_registration(reply)
+        return unknown if reply[:dfn].blank?
         return unconfirmed_hrn(reply) if reply[:hrn].blank?
 
         Result.new(status: :registered, dfn: reply[:dfn], candidate_dfns: [], message: nil, hrn: reply[:hrn])
