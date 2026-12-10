@@ -23,7 +23,7 @@ module Lakeraven
           length = params[:length].presence || @resource[:time_scale]
           @booking = AppointmentBooking.new(start: params[:start], length: length, patient_dfn: params.dig(:booking, :patient_dfn))
           @patients = AppointmentBookingGateway.patients(params[:q])
-          @quick_registered_hrn = flash[:quick_registered_hrn]
+          @quick_registered_hrn = quick_registered_hrn_for(params.dig(:booking, :patient_dfn))
           load_chosen
         end
 
@@ -53,6 +53,15 @@ module Lakeraven
         end
 
         private
+
+        # The flash is session-wide, so the number is shown only for the DFN it was filed for.
+        def quick_registered_hrn_for(dfn)
+          bound = flash[:quick_registered_hrn]
+          return unless bound.is_a?(Hash) && dfn.present?
+          return unless bound["dfn"] == dfn.to_s && bound["hrn"].present?
+
+          bound["hrn"]
+        end
 
         def require_booking_right!
           return if can_book?(@resource)

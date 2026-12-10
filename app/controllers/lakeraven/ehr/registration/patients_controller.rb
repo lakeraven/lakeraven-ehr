@@ -51,7 +51,7 @@ module Lakeraven
         # GET /registration/patients/:dfn
         def show
           @patient = RpmsRpc::Patient.brief_header(params[:dfn].to_i)
-          @registered_hrn = flash[:registered_hrn]
+          @registered_hrn = registered_hrn_for(params[:dfn])
           return render :not_found, status: :not_found unless @patient
 
           # AG's own edit checks run in its registration context, which RPMS
@@ -133,6 +133,15 @@ module Lakeraven
 
         private
 
+        # The flash is session-wide, so the number is shown only for the DFN it was filed for.
+        def registered_hrn_for(dfn)
+          bound = flash[:registered_hrn]
+          return unless bound.is_a?(Hash) && dfn.present?
+          return unless bound["dfn"] == dfn.to_s && bound["hrn"].present?
+
+          bound["hrn"]
+        end
+
         # The full registration, read through AG (AGGRPC), which RPMS serves to
         # registration users only: a scheduler sees the summary alone. A read RPMS
         # does not answer leaves the summary, and says so in the view.
@@ -164,8 +173,8 @@ module Lakeraven
 
         def handle(result)
           if result.registered?
-            # The number RPMS read back. The DFN only locates the chart.
-            flash[:registered_hrn] = result.hrn
+            # The number RPMS read back, kept with the chart it was filed for. The DFN only locates the chart.
+            flash[:registered_hrn] = { "dfn" => result.dfn.to_s, "hrn" => result.hrn.to_s }
             redirect_to registration_patient_path(result.dfn)
           elsif result.hrn_not_filed?
             flash[:alert] = "The patient was registered, but RPMS did not file a health record number. Ask a registration manager to assign one before the patient is seen."

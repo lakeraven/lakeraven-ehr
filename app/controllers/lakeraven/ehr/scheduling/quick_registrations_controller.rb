@@ -53,7 +53,8 @@ module Lakeraven
 
         def handle(result)
           if result.registered?
-            flash[:quick_registered_hrn] = result.hrn.to_s
+            # The chart number RPMS read back, kept with the patient it was filed for.
+            flash[:quick_registered_hrn] = { "dfn" => result.dfn.to_s, "hrn" => result.hrn.to_s }
             redirect_to booking_path(result.dfn)
           elsif result.hrn_not_filed?
             flash[:alert] = "The patient was registered, but RPMS did not file a chart number. Ask the front desk to assign one when the patient arrives."
