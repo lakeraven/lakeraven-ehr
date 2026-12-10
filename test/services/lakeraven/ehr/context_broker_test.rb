@@ -12,9 +12,10 @@ module Lakeraven
       setup do
         @test_subscriptions = []
         AuditEvent.delete_all
-        ContextBroker.clear(session_id: SESSION_A) if defined?(ContextBroker)
-        ContextBroker.clear(session_id: SESSION_B) if defined?(ContextBroker)
-        ContextBroker.clear(session_id: STORAGE_PROBE_SESSION) if defined?(ContextBroker)
+        SessionContext.delete_all
+        ContextBroker.clear(session_id: SESSION_A)
+        ContextBroker.clear(session_id: SESSION_B)
+        ContextBroker.clear(session_id: STORAGE_PROBE_SESSION)
       end
 
       teardown do
@@ -424,6 +425,122 @@ module Lakeraven
             assert_not_equal SESSION_A, value.to_s
           end
         end
+      end
+
+      # =====================================================================
+      # mutations inside a joinable caller transaction (fail closed)
+      # =====================================================================
+
+      test "set_patient inside a joinable transaction raises TransactionOpen and changes nothing" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        events = []
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
+        before = ContextBroker.current(session_id: SESSION_A)
+
+        assert_raises(ContextBroker::TransactionOpen) do
+          SessionContext.transaction do
+            ContextBroker.set_patient("100099", session_id: SESSION_A)
+          end
+        end
+
+        assert_equal before, ContextBroker.current(session_id: SESSION_A)
+        assert_empty events
+      end
+
+      test "set_encounter and clear inside a joinable transaction raise TransactionOpen" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ContextBroker::TransactionOpen) do
+          SessionContext.transaction { ContextBroker.set_encounter("5001", session_id: SESSION_A) }
+        end
+        assert_equal({ patient_dfn: "100001", visit_ien: nil }, ContextBroker.current(session_id: SESSION_A))
+
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        events = []
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
+
+        assert_raises(ContextBroker::TransactionOpen) do
+          SessionContext.transaction { ContextBroker.clear(session_id: SESSION_A) }
+        end
+
+        assert_equal({ patient_dfn: "100001", visit_ien: "5001" }, ContextBroker.current(session_id: SESSION_A))
+        assert_empty events
+      end
+
+      test "current and authorize_write! remain callable inside a joinable transaction" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        count_before = AuditEvent.count
+
+        SessionContext.transaction do
+          assert_equal({ patient_dfn: "100001", visit_ien: "5001" },
+                       ContextBroker.current(session_id: SESSION_A))
+          assert ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001", visit_ien: "5001")
+        end
+
+        assert_equal count_before, AuditEvent.count
+      end
+
+      # =====================================================================
+      # re-entrancy — subscribers see changes in sequence order (scenario A)
+      # =====================================================================
+
+      test "re-entrant subscriber callbacks still deliver sequence order to every subscriber" do
+        witness = []
+        subscribe_for_test(SESSION_A, channel: "nested") do |change|
+          ContextBroker.set_encounter("5001", session_id: SESSION_A) if change.type == :patient
+        end
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| witness << [ c.type, c.sequence ] }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_equal [ [ :patient, 1 ], [ :encounter, 2 ] ], witness
+      end
+
+      # =====================================================================
+      # unsubscribe handles
+      # =====================================================================
+
+      test "unsubscribing one handle leaves an identical proc subscribed on another handle" do
+        events = []
+        handler = ->(change) { events << change }
+        first = subscribe_for_test(SESSION_A, channel: "panel-a", &handler)
+        subscribe_for_test(SESSION_A, channel: "panel-b", &handler)
+
+        first.unsubscribe
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_equal 1, events.size
+      end
+
+      test "a subscription removed during delivery does not receive that change" do
+        late_events = []
+        late_subscription = nil
+        subscribe_for_test(SESSION_A, channel: "early") do |_change|
+          late_subscription.unsubscribe
+        end
+        late_subscription = subscribe_for_test(SESSION_A, channel: "late") { |c| late_events << c }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_empty late_events
+      end
+
+      # =====================================================================
+      # authorize_write! when rejection audit fails
+      # =====================================================================
+
+      test "authorize_write! raises ContextMismatch even when rejection audit write fails" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        restore = install_singleton_method(AuditEvent, :create_detached!) { |*| raise StandardError, "audit store down" }
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100099")
+        end
+      ensure
+        restore&.call
       end
 
       private
