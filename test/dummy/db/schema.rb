@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_12_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -244,6 +244,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_12_000000) do
     t.check_constraint "NOT safety_flagged OR safety_acknowledged_at IS NOT NULL", name: "screening_flagged_requires_acknowledgement"
     t.check_constraint "safety_flagged OR NOT (instrument_key::text = 'phq-9'::text AND answers ? '44260-8'::text AND COALESCE(answers ->> '44260-8'::text, ''::text) !~ '^\\s*[+-]?0*\\s*$'::text)", name: "screening_disclosure_requires_flag"
     t.check_constraint "source::text <> 'clinician'::text OR administered_by IS NOT NULL", name: "screening_clinician_requires_administrator"
+  end
+
+  create_table "lakeraven_ehr_session_contexts", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "patient_dfn"
+    t.integer "sequence", default: 0, null: false
+    t.string "session_digest", null: false
+    t.datetime "updated_at", null: false
+    t.string "visit_ien"
+    t.index [ "session_digest" ], name: "index_lakeraven_ehr_session_contexts_on_session_digest", unique: true
   end
 
   create_table "lakeraven_ehr_signed_consents", force: :cascade do |t|
