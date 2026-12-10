@@ -145,18 +145,19 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :measures, path: "Measure", only: %i[index]
     resources :measure_reports, path: "MeasureReport", only: %i[index]
     resources :audit_events, path: "AuditEvent", only: %i[index show]
-    # Show accepts any single path segment, dots included, as $expand does,
-    # so an OID or "gpra.v1" is the id. format: false keeps the dot in the
-    # id; "." is still a segment separator without it. The actions still
-    # render application/fhir+json.
-    resources :value_sets, path: "ValueSet", only: %i[index show], format: false,
-      constraints: { id: %r{[^/]+} } do
+    # Ids are one path segment and may contain dots (an OID or "gpra.v1").
+    # The id pattern is non-greedy and the only format is json, so a
+    # trailing ".json" is the format (/ValueSet.json, /ValueSet/<id>.json,
+    # /ValueSet/<id>/$expand.json) and the id arrives without it. A dotted
+    # id with no json suffix stays whole: "gpra.v1" is not id "gpra" and
+    # format "v1". $expand uses that same single-segment id, so an encoded
+    # traversal such as ..%2F..%2F.. reaches the controller, which refuses
+    # an id that is not one file name inside the ValueSet directory.
+    # The actions render application/fhir+json.
+    resources :value_sets, path: "ValueSet", only: %i[index show],
+      constraints: { id: %r{[^/]+?}, format: /json/ } do
       member do
-        # "." is a route separator, so one encoded segment such as
-        # ..%2F..%2F.. never reaches expand and the client gets an HTML 404.
-        # Accept any single segment here. LocalAdapter still refuses an id
-        # that is not one file name inside the ValueSet directory.
-        get "$expand", action: :expand, constraints: { id: %r{[^/]+} }
+        get "$expand", action: :expand, constraints: { id: %r{[^/]+?} }
       end
     end
 
