@@ -19,7 +19,6 @@ class IhsFeatureHtmlAvailabilityTest < ActionDispatch::IntegrationTest
   teardown do
     teardown_smart_auth
     teardown_restricted_backend
-    reset_chart_rows
   end
 
   test "dashboard omits the Pending Referrals count without prc_referrals" do
@@ -35,7 +34,7 @@ class IhsFeatureHtmlAvailabilityTest < ActionDispatch::IntegrationTest
     with_restricted_backend do
       get_chart_html
       assert_response :ok
-      refute_includes response.body, ">Immunizations</h2>"
+      assert_select "h2", text: /Immunizations/, count: 0
     end
   end
 
@@ -53,10 +52,10 @@ class IhsFeatureHtmlAvailabilityTest < ActionDispatch::IntegrationTest
       with_gateway_method(Lakeraven::EHR::ImmunizationGateway, :for_patient, ->(*) { raise RpmsRpc::Client::RpcError, "broker timeout" }) do
         get_chart_html
         assert_response :ok
-        assert_includes response.body, ">Immunizations</h2>"
+        assert_select "h2", text: /Immunizations/
         assert_match(/immunizations could not be loaded/i, response.body)
         refute_includes response.body, "No immunizations on file."
-        refute_match(/Immunizations<\/h2><span class="count">0<\/span>/, response.body)
+        assert_select "#chart-immunizations h2 span", { count: 0 }, "no count when the list did not load"
       end
     end
   end
@@ -77,15 +76,9 @@ class IhsFeatureHtmlAvailabilityTest < ActionDispatch::IntegrationTest
   end
 
   def seed_chart_rows
-    RpmsRpc.client.seed_keyed_collection(:patient_appointments, PATIENT_DFN, [ KEPT_ENCOUNTER, SCHEDULED_APPT ])
-    RpmsRpc.client.seed_keyed_collection(:immunization_list, "#{PATIENT_DFN}^I", [
-      { record_type: "I", ien: 9001, vaccine_code: "207", vaccine_display: "Synthetic COVID-19",
-        status: "completed", occurrence_datetime: Time.utc(2026, 1, 10, 9, 0, 0) }
+    RpmsStandIn.answer(RpmsRpc::Encounter, :for_patient, PATIENT_DFN, with: [ KEPT_ENCOUNTER, SCHEDULED_APPT ])
+    RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, PATIENT_DFN, with: [
+      { ien: "9001", vaccine_display: "Synthetic COVID-19", occurrence_datetime: Time.utc(2026, 1, 10, 9, 0, 0) }
     ])
-  end
-
-  def reset_chart_rows
-    RpmsRpc.client.seed_keyed_collection(:patient_appointments, PATIENT_DFN, [])
-    RpmsRpc.client.seed_keyed_collection(:immunization_list, "#{PATIENT_DFN}^I", [])
   end
 end

@@ -14,6 +14,9 @@ module Lakeraven
     # is never copied into them. Quantity is the length of the member
     # list Part2EgressFilter returns.
     class GroupsController < ApplicationController
+      disclosure_surface :fhir_api
+      rate_limit only: :show
+
       NOT_FOUND_DIAGNOSTICS = "Group not found"
 
       def show
