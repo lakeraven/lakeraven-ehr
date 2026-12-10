@@ -24,7 +24,8 @@ bin/*                       # executables, including the scripts that gate merge
 Rakefile                    # task entry points that CI and releases run
 .ruby-version               # runtime version the whole suite is judged on
 SECURITY.md                 # security policy and disclosure contact
-MIT-LICENSE                 # license text
+LICENSE                     # license text
+NOTICE                      # copyright and license notice
 
 # --- data shape and boot ---
 db/*                        # migrations: irreversible once run against real data
