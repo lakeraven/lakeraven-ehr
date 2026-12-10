@@ -373,4 +373,17 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
       assert_select "#registration-form input[name='registration[ssn]'][value='666010101']"
     end
   end
+
+  test "a success reply with hrn but no dfn is an unknown outcome, not registered" do
+    sign_in("registration_menu")
+    with_register({ success: true, created: true, hrn: "4242" }) do
+      submit_registration(ENTRY)
+
+      assert_response :service_unavailable
+      assert_select "#outcome-unknown", text: /do not register them again yet/
+      assert_select "form[action='/lakeraven-ehr/registration/patients/search'][method='post'] input[name='q'][value='PROBE,ALPHA']"
+      assert_select "#registration-form", count: 0
+      assert_select "#registered", count: 0
+    end
+  end
 end
