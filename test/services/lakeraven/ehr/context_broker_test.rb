@@ -10,10 +10,16 @@ module Lakeraven
       STORAGE_PROBE_SESSION = "sess-synthetic-storage-probe"
 
       setup do
+        @test_subscriptions = []
         AuditEvent.delete_all
         ContextBroker.clear(session_id: SESSION_A) if defined?(ContextBroker)
         ContextBroker.clear(session_id: SESSION_B) if defined?(ContextBroker)
         ContextBroker.clear(session_id: STORAGE_PROBE_SESSION) if defined?(ContextBroker)
+      end
+
+      teardown do
+        @test_subscriptions&.each(&:unsubscribe)
+        @test_subscriptions&.clear
       end
 
       # =====================================================================
@@ -25,7 +31,7 @@ module Lakeraven
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
 
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         [ nil, "", "abc", "12/3", "Patient/12" ].each do |bad|
           events.clear
@@ -65,7 +71,7 @@ module Lakeraven
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
 
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         current = ContextBroker.set_patient("100001", session_id: SESSION_A)
 
@@ -91,7 +97,7 @@ module Lakeraven
 
       test "set_encounter without a patient raises NoPatientContext and publishes nothing" do
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         assert_raises(ContextBroker::NoPatientContext) do
           ContextBroker.set_encounter("5001", session_id: SESSION_A)
@@ -99,12 +105,21 @@ module Lakeraven
         assert_empty events
       end
 
+      test "set_encounter after clear raises NoPatientContext" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.clear(session_id: SESSION_A)
+
+        assert_raises(ContextBroker::NoPatientContext) do
+          ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        end
+      end
+
       test "setting the same encounter again is a no-op" do
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
 
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         current = ContextBroker.set_encounter("5001", session_id: SESSION_A)
 
@@ -144,7 +159,7 @@ module Lakeraven
       test "clear publishes :cleared when a context existed" do
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         ContextBroker.clear(session_id: SESSION_A)
 
@@ -155,7 +170,7 @@ module Lakeraven
 
       test "clear on an empty session publishes nothing" do
         events = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
 
         ContextBroker.clear(session_id: SESSION_A)
 
@@ -175,7 +190,7 @@ module Lakeraven
 
       test "unsubscribe stops delivery" do
         events = []
-        sub = ContextBroker.subscribe(SESSION_A, channel: "panel") { |c| events << c }
+        sub = subscribe_for_test(SESSION_A, channel: "panel") { |c| events << c }
 
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         assert_equal 1, events.size
@@ -188,8 +203,8 @@ module Lakeraven
       test "subscribers only receive events for their own session" do
         a_events = []
         b_events = []
-        ContextBroker.subscribe(SESSION_A, channel: "panel-a") { |c| a_events << c }
-        ContextBroker.subscribe(SESSION_B, channel: "panel-b") { |c| b_events << c }
+        subscribe_for_test(SESSION_A, channel: "panel-a") { |c| a_events << c }
+        subscribe_for_test(SESSION_B, channel: "panel-b") { |c| b_events << c }
 
         ContextBroker.set_patient("100001", session_id: SESSION_A)
 
@@ -199,7 +214,7 @@ module Lakeraven
 
       test "change objects carry type, values, previous values, and monotonic sequence" do
         changes = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| changes << c }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| changes << c }
 
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
@@ -245,8 +260,8 @@ module Lakeraven
       test "two subscribers receive the same changes in order for rapid updates" do
         first = []
         second = []
-        ContextBroker.subscribe(SESSION_A, channel: "panel-one") { |c| first << c }
-        ContextBroker.subscribe(SESSION_A, channel: "panel-two") { |c| second << c }
+        subscribe_for_test(SESSION_A, channel: "panel-one") { |c| first << c }
+        subscribe_for_test(SESSION_A, channel: "panel-two") { |c| second << c }
 
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
@@ -259,26 +274,23 @@ module Lakeraven
 
       test "a subscriber block that raises does not block other subscribers or undo the change" do
         seen = []
-        log_lines = []
-        Rails.logger.stub(:error, ->(msg) { log_lines << msg }) do
-          ContextBroker.subscribe(SESSION_A, channel: "broken") { |_c| raise StandardError, "synthetic boom" }
-          ContextBroker.subscribe(SESSION_A, channel: "healthy") { |c| seen << c }
+        log_output = capture_broker_logs do
+          subscribe_for_test(SESSION_A, channel: "broken") { |_c| raise StandardError, "synthetic boom" }
+          subscribe_for_test(SESSION_A, channel: "healthy") { |c| seen << c }
 
           ContextBroker.set_patient("100001", session_id: SESSION_A)
         end
 
         assert_equal 1, seen.size
         assert_equal({ patient_dfn: "100001", visit_ien: nil }, ContextBroker.current(session_id: SESSION_A))
-        refute_empty log_lines
-        log_lines.each do |line|
-          assert_includes line.to_s, "StandardError"
-          refute_includes line.to_s, "synthetic boom"
-        end
+        refute_empty log_output
+        assert_includes log_output, "StandardError"
+        refute_includes log_output, "synthetic boom"
       end
 
       test "sequence continues after clear and is never reused" do
         sequences = []
-        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| sequences << c.sequence }
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| sequences << c.sequence }
 
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         ContextBroker.clear(session_id: SESSION_A)
@@ -374,6 +386,30 @@ module Lakeraven
         assert_rejection_audit(patient_dfn: nil, raw_session: SESSION_A)
       end
 
+      test "authorize_write! with blank session_id raises and does not return true" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ArgumentError, ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: nil, patient_dfn: "100001")
+        end
+        assert_raises(ArgumentError, ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: "", patient_dfn: "100001")
+        end
+      end
+
+      test "authorize_write! reads shared persisted state not in-process memory" do
+        SessionContext.delete_all
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        row = SessionContext.sole
+        row.update_columns(patient_dfn: "100010", visit_ien: nil)
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001")
+        end
+        assert_equal({ patient_dfn: "100010", visit_ien: nil }, ContextBroker.current(session_id: SESSION_A))
+      end
+
       test "rejected authorize_write! audit rows never include the raw session id" do
         ContextBroker.set_patient("100001", session_id: SESSION_A)
 
@@ -391,6 +427,23 @@ module Lakeraven
       end
 
       private
+
+      def subscribe_for_test(session_id, channel:, &block)
+        subscription = ContextBroker.subscribe(session_id, channel:, &block)
+        @test_subscriptions << subscription
+        subscription
+      end
+
+      def capture_broker_logs
+        io = StringIO.new
+        logger = ActiveSupport::Logger.new(io)
+        rails_was = Rails.logger
+        Rails.logger = logger
+        yield
+        io.string
+      ensure
+        Rails.logger = rails_was
+      end
 
       def assert_rejection_audit(patient_dfn:, raw_session:)
         event = AuditEvent.order(:id).last
