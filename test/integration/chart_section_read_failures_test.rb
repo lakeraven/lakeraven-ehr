@@ -532,6 +532,18 @@ class ChartSectionReadFailuresTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "chart does not turn RpmsRpc::SessionPool::PoolExhaustedError into a problems section that could not be loaded" do
+    with_failing_read(FHIR_READS.fetch("Condition"), RpmsRpc::SessionPool::PoolExhaustedError) do
+      raised = chart_html_request_error
+
+      assert_nil raised, "RpmsUserScope handles PoolExhaustedError like SignInAgain; it does not escape the request"
+      assert_response :redirect
+      assert_match %r{/login\z}, response.location
+      assert_not_rendered_as_failed_section("#chart-problems")
+      refute_includes response.body, MARKER
+    end
+  end
+
   # Nothing on the chart rescues UnrecordedAccessError, so it leaves the action.
   # show_exceptions is :rescuable in test, so an unhandled StandardError is
   # re-raised to the test; a 5xx is accepted for a stack that renders it.
@@ -541,6 +553,99 @@ class ChartSectionReadFailuresTest < ActionDispatch::IntegrationTest
 
       assert_failed_closed(raised, Lakeraven::EHR::AuditedBroker::UnrecordedAccessError)
       assert_not_rendered_as_failed_section("#chart-problems") unless raised
+    end
+  end
+
+  # -- 5b. Allergies: pass-through errors are not a section's failure ----------
+
+  # The allergy read goes through AllergySource.fetch, not read_section. These
+  # errors must still leave the request; they must not become a 200 chart that
+  # renders #chart-allergies as "could not be loaded" or a 200 bundle with an
+  # AllergyIntolerance OperationOutcome.
+
+  test "chart does not turn RpmsRpc::NotConfiguredError into an allergies section that could not be loaded" do
+    with_failing_read(allergy_read, RpmsRpc::NotConfiguredError) do
+      raised = chart_html_request_error
+
+      assert_nil raised, "RpmsUserScope handles NotConfiguredError; it does not escape the request"
+      assert_response :service_unavailable
+      assert_not_rendered_as_failed_section("#chart-allergies")
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart does not turn RpmsSessions::SignInAgain into an allergies section that could not be loaded" do
+    with_failing_read(allergy_read, Lakeraven::EHR::RpmsSessions::SignInAgain) do
+      raised = chart_html_request_error
+
+      assert_nil raised, "RpmsUserScope handles SignInAgain; it does not escape the request"
+      assert_response :redirect
+      assert_match %r{/login\z}, response.location
+      assert_not_rendered_as_failed_section("#chart-allergies")
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart does not turn RpmsRpc::SessionPool::PoolExhaustedError into an allergies section that could not be loaded" do
+    with_failing_read(allergy_read, RpmsRpc::SessionPool::PoolExhaustedError) do
+      raised = chart_html_request_error
+
+      assert_nil raised, "RpmsUserScope handles PoolExhaustedError like SignInAgain; it does not escape the request"
+      assert_response :redirect
+      assert_match %r{/login\z}, response.location
+      assert_not_rendered_as_failed_section("#chart-allergies")
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart does not turn AuditedBroker::UnrecordedAccessError into an allergies section that could not be loaded" do
+    with_failing_read(allergy_read, Lakeraven::EHR::AuditedBroker::UnrecordedAccessError) do
+      raised = chart_html_request_error
+
+      assert_failed_closed(raised, Lakeraven::EHR::AuditedBroker::UnrecordedAccessError)
+      assert_not_rendered_as_failed_section("#chart-allergies") unless raised
+    end
+  end
+
+  test "chart FHIR bundle does not turn RpmsRpc::NotConfiguredError on the allergy read into an AllergyIntolerance outcome" do
+    with_failing_read(allergy_read, RpmsRpc::NotConfiguredError) do
+      raised = chart_fhir_request_error
+
+      assert_nil raised, "RpmsUserScope handles NotConfiguredError; it does not escape the request"
+      assert_response :service_unavailable
+      refute_chart_bundle_allergy_intolerance_outcome
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart FHIR bundle does not turn RpmsSessions::SignInAgain on the allergy read into an AllergyIntolerance outcome" do
+    with_failing_read(allergy_read, Lakeraven::EHR::RpmsSessions::SignInAgain) do
+      raised = chart_fhir_request_error
+
+      assert_nil raised, "RpmsUserScope handles SignInAgain; it does not escape the request"
+      assert_response :unauthorized
+      refute_chart_bundle_allergy_intolerance_outcome
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart FHIR bundle does not turn RpmsRpc::SessionPool::PoolExhaustedError on the allergy read into an AllergyIntolerance outcome" do
+    with_failing_read(allergy_read, RpmsRpc::SessionPool::PoolExhaustedError) do
+      raised = chart_fhir_request_error
+
+      assert_nil raised, "RpmsUserScope handles PoolExhaustedError like SignInAgain; it does not escape the request"
+      assert_response :unauthorized
+      refute_chart_bundle_allergy_intolerance_outcome
+      refute_includes response.body, MARKER
+    end
+  end
+
+  test "chart FHIR bundle does not turn AuditedBroker::UnrecordedAccessError on the allergy read into an AllergyIntolerance outcome" do
+    with_failing_read(allergy_read, Lakeraven::EHR::AuditedBroker::UnrecordedAccessError) do
+      raised = chart_fhir_request_error
+
+      assert_failed_closed(raised, Lakeraven::EHR::AuditedBroker::UnrecordedAccessError)
+      refute_chart_bundle_allergy_intolerance_outcome unless raised
     end
   end
 
@@ -660,6 +765,22 @@ class ChartSectionReadFailuresTest < ActionDispatch::IntegrationTest
     nil
   rescue StandardError => error
     error
+  end
+
+  def chart_fhir_request_error
+    get "/lakeraven-ehr/patients/#{PATIENT_DFN}", headers: @headers.merge("Accept" => "application/fhir+json")
+    nil
+  rescue StandardError => error
+    error
+  end
+
+  def refute_chart_bundle_allergy_intolerance_outcome
+    return unless response.media_type == "application/fhir+json" && response.successful?
+
+    body = JSON.parse(response.body)
+    issue = outcome_issue_for(body, "AllergyIntolerance")
+    assert_nil issue,
+      "expected no AllergyIntolerance outcome entry; outcomes: #{outcome_issues(body).inspect}"
   end
 
   # The request did not answer 200: the error left the action (re-raised to
