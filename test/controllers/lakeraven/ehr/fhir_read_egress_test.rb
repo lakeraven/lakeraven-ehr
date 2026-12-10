@@ -981,6 +981,142 @@ module Lakeraven
         end
       end
 
+      test "Group read quantity equals member array length in rendered body for ordinary filtered payload" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            filtered["member"].reject! { |member| member.dig("entity", "reference") == "Patient/1" }
+            filtered
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :success
+          body = JSON.parse(response.body)
+          assert_equal body.fetch("member").length, body.fetch("quantity")
+        end
+      end
+
+      test "Group read refuses Part2EgressFilter output with both string and symbol member keys (string member first)" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            one_member = [ filtered["member"].last ]
+            two_members = filtered["member"]
+            {
+              "resourceType" => "Group",
+              "id" => filtered["id"],
+              "type" => "person",
+              "actual" => true,
+              "member" => one_member,
+              member: two_members
+            }
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :service_unavailable
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"]
+          assert_equal "exception", body.dig("issue", 0, "code")
+          assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+          refute_includes response.body, "Patient/"
+        end
+      end
+
+      test "Group read refuses Part2EgressFilter output with both string and symbol member keys (symbol member first)" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            one_member = [ filtered["member"].last ]
+            two_members = filtered["member"]
+            {
+              resourceType: "Group",
+              id: filtered["id"],
+              type: "person",
+              actual: true,
+              member: two_members,
+              "member" => one_member
+            }
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :service_unavailable
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"]
+          assert_equal "exception", body.dig("issue", 0, "code")
+          assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+          refute_includes response.body, "Patient/"
+        end
+      end
+
+      test "Group read refuses Part2EgressFilter output when resourceType is lowercase group with empty member" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            filtered.merge("resourceType" => "group", "member" => [])
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :service_unavailable
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"]
+          assert_equal "exception", body.dig("issue", 0, "code")
+          assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+          refute_includes response.body, "Patient/"
+        end
+      end
+
+      test "Group read refuses Part2EgressFilter output when resourceType is lowercase group with members" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            filtered.merge("resourceType" => "group")
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :service_unavailable
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"]
+          assert_equal "exception", body.dig("issue", 0, "code")
+          assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+          refute_includes response.body, "Patient/"
+        end
+      end
+
+      test "Group read refuses Part2EgressFilter output when resourceType is Patient with members" do
+        with_groups_show_endpoint do |path, _unknown|
+          stub_egress_filter(->(payload) {
+            next payload unless payload.is_a?(Hash) && payload["resourceType"] == "Group"
+
+            filtered = payload.deep_dup.deep_stringify_keys
+            filtered.merge("resourceType" => "Patient")
+          }) do
+            get path, headers: @headers
+          end
+
+          assert_response :service_unavailable
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"]
+          assert_equal "exception", body.dig("issue", 0, "code")
+          assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+          refute_includes response.body, "Patient/"
+        end
+      end
+
       WIRED_ENDPOINTS.each do |endpoint|
         test_name = endpoint[:name] || endpoint[:path]
 
