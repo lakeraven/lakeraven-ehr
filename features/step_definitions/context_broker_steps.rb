@@ -73,9 +73,19 @@ end
 
 Then("the panel {string} should have received a patient context change clearing the encounter") do |channel|
   events = @context_panels[channel]
-  match = events.find { |e| e.type == :patient && e.visit_ien.nil? }
+  patient_changes = events.select { |e| e.type == :patient }
+  match = patient_changes.last
   assert match, "Expected a patient change with cleared encounter, saw: #{events.map { |e| [ e.type, e.visit_ien ] }}"
+  assert_nil match.visit_ien
   refute_nil match.previous_visit_ien, "Expected previous_visit_ien to show the cleared encounter"
+  last_patient_index = events.rindex { |e| e.type == :patient }
+  prior_encounter = events[0...last_patient_index].reverse.find { |e| e.type == :encounter }
+  if prior_encounter
+    assert_equal prior_encounter.visit_ien, match.previous_visit_ien
+    refute_equal match.patient_dfn, match.previous_visit_ien,
+                 "Expected previous_visit_ien to be the prior encounter, not the new patient"
+  end
+  refute_nil match.previous_patient_dfn, "Expected previous_patient_dfn for a patient switch"
 end
 
 Then("the current context for that session should have patient {string} and no encounter") do |dfn|
@@ -99,11 +109,15 @@ Then("a security audit event should record the rejected write for patient {strin
   assert_equal "C", event.action
   assert_equal "4", event.outcome
   assert_equal "Patient", event.entity_type
-  assert_equal dfn, event.entity_identifier
+  if dfn.nil?
+    assert_nil event.entity_identifier
+  else
+    assert_equal dfn, event.entity_identifier
+  end
   assert_match(/outside the current context/i, event.outcome_desc.to_s)
   event.attributes.each_value do |value|
     next if value.nil?
 
-    assert_not_equal @context_session_id, value.to_s
+    refute_equal @context_session_id, value.to_s
   end
 end

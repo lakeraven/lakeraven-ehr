@@ -451,7 +451,11 @@ module Lakeraven
         assert_equal "C", event.action
         assert_equal "4", event.outcome
         assert_equal "Patient", event.entity_type
-        assert_equal patient_dfn, event.entity_identifier
+        if patient_dfn.nil?
+          assert_nil event.entity_identifier
+        else
+          assert_equal patient_dfn, event.entity_identifier
+        end
         assert_match(/outside the current context/i, event.outcome_desc.to_s)
         event.attributes.each_value do |value|
           next if value.nil?
