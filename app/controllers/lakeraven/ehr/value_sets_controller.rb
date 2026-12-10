@@ -3,6 +3,9 @@
 module Lakeraven
   module EHR
     class ValueSetsController < ApplicationController
+      disclosure_surface :fhir_api
+      rate_limit only: %i[index show expand]
+
       # Fixed on purpose: the sentence names neither the backend nor the adapter class.
       # Index, show, and $expand all use it when the terminology backend has no
       # adapter. Index and show also use it when the registered adapter does
