@@ -14,7 +14,7 @@ module Lakeraven
 
         assert reg.valid?, reg.errors.full_messages.inspect
         assert_equal({ name: "PROBE,ALPHA", sex: "F", dob: Date.new(1990, 5, 1), ssn: "", tribe: 611,
-                       community_ien: 16379, community_since: :birth }, reg.register_attrs)
+                       community_ien: 16379, community_since: :birth, hrn_source: :derive }, reg.register_attrs)
       end
 
       test "S-REG-02.2 a missing required field is named" do
