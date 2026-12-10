@@ -15,6 +15,7 @@ module Lakeraven
       REFERRAL_ID_VALUE = "REF-0001"
       PATIENT_MRN = "MRN-TEST-0001"
       ORGANIZATION_ID = "example-organization-inbound-test"
+      INTAKE_LOG_MARKER = "SYNTHETICMARKER256INTAKE"
 
       setup do
         AuditEvent.delete_all
@@ -861,6 +862,155 @@ module Lakeraven
         end
       end
 
+      # -- Issue #256: UTF-16 surrogates and jsonb numeric overflow (failing pins) -
+
+      test "lone low surrogate in code.text as application/fhir+json returns 400 OperationOutcome one AuditEvent" do
+        id_value = "REF-SURR-LOW-DC00"
+        json = valid_service_request_json(identifier_value: id_value, code: { "text" => "T" })
+        json = json.sub('"T"', '"\\udc00"')
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post CREATE_PATH, params: json, headers: @headers.merge("Content-Type" => "application/fhir+json")
+          end
+        end
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        refute_includes response.body, id_value
+      end
+
+      test "lone high surrogate in code.text as application/fhir+json returns 400 OperationOutcome one AuditEvent" do
+        id_value = "REF-SURR-HIGH-D800"
+        json = valid_service_request_json(identifier_value: id_value, code: { "text" => "T" })
+        json = json.sub('"T"', '"\\ud800"')
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post CREATE_PATH, params: json, headers: @headers.merge("Content-Type" => "application/fhir+json")
+          end
+        end
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        refute_includes response.body, id_value
+      end
+
+      test "lone surrogate in JSON object key returns 400 OperationOutcome one AuditEvent" do
+        id_value = "REF-SURR-OBJ-KEY"
+        json = valid_service_request_json(identifier_value: id_value)
+        json = json.sub(/\}\z/, ',"\\udc00":true}')
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post CREATE_PATH, params: json, headers: @headers.merge("Content-Type" => "application/fhir+json")
+          end
+        end
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+      end
+
+      test "lone surrogate in body as application/json returns 400 OperationOutcome one AuditEvent" do
+        id_value = "REF-SURR-APP-JSON"
+        json = valid_service_request_json(identifier_value: id_value, code: { "text" => "T" })
+        json = json.sub('"T"', '"\\udc00"')
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post CREATE_PATH, params: json, headers: @headers.merge("Content-Type" => "application/json")
+          end
+        end
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+      end
+
+      test "valid surrogate pair in code.text is accepted" do
+        assert_difference -> { inbound_referral_count }, 1 do
+          post_service_request(
+            valid_service_request(identifier_value: "REF-SURR-PAIR-OK", code: { "text" => "\u{1F600}" })
+          )
+        end
+
+        assert_response :created
+      end
+
+      test "quantityQuantity value above int64 max returns 422 OperationOutcome one AuditEvent without echoing value" do
+        id_value = "REF-QTY-OVER-INT64"
+        overflow = "9223372036854775808"
+        json = valid_service_request_json(identifier_value: id_value)
+        json = json.sub(/\}\z/, ',"quantityQuantity":{"value":' + overflow + "}}")
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post_service_request(json)
+          end
+        end
+
+        assert_response :unprocessable_content
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        refute_includes response.body, overflow
+      end
+
+      test "quantityQuantity with 140000-digit integer returns 422 one AuditEvent" do
+        id_value = "REF-QTY-HUGE-DIGITS"
+        huge = "9" * 140_000
+        json = valid_service_request_json(identifier_value: id_value)
+        json = json.sub(/\}\z/, ',"quantityQuantity":{"value":' + huge + "}}")
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post_service_request(json)
+          end
+        end
+
+        assert_response :unprocessable_content
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+      end
+
+      test "quantityQuantity value below int64 min returns 422 without storing" do
+        underflow = "-9223372036854775809"
+        json = valid_service_request_json(identifier_value: "REF-QTY-UNDER-INT64")
+        json = json.sub(/\}\z/, ',"quantityQuantity":{"value":' + underflow + "}}")
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          assert_no_inbound_change do
+            post_service_request(json)
+          end
+        end
+
+        assert_response :unprocessable_content
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+      end
+
+      test "quantityQuantity value at int64 max is accepted" do
+        json = valid_service_request_json(identifier_value: "REF-QTY-INT64-MAX")
+        json = json.sub(/\}\z/, ',"quantityQuantity":{"value":9223372036854775807}}')
+
+        assert_difference -> { inbound_referral_count }, 1 do
+          post_service_request(json)
+        end
+
+        assert_response :created
+      end
+
+      test "invalid application/json body on intake returns 400 OperationOutcome one AuditEvent marker not logged" do
+        log = logged_during do
+          assert_difference -> { AuditEvent.count }, 1 do
+            assert_no_inbound_change do
+              post CREATE_PATH,
+                   params: "{\"identifier\":[{\"system\":\"x\",\"value\":\"#{INTAKE_LOG_MARKER}\"}",
+                   headers: @headers.merge("Content-Type" => "application/json")
+            end
+          end
+        end
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        assert_not_includes log, INTAKE_LOG_MARKER
+      end
+
       private
 
       def install_oauth_client!(scopes:, organization_id:)
@@ -995,6 +1145,16 @@ module Lakeraven
           event.rpms_session_id,
           event.tenant_identifier
         ].compact.join(" ")
+      end
+
+      def logged_during
+        io = StringIO.new
+        sink = ActiveSupport::Logger.new(io)
+        Rails.logger.broadcast_to(sink)
+        yield
+        io.string
+      ensure
+        Rails.logger.stop_broadcasting_to(sink)
       end
     end
   end
