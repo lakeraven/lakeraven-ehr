@@ -1,0 +1,411 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+module Lakeraven
+  module EHR
+    class ContextBrokerTest < ActiveSupport::TestCase
+      SESSION_A = "sess-synthetic-a"
+      SESSION_B = "sess-synthetic-b"
+      STORAGE_PROBE_SESSION = "sess-synthetic-storage-probe"
+
+      setup do
+        AuditEvent.delete_all
+        ContextBroker.clear(session_id: SESSION_A) if defined?(ContextBroker)
+        ContextBroker.clear(session_id: SESSION_B) if defined?(ContextBroker)
+        ContextBroker.clear(session_id: STORAGE_PROBE_SESSION) if defined?(ContextBroker)
+      end
+
+      # =====================================================================
+      # set_patient — validation
+      # =====================================================================
+
+      test "set_patient rejects non-digit dfn with ArgumentError and leaves context unchanged" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        [ nil, "", "abc", "12/3", "Patient/12" ].each do |bad|
+          events.clear
+          assert_raises(ArgumentError) { ContextBroker.set_patient(bad, session_id: SESSION_A) }
+          assert_equal({ patient_dfn: "100001", visit_ien: "5001" }, ContextBroker.current(session_id: SESSION_A))
+          assert_empty events
+        end
+      end
+
+      test "set_patient rejects blank session_id" do
+        assert_raises(ArgumentError) { ContextBroker.set_patient("100001", session_id: nil) }
+        assert_raises(ArgumentError) { ContextBroker.set_patient("100001", session_id: "") }
+      end
+
+      test "set_patient accepts integer dfn and stores it as a string" do
+        current = ContextBroker.set_patient(100_002, session_id: SESSION_A)
+
+        assert_equal "100002", current[:patient_dfn]
+        assert_equal "100002", ContextBroker.current(session_id: SESSION_A)[:patient_dfn]
+      end
+
+      # =====================================================================
+      # set_patient — patient switch and no-op
+      # =====================================================================
+
+      test "switching to a different patient clears the encounter" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        current = ContextBroker.set_patient("100003", session_id: SESSION_A)
+
+        assert_equal({ patient_dfn: "100003", visit_ien: nil }, current)
+      end
+
+      test "setting the same patient again is a no-op and keeps the encounter" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        current = ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_equal({ patient_dfn: "100001", visit_ien: "5001" }, current)
+        assert_empty events
+      end
+
+      test "set_patient returns the new current hash" do
+        assert_equal({ patient_dfn: "100001", visit_ien: nil },
+                     ContextBroker.set_patient("100001", session_id: SESSION_A))
+      end
+
+      # =====================================================================
+      # set_encounter
+      # =====================================================================
+
+      test "set_encounter rejects non-digit visit_ien" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ArgumentError) { ContextBroker.set_encounter("enc-x", session_id: SESSION_A) }
+        assert_raises(ArgumentError) { ContextBroker.set_encounter(nil, session_id: SESSION_A) }
+      end
+
+      test "set_encounter without a patient raises NoPatientContext and publishes nothing" do
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        assert_raises(ContextBroker::NoPatientContext) do
+          ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        end
+        assert_empty events
+      end
+
+      test "setting the same encounter again is a no-op" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        current = ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        assert_equal({ patient_dfn: "100001", visit_ien: "5001" }, current)
+        assert_empty events
+      end
+
+      test "set_encounter returns the new current hash" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_equal({ patient_dfn: "100001", visit_ien: "5002" },
+                     ContextBroker.set_encounter("5002", session_id: SESSION_A))
+      end
+
+      # =====================================================================
+      # current — isolation
+      # =====================================================================
+
+      test "unknown session returns empty context" do
+        assert_equal({ patient_dfn: nil, visit_ien: nil },
+                     ContextBroker.current(session_id: "sess-synthetic-unknown"))
+      end
+
+      test "contexts for different sessions are isolated" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        ContextBroker.set_patient("100004", session_id: SESSION_B)
+
+        assert_equal({ patient_dfn: "100001", visit_ien: "5001" }, ContextBroker.current(session_id: SESSION_A))
+        assert_equal({ patient_dfn: "100004", visit_ien: nil }, ContextBroker.current(session_id: SESSION_B))
+      end
+
+      # =====================================================================
+      # clear
+      # =====================================================================
+
+      test "clear publishes :cleared when a context existed" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        ContextBroker.clear(session_id: SESSION_A)
+
+        assert_equal({ patient_dfn: nil, visit_ien: nil }, ContextBroker.current(session_id: SESSION_A))
+        assert_equal 1, events.size
+        assert_equal :cleared, events.first.type
+      end
+
+      test "clear on an empty session publishes nothing" do
+        events = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| events << c }
+
+        ContextBroker.clear(session_id: SESSION_A)
+
+        assert_empty events
+      end
+
+      # =====================================================================
+      # subscribe
+      # =====================================================================
+
+      test "subscribe requires a block, channel, and non-blank session_id" do
+        assert_raises(ArgumentError) { ContextBroker.subscribe(SESSION_A, channel: "x") }
+        assert_raises(ArgumentError) { ContextBroker.subscribe(SESSION_A, channel: "") { |_| } }
+        assert_raises(ArgumentError) { ContextBroker.subscribe(SESSION_A, channel: nil) { |_| } }
+        assert_raises(ArgumentError) { ContextBroker.subscribe("", channel: "x") { |_| } }
+      end
+
+      test "unsubscribe stops delivery" do
+        events = []
+        sub = ContextBroker.subscribe(SESSION_A, channel: "panel") { |c| events << c }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        assert_equal 1, events.size
+
+        sub.unsubscribe
+        ContextBroker.set_patient("100005", session_id: SESSION_A)
+        assert_equal 1, events.size
+      end
+
+      test "subscribers only receive events for their own session" do
+        a_events = []
+        b_events = []
+        ContextBroker.subscribe(SESSION_A, channel: "panel-a") { |c| a_events << c }
+        ContextBroker.subscribe(SESSION_B, channel: "panel-b") { |c| b_events << c }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_equal 1, a_events.size
+        assert_empty b_events
+      end
+
+      test "change objects carry type, values, previous values, and monotonic sequence" do
+        changes = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| changes << c }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        ContextBroker.set_patient("100006", session_id: SESSION_A)
+
+        assert_equal 3, changes.size
+        changes.each do |change|
+          assert_respond_to change, :type
+          assert_respond_to change, :patient_dfn
+          assert_respond_to change, :visit_ien
+          assert_respond_to change, :previous_patient_dfn
+          assert_respond_to change, :previous_visit_ien
+          assert_respond_to change, :sequence
+          assert_kind_of Integer, change.sequence
+        end
+
+        sequences = changes.map(&:sequence)
+        assert_equal sequences.sort, sequences
+        assert sequences.all? { |s| s >= 1 }
+        assert_equal 1, sequences.first
+
+        patient_change = changes[0]
+        assert_equal :patient, patient_change.type
+        assert_equal "100001", patient_change.patient_dfn
+        assert_nil patient_change.visit_ien
+        assert_nil patient_change.previous_patient_dfn
+        assert_nil patient_change.previous_visit_ien
+
+        encounter_change = changes[1]
+        assert_equal :encounter, encounter_change.type
+        assert_equal "5001", encounter_change.visit_ien
+        assert_equal "100001", encounter_change.patient_dfn
+        assert_nil encounter_change.previous_visit_ien
+
+        switch_change = changes[2]
+        assert_equal :patient, switch_change.type
+        assert_equal "100006", switch_change.patient_dfn
+        assert_nil switch_change.visit_ien
+        assert_equal "100001", switch_change.previous_patient_dfn
+        assert_equal "5001", switch_change.previous_visit_ien
+      end
+
+      test "two subscribers receive the same changes in order for rapid updates" do
+        first = []
+        second = []
+        ContextBroker.subscribe(SESSION_A, channel: "panel-one") { |c| first << c }
+        ContextBroker.subscribe(SESSION_A, channel: "panel-two") { |c| second << c }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5002", session_id: SESSION_A)
+
+        assert_equal 3, first.size
+        assert_equal first.map(&:sequence), second.map(&:sequence)
+        assert_equal first.map(&:type), second.map(&:type)
+      end
+
+      test "a subscriber block that raises does not block other subscribers or undo the change" do
+        seen = []
+        log_lines = []
+        Rails.logger.stub(:error, ->(msg) { log_lines << msg }) do
+          ContextBroker.subscribe(SESSION_A, channel: "broken") { |_c| raise StandardError, "synthetic boom" }
+          ContextBroker.subscribe(SESSION_A, channel: "healthy") { |c| seen << c }
+
+          ContextBroker.set_patient("100001", session_id: SESSION_A)
+        end
+
+        assert_equal 1, seen.size
+        assert_equal({ patient_dfn: "100001", visit_ien: nil }, ContextBroker.current(session_id: SESSION_A))
+        refute_empty log_lines
+        log_lines.each do |line|
+          assert_includes line.to_s, "StandardError"
+          refute_includes line.to_s, "synthetic boom"
+        end
+      end
+
+      test "sequence continues after clear and is never reused" do
+        sequences = []
+        ContextBroker.subscribe(SESSION_A, channel: "witness") { |c| sequences << c.sequence }
+
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.clear(session_id: SESSION_A)
+        ContextBroker.set_patient("100007", session_id: SESSION_A)
+
+        assert_equal [ 1, 2, 3 ], sequences
+      end
+
+      # =====================================================================
+      # persistence — session id digest only
+      # =====================================================================
+
+      test "persisted session context rows never store the raw session id" do
+        ContextBroker.set_patient("100001", session_id: STORAGE_PROBE_SESSION)
+        ContextBroker.set_encounter("5001", session_id: STORAGE_PROBE_SESSION)
+
+        SessionContext.find_each do |row|
+          row.attributes.each_value do |value|
+            next if value.nil?
+
+            assert_not_equal STORAGE_PROBE_SESSION, value.to_s
+          end
+        end
+      end
+
+      # =====================================================================
+      # authorize_write!
+      # =====================================================================
+
+      test "authorize_write! returns true for current patient with nil visit_ien" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        count_before = AuditEvent.count
+
+        assert ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001")
+        assert_equal count_before, AuditEvent.count
+      end
+
+      test "authorize_write! returns true for current patient and visit" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        assert ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001", visit_ien: "5001")
+      end
+
+      test "authorize_write! raises ContextMismatch with no context and writes one security audit" do
+        count_before = AuditEvent.count
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001")
+        end
+
+        assert_equal count_before + 1, AuditEvent.count
+        assert_rejection_audit(patient_dfn: "100001", raw_session: SESSION_A)
+      end
+
+      test "authorize_write! rejects wrong patient and wrong visit with an audit row each" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        [
+          { patient_dfn: "100008", visit_ien: nil, entity_dfn: "100008" },
+          { patient_dfn: "100001", visit_ien: "5009", entity_dfn: "100001" }
+        ].each do |case_def|
+          AuditEvent.delete_all
+
+          assert_raises(ContextBroker::ContextMismatch) do
+            ContextBroker.authorize_write!(session_id: SESSION_A,
+                                           patient_dfn: case_def[:patient_dfn],
+                                           visit_ien: case_def[:visit_ien])
+          end
+          assert_equal 1, AuditEvent.count
+          assert_rejection_audit(patient_dfn: case_def[:entity_dfn], raw_session: SESSION_A)
+        end
+      end
+
+      test "authorize_write! rejects a visit-scoped write when no encounter is current" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100001", visit_ien: "5001")
+        end
+        assert_equal 1, AuditEvent.count
+        assert_rejection_audit(patient_dfn: "100001", raw_session: SESSION_A)
+      end
+
+      test "authorize_write! rejects blank patient_dfn" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "", visit_ien: nil)
+        end
+        assert_equal 1, AuditEvent.count
+        assert_rejection_audit(patient_dfn: nil, raw_session: SESSION_A)
+      end
+
+      test "rejected authorize_write! audit rows never include the raw session id" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+
+        assert_raises(ContextBroker::ContextMismatch) do
+          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100099")
+        end
+
+        AuditEvent.find_each do |event|
+          event.attributes.each_value do |value|
+            next if value.nil?
+
+            assert_not_equal SESSION_A, value.to_s
+          end
+        end
+      end
+
+      private
+
+      def assert_rejection_audit(patient_dfn:, raw_session:)
+        event = AuditEvent.order(:id).last
+        assert_equal "security", event.event_type
+        assert_equal "C", event.action
+        assert_equal "4", event.outcome
+        assert_equal "Patient", event.entity_type
+        assert_equal patient_dfn, event.entity_identifier
+        assert_match(/outside the current context/i, event.outcome_desc.to_s)
+        event.attributes.each_value do |value|
+          next if value.nil?
+
+          assert_not_equal raw_session, value.to_s
+        end
+      end
+    end
+  end
+end
