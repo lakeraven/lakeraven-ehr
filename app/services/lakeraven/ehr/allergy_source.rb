@@ -14,7 +14,12 @@ module Lakeraven
         new([], :unauthorized)
       end
 
-      def self.fetch(log_label:)
+      # reraise_pass_through stays off for the banner: any raise, a lost
+      # session included, degrades to "not loaded" instead of failing the
+      # page. The chart turns it on so RpmsReadFailure::PASS_THROUGH reaches
+      # the handlers that already own those errors, rather than becoming
+      # this section's failure.
+      def self.fetch(log_label:, reraise_pass_through: false)
         value = yield
         return not_a_list(value, log_label) unless value.is_a?(Array)
 
@@ -25,12 +30,12 @@ module Lakeraven
           dropped_count: dropped_count_of(value),
           conflict: value.is_a?(AllergyIntoleranceReading) && value.conflict
         )
-      rescue StandardError => e
-        # Never the message: one from a supplemental provider includes the
-        # patient identifier, and a name would be worse.
-        failure = RpmsReadFailure.new(e, noun: "allergies")
-        failure.log(Rails.logger, "#{log_label} allergy source")
-        errored(failure)
+      rescue *RpmsReadFailure::PASS_THROUGH => error
+        raise if reraise_pass_through
+
+        failed_read(error, log_label)
+      rescue StandardError => error
+        failed_read(error, log_label)
       end
 
       def self.bundle(records)
@@ -83,6 +88,15 @@ module Lakeraven
         new([], :error, failure: failure)
       end
       private_class_method :errored
+
+      # Never the message: one from a supplemental provider includes the
+      # patient identifier, and a name would be worse.
+      def self.failed_read(error, log_label)
+        failure = RpmsReadFailure.new(error, noun: "allergies")
+        failure.log(Rails.logger, "#{log_label} allergy source")
+        errored(failure)
+      end
+      private_class_method :failed_read
 
       # A plain Array (a stub that only has records) cannot prove an empty
       # list is NKA. Only the reading carries that.

@@ -28,10 +28,10 @@ module Lakeraven
       LOCATION_FRAMES = 3
 
       # Errors with their own handlers (RpmsUserScope, the audit concern).
-      # The chart's read_section re-raises these unchanged: they are not a section's
+      # read_section re-raises them unchanged: they are not a section's
       # failure, and rendering them as one would hide a lost session, a
-      # missing configuration or an unrecorded access. The chart's read_section
-      # re-raises them; AllergySource.fetch does not, so the banner on other
+      # missing configuration, or an unrecorded access. AllergySource.fetch
+      # swallows them unless the caller opts in, so the banner on other
       # pages degrades to "allergies not loaded" instead of failing the page.
       PASS_THROUGH = [
         ::RpmsRpc::NotConfiguredError,

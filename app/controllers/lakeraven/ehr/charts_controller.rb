@@ -545,7 +545,9 @@ module Lakeraven
       def chart_allergy_source(dfn)
         return AllergySource.unauthorized unless readable?("AllergyIntolerance")
 
-        AllergySource.fetch(log_label: "[chart]") do
+        # The banner leaves this off. Here a pass-through error is the
+        # request's failure, not an allergies section that could not load.
+        AllergySource.fetch(log_label: "[chart]", reraise_pass_through: true) do
           SupplementalClinicalResources.merged_allergy_intolerances_for_patient(dfn)
         end
       end
