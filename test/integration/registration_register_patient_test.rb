@@ -200,6 +200,20 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a registered health record number is not shown on another patient's chart" do
+    sign_in("registration_menu")
+    with_register({ success: true, dfn: 990_057, created: true, hrn: "4242" }) do
+      submit_registration(ENTRY)
+
+      assert_redirected_to "/lakeraven-ehr/registration/patients/990057"
+      get "/lakeraven-ehr/registration/patients/990058"
+
+      assert_response :success
+      assert_select "#registered", count: 0
+      refute_includes response.body, "4242"
+    end
+  end
+
   test "the health record number shown after registration is RPMS's hrn, not the DFN" do
     sign_in("registration_menu")
     with_register({ success: true, dfn: 990_058, created: true, hrn: "4242" }) do
