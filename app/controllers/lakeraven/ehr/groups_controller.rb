@@ -9,10 +9,12 @@ module Lakeraven
     # token: this read lists patients, and a bound token has no cohort it
     # may read. An unknown id, an id that cannot name a record, a cohort
     # with no rows, and a cohort whose member list the egress filter
-    # empties or omits are the same not-found. A member value that is
-    # not a list is refused. The diagnostics are fixed: the caller's id
-    # is never copied into them. Quantity is the length of the member
-    # list Part2EgressFilter returns.
+    # empties or omits are the same not-found. The filter hash is refused
+    # when any top-level key is both a String and a Symbol, when the
+    # stringified resourceType is not exactly "Group", and when member is
+    # not a list. The diagnostics are fixed: the caller's id is never
+    # copied into them. Quantity is the length of member on that
+    # stringified body.
     class GroupsController < ApplicationController
       disclosure_surface :fhir_api
       rate_limit only: :show
@@ -61,20 +63,22 @@ module Lakeraven
         false
       end
 
-      # The filter's payload is what we send, with string keys. Member is
-      # read with either key type. When that payload is a Group, no member
-      # list or an empty one is the same not-found as an unknown cohort,
-      # and a member value that is not a list is refused. Quantity is the
-      # length of the list the filter returned. Any other resource is sent
-      # as the filter returned it.
+      # Fail closed on the filter hash. A top-level key present as both a
+      # String and a Symbol is refused before stringify collapses the two.
+      # The hash is then stringified once, and resourceType, member, and
+      # quantity are read only from that body. Anything other than
+      # resourceType "Group" is refused. No member list, or an empty one,
+      # is the same not-found as an unknown cohort. A member value that is
+      # not a list is refused. Quantity is the length of that list.
       def render_filtered_group(payload)
         filtered = filter_fhir_for_egress(payload)
         return refuse_unfiltered_fhir_egress unless filtered
+        return refuse_unfiltered_fhir_egress if string_and_symbol_keys?(filtered)
 
         body = filtered.deep_stringify_keys
-        return render_egress_json(body) unless fhir_resource_type_value(filtered) == "Group"
+        return refuse_unfiltered_fhir_egress unless body["resourceType"] == "Group"
 
-        members = member_value(filtered)
+        members = body["member"]
         return render_group_not_found if members.nil?
         return refuse_unfiltered_fhir_egress unless members.is_a?(Array)
         return render_group_not_found if members.empty?
@@ -98,11 +102,11 @@ module Lakeraven
         }
       end
 
-      # Either key type, the same shape as fhir_resource_type_value. Nil
-      # is not a list and does not hide the other key. The first present
-      # value is the member list the filter returned.
-      def member_value(payload)
-        [ payload["member"], payload[:member] ].find { |value| !value.nil? }
+      # True when one top-level name is stored as both a String and a Symbol.
+      # Read from the key list: indifferent lookup would treat them as one.
+      def string_and_symbol_keys?(hash)
+        keys = hash.keys
+        keys.any? { |key| key.is_a?(String) && keys.include?(key.to_sym) }
       end
 
       def member_reference(row)
