@@ -312,7 +312,7 @@ module Lakeraven
           row.attributes.each_value do |value|
             next if value.nil?
 
-            assert_not_equal STORAGE_PROBE_SESSION, value.to_s
+            refute_includes value.to_s, STORAGE_PROBE_SESSION
           end
         end
       end
@@ -422,7 +422,7 @@ module Lakeraven
           event.attributes.each_value do |value|
             next if value.nil?
 
-            assert_not_equal SESSION_A, value.to_s
+            refute_includes value.to_s, SESSION_A
           end
         end
       end
@@ -469,6 +469,24 @@ module Lakeraven
         assert_empty events
       end
 
+      test "set_patient inside a non-joinable caller transaction raises TransactionOpen and changes nothing" do
+        ContextBroker.set_patient("100001", session_id: SESSION_A)
+        ContextBroker.set_encounter("5001", session_id: SESSION_A)
+
+        events = []
+        subscribe_for_test(SESSION_A, channel: "witness") { |c| events << c }
+        before = ContextBroker.current(session_id: SESSION_A)
+
+        assert_raises(ContextBroker::TransactionOpen) do
+          SessionContext.transaction(joinable: false) do
+            ContextBroker.set_patient("100099", session_id: SESSION_A)
+          end
+        end
+
+        assert_equal before, ContextBroker.current(session_id: SESSION_A)
+        assert_empty events
+      end
+
       test "current and authorize_write! remain callable inside a joinable transaction" do
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         ContextBroker.set_encounter("5001", session_id: SESSION_A)
@@ -497,6 +515,53 @@ module Lakeraven
         ContextBroker.set_patient("100001", session_id: SESSION_A)
 
         assert_equal [ [ :patient, 1 ], [ :encounter, 2 ] ], witness
+      end
+
+      test "throw past the broker redelivers skipped changes on the next mutation without duplicates" do
+        threw_once = false
+        subscribe_for_test(SESSION_A, channel: "one") do |change|
+          next unless change.type == :patient && !threw_once
+
+          threw_once = true
+          ContextBroker.set_encounter("5001", session_id: SESSION_A)
+          throw :halt
+        end
+        witness = []
+        subscribe_for_test(SESSION_A, channel: "two") { |c| witness << [ c.type, c.sequence ] }
+
+        catch(:halt) do
+          ContextBroker.set_patient("100001", session_id: SESSION_A)
+        end
+
+        ContextBroker.set_patient("100002", session_id: SESSION_A)
+
+        assert_equal [ [ :patient, 1 ], [ :encounter, 2 ], [ :patient, 3 ] ], witness
+        assert_equal witness.map(&:last), witness.map(&:last).uniq
+      end
+
+      test "a subscriber raising a non-StandardError redelivers on the next mutation without duplicate delivery" do
+        interrupted_once = false
+        one_sequences = []
+        subscribe_for_test(SESSION_A, channel: "one") do |change|
+          one_sequences << change.sequence
+          next unless change.sequence == 1 && !interrupted_once
+
+          interrupted_once = true
+          raise Interrupt
+        end
+        two_sequences = []
+        subscribe_for_test(SESSION_A, channel: "two") { |c| two_sequences << c.sequence }
+
+        assert_raises(Interrupt) do
+          ContextBroker.set_patient("100001", session_id: SESSION_A)
+        end
+
+        ContextBroker.set_patient("100002", session_id: SESSION_A)
+
+        assert_equal [ 1, 2 ], two_sequences
+        assert_equal [ 1, 2 ], two_sequences.uniq
+        assert_equal 1, one_sequences.count(1)
+        assert_equal [ 1, 2 ], one_sequences
       end
 
       # =====================================================================
@@ -536,9 +601,15 @@ module Lakeraven
         ContextBroker.set_patient("100001", session_id: SESSION_A)
         restore = install_singleton_method(AuditEvent, :create_detached!) { |*| raise StandardError, "audit store down" }
 
-        assert_raises(ContextBroker::ContextMismatch) do
-          ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100099")
+        log_output = capture_broker_logs do
+          assert_raises(ContextBroker::ContextMismatch) do
+            ContextBroker.authorize_write!(session_id: SESSION_A, patient_dfn: "100099")
+          end
         end
+
+        refute_empty log_output
+        assert_includes log_output, "StandardError"
+        refute_includes log_output, "audit store down"
       ensure
         restore&.call
       end
@@ -577,7 +648,7 @@ module Lakeraven
         event.attributes.each_value do |value|
           next if value.nil?
 
-          assert_not_equal raw_session, value.to_s
+          refute_includes value.to_s, raw_session
         end
       end
     end

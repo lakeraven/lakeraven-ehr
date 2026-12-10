@@ -118,6 +118,6 @@ Then("a security audit event should record the rejected write for patient {strin
   event.attributes.each_value do |value|
     next if value.nil?
 
-    refute_equal @context_session_id, value.to_s
+    refute_includes value.to_s, @context_session_id
   end
 end

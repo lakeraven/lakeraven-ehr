@@ -10,13 +10,13 @@ module Lakeraven
       SESSION_FREE = "sess-synthetic-row-free"
       SESSION_REENTRANT = "sess-synthetic-reentrant-thread"
       SESSION_TXN_GUARD = "sess-synthetic-txn-guard"
+      SESSION_KILLED_DRAINER = "sess-synthetic-killed-drainer"
 
       self.use_transactional_tests = false
 
       setup do
         @test_subscriptions = []
         @test_session_ids = []
-        AuditEvent.delete_all
       end
 
       teardown do
@@ -149,6 +149,46 @@ module Lakeraven
         ContextBroker.set_patient("100001", session_id: SESSION_REENTRANT)
 
         assert_equal [ [ :patient, 1 ], [ :encounter, 2 ] ], witness
+      end
+
+      test "killing the delivering thread redelivers queued changes on the next mutation without duplicates" do
+        track_session!(SESSION_KILLED_DRAINER)
+        cleanup_session!(SESSION_KILLED_DRAINER)
+
+        entered = Queue.new
+        release = Queue.new
+        slow_first_call = true
+        subscribe_for_test(SESSION_KILLED_DRAINER, channel: "slow") do |_change|
+          next unless slow_first_call
+
+          slow_first_call = false
+          entered << true
+          assert release.pop(timeout: 5), "main thread did not release slow subscriber in time"
+        end
+
+        recorded = []
+        record_lock = Mutex.new
+        subscribe_for_test(SESSION_KILLED_DRAINER, channel: "recorder") do |change|
+          record_lock.synchronize { recorded << change.sequence }
+        end
+
+        drainer = Thread.new do
+          ContextBroker.set_patient("100001", session_id: SESSION_KILLED_DRAINER)
+        ensure
+          ActiveRecord::Base.connection_handler.clear_active_connections!
+        end
+
+        assert entered.pop(timeout: 5), "slow subscriber did not enter before timeout"
+
+        ContextBroker.set_patient("100002", session_id: SESSION_KILLED_DRAINER)
+
+        drainer.kill
+        assert drainer.join(5), "killed drainer thread did not finish within 5 seconds"
+
+        ContextBroker.set_encounter("5001", session_id: SESSION_KILLED_DRAINER)
+
+        assert_equal [ 1, 2, 3 ], recorded
+        assert_equal 3, recorded.uniq.size
       end
 
       test "set_patient inside SessionContext.transaction raises TransactionOpen and leaves the row unchanged" do
