@@ -14,10 +14,11 @@ class AuthenticationServiceCiaTest < ActiveSupport::TestCase
   class FakeCiaClient < RpmsRpc::CiaClient
     attr_reader :signons, :rpcs, :callers
 
-    def initialize(greeting: "MANAGER,SYSTEM signed on.  Good evening", reject: false, denied: [])
+    def initialize(greeting: "MANAGER,SYSTEM signed on.  Good evening", reject: false, denied: [], context_refused: false)
       super(host: "127.0.0.1", port: 9100)
       @greeting = greeting
       @reject = reject
+      @context_refused = context_refused
       @denied = denied
       @signons = []
       @rpcs = []
@@ -32,8 +33,10 @@ class AuthenticationServiceCiaTest < ActiveSupport::TestCase
       @signons << [ access_code, verify_code ]
       @callers << caller
       raise RpmsRpc::Client::AuthenticationError, "CIA sign-on rejected" if @reject
+      raise RpmsRpc::Client::ContextRefusedError, "CIA sign-on: this user may not use CIAV VUECENTRIC" if @context_refused
 
       @session_uid = "405"
+      set_authenticated("77") # as CiaClient#authenticate does: held_keys binds a context and sends this DUZ
 
       { success: true, user: "PROVIDER,TEST", duz: 77, greeting: @greeting }
     end
@@ -48,8 +51,8 @@ class AuthenticationServiceCiaTest < ActiveSupport::TestCase
       raise RpmsRpc::Client::RpcError, "4 Access denied for remote procedure: #{name}" if @denied.include?(name)
 
       return USERINFO_REPLY if name == "ORWU USERINFO"
-      # CIAVCXUS HASKEYS: this user holds none of the names asked.
-      return "\x01\x00".b + params.first.to_s.split("^", -1).map { "0" }.join("^").b if name == "CIAVCXUS HASKEYS"
+      # ORWU NPHASKEY: this user holds none of the keys asked.
+      return "\x01\x00".b + "0".b if name == "ORWU NPHASKEY"
       # ORWU HAS OPTION ACCESS: a CIA sign-on binds to CIAV VUECENTRIC, so it holds that.
       return "\x01\x00".b + (params.first == "CIAV VUECENTRIC" ? "1" : "0").b if name == "ORWU HAS OPTION ACCESS"
 
@@ -94,6 +97,15 @@ class AuthenticationServiceCiaTest < ActiveSupport::TestCase
 
     refute result.success?
     assert_equal "Invalid access/verify code", result.error
+  end
+
+  test "a user RPMS refuses the context is told apart from a wrong code" do
+    use(FakeCiaClient.new(context_refused: true))
+
+    result = service.authenticate(access_code: "PBIL123", verify_code: "PBIL123!!")
+
+    refute result.success?
+    assert_equal Lakeraven::EHR::AuthenticationService::CONTEXT_REFUSED, result.error
   end
 
   # A least-privilege clinician signs on under CIAV VUECENTRIC, whose RPC

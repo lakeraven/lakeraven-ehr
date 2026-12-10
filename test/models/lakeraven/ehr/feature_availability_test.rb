@@ -14,14 +14,14 @@ module Lakeraven
 
       PINNED_CAPABILITY_FHIR_INTERACTIONS = {
         prc_referrals: [
-          %w[ServiceRequest search-type],
+          %w[ServiceRequest read], %w[ServiceRequest search-type],
           %w[ServiceRequest create]
         ],
         tribal_enrollment: [],
         bprm_registration: [],
         bprm_scheduling: [],
         ihs_immunization: [
-          %w[Immunization search-type]
+          %w[Immunization read], %w[Immunization search-type]
         ],
         pcc_screens: []
       }.freeze
@@ -31,16 +31,12 @@ module Lakeraven
                      BackendRegistry.capability_fhir_interactions
       end
 
-      # The engine routes ServiceRequest and Immunization as index only, so the
-      # map must not advertise a read it does not serve (Copilot round, #659).
-      test "Immunization advertises search-type only; ServiceRequest advertises search-type and create without read" do
-        immunization = BackendRegistry.supported_fhir_interactions("Immunization")
-        assert_equal [ "search-type" ], immunization
-        refute_includes immunization, "read"
-
-        service_request = BackendRegistry.supported_fhir_interactions("ServiceRequest")
-        assert_equal %w[create search-type].sort, service_request.sort
-        refute_includes service_request, "read"
+      # A backend without the capability withholds the read with the search (#845);
+      # ServiceRequest create is local intake that prc_referrals still owns (ADR 0011).
+      test "ServiceRequest and Immunization advertise the read and the search their capability owns" do
+        assert_equal %w[read search-type], BackendRegistry.supported_fhir_interactions("Immunization")
+        assert_equal %w[create read search-type],
+                     BackendRegistry.supported_fhir_interactions("ServiceRequest").sort
       end
 
       # Walks everything actually advertised (capability-owned and base), and

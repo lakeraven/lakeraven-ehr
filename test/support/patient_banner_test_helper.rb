@@ -7,7 +7,7 @@ require_relative "../dummy/lib/lakeraven_demo_seeds"
 module PatientBannerTestHelper
   MOUNT = "/lakeraven-ehr"
   DUZ = "99999"
-  SCREENING_SCOPES = "user/QuestionnaireResponse.read user/QuestionnaireResponse.write"
+  SCREENING_SCOPES = Lakeraven::EHR::SessionScopePolicy.scope_string(security_keys: [ :behavioral_health_user ])
   CHART_SCOPES = "system/*.read"
   BANNER_SCOPES = [
     "user/Patient.read",
@@ -33,7 +33,7 @@ module PatientBannerTestHelper
 
   def with_demo_clinical_seeds
     @demo_original_client = RpmsRpc.configuration.client
-    RpmsRpc.mock! { |m| LakeravenDemoSeeds.seed(m) }
+    RpmsStandIn.install! { |rpms| LakeravenDemoSeeds.seed(rpms) }
     yield
   ensure
     RpmsRpc.configure { |c| c.client = @demo_original_client } if @demo_original_client
@@ -54,12 +54,13 @@ module PatientBannerTestHelper
     token
   end
 
-  def sign_in_clinician!(scopes: BANNER_SCOPES, duz: DUZ)
+  # keys: the security keys RPMS reported at sign-on, by their Roles names.
+  def sign_in_clinician!(scopes: BANNER_SCOPES, duz: DUZ, keys: [])
     @clinician_token = clinician_token(scopes: scopes, duz: duz)
     banner_request(
       :post, "#{MOUNT}/test_session",
       {
-        duz: duz, user_type: "provider",
+        duz: duz, user_type: "provider", security_keys: Array(keys).join(","),
         smart_token: @clinician_token.plaintext_token || @clinician_token.token
       }
     )
@@ -200,20 +201,21 @@ module PatientBannerTestHelper
   end
   private :banner_request
 
-  # Raw ORQQAL LIST lines for the in-memory mock (assessment sentinels are not
-  # allergy rows and cannot be seeded via seed_keyed_collection).
-  def seed_orqqal_reply!(dfn, lines)
-    client = RpmsRpc.configuration.client
-    mapping = RpmsRpc::DataMapper[:allergy_list]
-    rpc_name = mapping.rpc_name
-    keyed = (client.instance_variable_get(:@keyed_collections) || {}).dup
-    keyed[rpc_name] = (keyed[rpc_name] || {}).dup
-    keyed[rpc_name][dfn.to_s] = Array(lines)
-    client.instance_variable_set(:@keyed_collections, keyed)
+  # What RpmsRpc::Allergy.assessment answers for the patient. Its states:
+  # allergies on file (assessed, rows), no known allergies (assessed, nka),
+  # not assessed (neither), and a conflicting reply (conflict: a marker beside
+  # rows, so the rows are known but are not a complete list).
+  def answer_allergy_assessment!(dfn, assessed:, nka: false, allergens: [], conflict: false)
+    rows = allergens.each_with_index.map do |allergen, i|
+      { ien: (i + 1).to_s, allergen: allergen, severity: nil, signs: nil, altered: false }
+    end
+    assessment = { assessed: assessed, nka: nka, allergies: rows }
+    assessment[:conflict] = true if conflict
+    RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, dfn, with: assessment)
   end
 
   def seed_nka_allergy_assessment!(dfn)
-    seed_orqqal_reply!(dfn, [ RpmsRpc::Allergy::NKA_SENTINEL ])
+    answer_allergy_assessment!(dfn, assessed: true, nka: true)
   end
 
   def assert_allergies_unassessed_or_indeterminate!
@@ -266,8 +268,10 @@ module PatientBannerTestHelper
 
   def assert_chart_allergy_strip_incomplete_with_known_names!(*names)
     doc = Nokogiri::HTML(html_response_body)
-    strip = doc.at_css(".allergy-strip")
-    assert strip, "Expected chart allergy strip"
+    # The chart shows its allergies once: the banner's alert, with the chart's detail.
+    strip = doc.at_css("#patient-banner [data-allergies-state]")
+    assert strip, "Expected the chart's allergy alert in the banner"
+    assert_equal 1, doc.css("[data-allergies-state]").size, "the chart shows its allergies once"
     strip_text = strip.text
     assert_match(/incomplete/i, strip_text)
     names.flatten.each do |name|
@@ -292,11 +296,11 @@ module PatientBannerTestHelper
   def assert_chart_patient_banner_sticky!
     body = html_response_body
     banner = patient_banner_node
-    inline_sticky = banner["style"].to_s.match?(/position:\s*sticky/i)
-    page_sticky = body.match?(/#patient-banner[^{]*\{[^}]*position:\s*sticky/i)
-
-    assert inline_sticky || page_sticky,
-           "Expected chart HTML to make #patient-banner position: sticky (inline or in-page CSS)"
+    # The chart renders in the engine layout, so the banner is sticky the
+    # same way as on every other page: the Tailwind class.
+    assert body.include?("tailwind"), "Expected the chart to link the engine's Tailwind build"
+    assert banner["class"].to_s.split.include?("sticky"),
+           "Expected #patient-banner to carry the sticky class on the chart"
   end
 
   def assert_dashboard_and_chart_allergies_not_loaded!

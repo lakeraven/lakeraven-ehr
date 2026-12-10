@@ -335,7 +335,7 @@ class SsoSessionTokenBridgeSecurityTest < ActionDispatch::IntegrationTest
   # The whole sign-on sequence runs under the broker wire lock.
   #
   # Behavioral, against the REAL gem lock (rpms-rpc 0.3.0 provides
-  # RpmsRpc.synchronize_wire and its MockClient models it): two concurrent
+  # RpmsRpc.synchronize_wire): two concurrent
   # sign-ons must not interleave on the process-global broker client. If the
   # sequence — authenticate, user_info, ORWU USERKEYS — is one locked unit,
   # thread 2 cannot enter its own `authenticate` until thread 1 releases, so
@@ -447,9 +447,13 @@ class SsoSessionTokenBridgeSecurityTest < ActionDispatch::IntegrationTest
   # -- H1: verify_needs_change ----------------------------------------------
 
   test "a verify code flagged for change does not yield a signed-in session" do
-    RpmsRpc.client.seed_lines(:av_code, "MUSTCHANGE;TEST123", {
-      duz: 304, error_code: 0, verify_needs_change: 1, message: "Change it", user_class: 3
-    })
+    # RPMS accepts the codes and signs the connection on as 304, and says the
+    # verify code must be changed.
+    RpmsStandIn.answer(RpmsRpc::Authentication, :authenticate) do |**|
+      RpmsStandIn.connection.set_authenticated("304")
+      { success: true, duz: 304, provider_ien: 304, message: "Change it", verify_needs_change: true,
+        post_signon_message_count: 0, name: "RODRIGUEZ,LINDA" }
+    end
 
     sign_in("mustchange", "test123")
 
@@ -510,6 +514,23 @@ class SsoSessionTokenBridgeSecurityTest < ActionDispatch::IntegrationTest
         assert_response :service_unavailable, error.class.name
         assert_nil session[:duz]
       end
+    end
+  end
+
+  test "a user RPMS refuses the context is sent to their site manager, with no strike against the account" do
+    refused = Lakeraven::EHR::AuthenticationService::Result.new(
+      success?: false, value: nil, error: Lakeraven::EHR::AuthenticationService::CONTEXT_REFUSED
+    )
+    refusing = Object.new
+    refusing.define_singleton_method(:authenticate) { |**| refused }
+
+    with_singleton(Lakeraven::EHR::AuthenticationService, :new, ->(*) { refusing }) do
+      (Lakeraven::EHR::LoginThrottle::MAX_ATTEMPTS + 1).times { sign_in }
+
+      assert_response :forbidden
+      assert_nil session[:duz]
+      assert_match "not set up for this application", response.body
+      assert_no_match(/Invalid username or password/, response.body)
     end
   end
 
@@ -649,14 +670,16 @@ class SsoSessionTokenBridgeSecurityTest < ActionDispatch::IntegrationTest
 
   # -- M: the C-CDA author must not be caller-supplied --------------------
 
-  test "the chart option grants Part 2-bearing resource types and the BH keys grant nothing" do
+  test "the chart option grants Part 2-bearing read types and BH keys grant QuestionnaireResponse only" do
     chart = Lakeraven::EHR::SessionScopePolicy.scopes_for(security_keys: [], options: [ "CIAV VUECENTRIC" ])
-    bh = Lakeraven::EHR::SessionScopePolicy.scopes_for(security_keys: [ :behavioral_health_user, :behavioral_health_manager ])
+    bh_user = Lakeraven::EHR::SessionScopePolicy.scopes_for(security_keys: [ :behavioral_health_user ])
+    bh_mgr = Lakeraven::EHR::SessionScopePolicy.scopes_for(security_keys: [ :behavioral_health_manager ])
 
     assert_includes chart, "user/Observation.rs", "PHQ-9 item 9 rides on Observation"
     assert_includes chart, "user/Condition.rs",   "substance-use diagnoses ride on Condition"
-    assert_empty bh, "the BH keys grant nothing today — see #494"
-    assert_empty Lakeraven::EHR::SessionScopePolicy::BEHAVIORAL_HEALTH_TYPES
+    assert_equal [ "user/QuestionnaireResponse.cruds" ], bh_user
+    assert_equal [ "user/QuestionnaireResponse.cruds" ], bh_mgr
+    assert_equal %w[QuestionnaireResponse], Lakeraven::EHR::SessionScopePolicy::BEHAVIORAL_HEALTH_TYPES
   end
 
   test "no option or key in the table grants Condition write" do

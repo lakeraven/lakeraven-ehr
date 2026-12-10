@@ -35,9 +35,18 @@ module Lakeraven
     # serializers; only the RPMS data source is mocked (see
     # test/dummy/lib/lakeraven_demo_seeds.rb).
     class ChartsController < ActionController::Base
+      # First: the chart's FHIR form, and any read presenting a bearer token,
+      # is the fhir_api surface (#969), refused in #process ahead of every
+      # callback while closed. A browser session's HTML chart is ungoverned.
+      include DisclosureSurfaceGate
+      disclosure_surface :fhir_api, if: :fhir_api_request?
+
       helper ApplicationHelper
       # The chart reads RPMS on its signed-in user's own connection (ADR 0011).
       include RpmsUserScope
+      # This base is not WebController. The tablet lock has to live here too,
+      # or the chart stays reachable during a handover (#793).
+      include ConsentKioskLock
       include SmartAuthentication
       # FAIL-CLOSED audit, the same terms the clinician screening surface is
       # held to. The chart now carries scored screenings (#474), so it serves
@@ -51,6 +60,12 @@ module Lakeraven
       # enforce_patient_context! (token compartment, not the session gate);
       # a GET still must not open a context.
       include ClinicianPatientContext
+      include PhiPageCache
+
+      include RateLimitable
+      include CapabilityCheck
+
+      rate_limit only: :show
 
       FHIR_CONTENT_TYPE = "application/fhir+json"
 
@@ -116,6 +131,21 @@ module Lakeraven
       # The patient bar offers "Switch patient" to a credential that may read
       # patients (rpms-ux S-CHT-01.9).
       def patient_search_allowed? = can_read?("Patient")
+
+      # The chart links to the patient's screenings for a credential that may
+      # read them: the check ScreeningsController makes on a read (rpms-ux
+      # S-VIS-09.1).
+      def screenings_allowed? = can_read?(ScreeningsController::SCREENING_RESOURCE)
+      helper_method :screenings_allowed?
+
+      # The chart renders in the engine layout, like every other page with a
+      # patient open. The layout asks for the banner and for capabilities.
+      # The banner is the chart's own (assign_patient_banner), read from the
+      # same filtered bundle as the page; the layout never reads it again.
+      # capability? comes from CapabilityCheck, as on WebController (ADR 0010).
+      helper_method :patient_banner
+
+      def patient_banner = @patient_banner
 
       private
 
@@ -221,7 +251,7 @@ module Lakeraven
 
       def render_chart_backend_failure_html
         @patient_banner = PatientBanner.empty
-        render :unavailable, layout: false, status: :service_unavailable
+        render :unavailable, layout: "lakeraven/ehr/application", status: :service_unavailable
       end
 
       # -- Authentication / authorization (fail closed) -------------------------
@@ -230,7 +260,7 @@ module Lakeraven
       # Guarded on development? so it can NEVER apply in test or production,
       # and on the mock-RPC flag so it can never expose a real backend.
       def demo_bypass?
-        Rails.env.development? && ENV["CHART_DEMO_OPEN"] == "1" && ENV["SPIKE_MOCK_RPC"] == "1"
+        LocalChartDemo.open?
       end
 
       # THE ONE surface that may authenticate a browser SESSION token. This is
@@ -311,11 +341,13 @@ module Lakeraven
 
       # -- Content negotiation --------------------------------------------------
 
+      # One rule for rendering and gating (ChartRepresentation, #969).
       def fhir_requested?
-        return true if params[:format].to_s == "json"
-        return true if params[:_format].to_s == "json"
+        ChartRepresentation.fhir_requested?(request)
+      end
 
-        request.headers["Accept"].to_s.include?("application/fhir+json")
+      def fhir_api_request?
+        ChartRepresentation.fhir_api_request?(request)
       end
 
       # -- Data loading (per-type scope enforced; a mock miss yields []) --------
@@ -496,8 +528,8 @@ module Lakeraven
 
       # -- FHIR Bundle ----------------------------------------------------------
 
-      def fhir_bundle
-        resources = [ @patient.to_fhir ]
+      def fhir_bundle(race_ethnicity: true)
+        resources = [ @patient.to_fhir(race_ethnicity: race_ethnicity) ]
         resources.concat(@conditions.map(&:to_fhir))
         resources.concat(@medications.map(&:to_fhir))
         resources.concat(@allergies.map(&:to_fhir))
@@ -653,12 +685,29 @@ module Lakeraven
       # The page is the filtered bundle. Loader collections are only the input
       # to fhir_bundle; they are not what the template renders.
       def render_html_chart
-        bundle = filter_fhir_for_egress(fhir_bundle)
+        # The page shows no race or ethnicity; the FHIR bundle does.
+        bundle = filter_fhir_for_egress(fhir_bundle(race_ethnicity: false))
         return refuse_unfiltered_fhir_egress unless bundle
 
         assign_chart_from_bundle(bundle)
         assign_patient_banner
-        render :show, layout: false
+        assign_chart_actions
+        render :show, layout: "lakeraven/ehr/application"
+      end
+
+      # The chart's links into other flows, shown only where the flow would
+      # answer: the note form needs the site's note title and a signed-in
+      # session whose keys meet progress_note.write (the form checks both
+      # again); the demo walk-in page answers only in the local demo.
+      def assign_chart_actions
+        @progress_note_link = progress_note_writable?
+        @demo_visit_link = demo_bypass?
+      end
+
+      def progress_note_writable?
+        Lakeraven::EHR.configuration.progress_note_title_ien.present? &&
+          session[:duz].present? &&
+          Capabilities.allows?(session[:security_keys], "progress_note.write")
       end
 
       # The banner and the allergy sections both read the filtered bundle.

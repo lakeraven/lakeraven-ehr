@@ -13,10 +13,6 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
   METADATA = "#{ENGINE}/metadata".freeze
 
-  # Show routes that always answer 404: routed, so a client gets a FHIR
-  # not-found rather than a routing error, but no read by id behind them.
-  STUB_READS = %w[AllergyIntolerance Condition MedicationRequest Observation].freeze
-
   # Measure/$import is routed but has no standard OperationDefinition to
   # name, so it is not declared.
   UNDECLARED_OPERATIONS = [ %w[Measure import] ].freeze
@@ -35,8 +31,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     },
     %w[Patient birthdate] => lambda {
       assert_equal %w[3], search_ids("Patient", birthdate: "1990-12-25")
-      assert_refused("Patient", birthdate: "1990")
-      assert_refused("Patient", birthdate: "ge1990-12-25")
+      assert_equal %w[3], search_ids("Patient", birthdate: "1990")
+      assert_equal %w[3], search_ids("Patient", birthdate: "1990-12")
+      assert_equal %w[1 3], search_ids("Patient", birthdate: "lt2000-01-01").sort
+      assert_equal %w[2 3], search_ids("Patient", birthdate: "ge1990-12-25").sort
+      get "#{ENGINE}/Patient?birthdate=ge1990-12-25&birthdate=lt2000", headers: @headers
+      assert_equal %w[3], JSON.parse(response.body)["entry"].map { |e| e.dig("resource", "id") }
+      assert_refused("Patient", birthdate: "yesterday")
+      assert_refused("Patient", birthdate: "1990-13-01")
+      assert_refused("Patient", birthdate: "ap1990")
     },
     %w[Patient gender] => lambda {
       assert_equal %w[2], search_ids("Patient", gender: "male")
@@ -52,14 +55,48 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     %w[Observation category] => lambda {
       refute_empty search_ids("Observation", patient: "1", category: "vital-signs")
       assert_empty search_ids("Observation", patient: "1", category: "laboratory")
-      assert_refused("Observation", patient: "1",
-                     category: "http://terminology.hl7.org/CodeSystem/observation-category|vital-signs")
+      refute_empty search_ids("Observation", patient: "1",
+                              category: "http://terminology.hl7.org/CodeSystem/observation-category|vital-signs")
+      assert_empty search_ids("Observation", patient: "1", category: "http://example.org/other|vital-signs")
     },
     %w[Observation code] => lambda {
       codes = search_resources("Observation", patient: "1", code: "8867-4,8310-5")
               .map { |r| r.dig("code", "coding", 0, "code") }
       assert_equal %w[8310-5 8867-4], codes.sort
-      assert_refused("Observation", patient: "1", code: "http://loinc.org|8867-4")
+      assert_equal %w[8867-4], search_resources("Observation", patient: "1", code: "http://loinc.org|8867-4")
+        .map { |r| r.dig("code", "coding", 0, "code") }
+      assert_empty search_ids("Observation", patient: "1", code: "http://snomed.info/sct|8867-4")
+    },
+    %w[Observation date] => lambda {
+      refute_empty search_ids("Observation", patient: "1", date: "2026-09")
+      refute_empty search_ids("Observation", patient: "1", date: "ge2026-01-01")
+      assert_empty search_ids("Observation", patient: "1", date: "lt2026-01-01")
+      assert_refused("Observation", patient: "1", date: "soon")
+    },
+    %w[Procedure date] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
+        with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
+      assert_equal %w[1-7001], search_ids("Procedure", patient: "1", date: "2026-03")
+      assert_equal %w[1-7001], search_ids("Procedure", patient: "1", date: "le2026-03-10")
+      assert_empty search_ids("Procedure", patient: "1", date: "gt2026-03-31")
+    },
+    %w[Encounter date] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
+        with: [ { location: "Clinic", category: "AMBULATORY", datetime: Time.new(2026, 3, 10, 9, 0, 0),
+                  visit_ien: 11, location_ien: 1, service_category: "A" } ])
+      refute_empty search_ids("Encounter", patient: "1", date: "ge2026-03-10")
+      assert_empty search_ids("Encounter", patient: "1", date: "lt2026-03-01")
+    },
+    %w[Immunization date] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1,
+        with: [ { ien: "1", vaccine_display: "COVID-19 Vaccine", occurrence_datetime: Time.new(2026, 1, 15, 9, 0, 0) } ])
+      refute_empty search_ids("Immunization", patient: "1", date: "2026")
+      assert_empty search_ids("Immunization", patient: "1", date: "2025")
+    },
+    %w[ServiceRequest authored] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "41", date: Date.new(2026, 3, 10), status: "A" } ])
+      refute_empty search_ids("ServiceRequest", patient: "1", authored: "2026-03-10")
+      assert_empty search_ids("ServiceRequest", patient: "1", authored: "eb2026-01-01")
     },
     %w[AuditEvent patient] => lambda {
       mine = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
@@ -71,26 +108,141 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       refute_includes ids, theirs.id.to_s
     },
     %w[MedicationRequest status] => lambda {
-      RpmsRpc.client.seed_text(:medication_active, "1", <<~WIRE)
-        ~OP^1R;O^LISINOPRIL 10MG TAB^^3271231^3^^^120001^ACTIVE
-        ~OP^2R;O^METFORMIN 500MG TAB^^3271231^1^^^120002^DISCONTINUED
-      WIRE
-      assert_equal %w[1R-O], search_ids("MedicationRequest", patient: "1", status: "active")
-      assert_equal %w[2R-O], search_ids("MedicationRequest", patient: "1", status: "stopped")
-      assert_refused("MedicationRequest", patient: "1", status: "http://hl7.org/fhir/CodeSystem/medicationrequest-status|active")
+      RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, 1, with: [
+        { order_id: "1R;O", type: "OP", name: "LISINOPRIL 10MG TAB", status: "ACTIVE", stop_date: Date.new(2027, 12, 31),
+          instructions: [], comments: [] },
+        { order_id: "2R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "DISCONTINUED", stop_date: Date.new(2027, 12, 31),
+          instructions: [], comments: [] }
+      ])
+      assert_equal %w[1-1R-O], search_ids("MedicationRequest", patient: "1", status: "active")
+      assert_equal %w[1-2R-O], search_ids("MedicationRequest", patient: "1", status: "stopped")
+      assert_equal %w[1-1R-O], search_ids("MedicationRequest", patient: "1",
+                                        status: "http://hl7.org/fhir/CodeSystem/medicationrequest-status|active")
+      assert_refused("MedicationRequest", patient: "1", status: "")
+    },
+    # US Core 6.1.0's mandatory MedicationRequest search is patient + intent
+    # (Inferno (g)(10), single patient API).
+    %w[MedicationRequest intent] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, 1, with: [
+        { order_id: "1R;O", type: "OP", name: "LISINOPRIL 10MG TAB", status: "ACTIVE", stop_date: Date.new(2027, 12, 31),
+          instructions: [], comments: [] }
+      ])
+      assert_equal %w[1-1R-O], search_ids("MedicationRequest", patient: "1", intent: "order")
+      assert_equal %w[1-1R-O], search_ids("MedicationRequest", patient: "1", intent: "plan,order")
+      assert_equal %w[1-1R-O], search_ids("MedicationRequest", patient: "1",
+                                        intent: "http://hl7.org/fhir/CodeSystem/medicationrequest-intent|order")
+      assert_empty search_ids("MedicationRequest", patient: "1", intent: "plan")
+      assert_empty search_ids("MedicationRequest", patient: "1", intent: "http://example.org/other|order")
+      assert_refused("MedicationRequest", patient: "1", intent: "")
+    },
+    %w[Location name] => lambda {
+      with_stub(Lakeraven::EHR::LocationGateway, :search, [ { ien: 1, name: "CLINIC" } ]) do
+        assert_equal %w[1], search_ids("Location", name: "cli")
+      end
+      assert_refused("Location", name: "")
+    },
+    %w[Encounter _id] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1, with: [
+        { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" },
+        { location: "Clinic", category: "AMBULATORY", visit_ien: 12, location_ien: 1, service_category: "A" }
+      ])
+      assert_equal %w[1-11], search_ids("Encounter", _id: "1-11")
+      assert_equal %w[1-12], search_ids("Encounter", _id: "1-12", patient: "1")
+      assert_empty search_ids("Encounter", _id: "3-11")
+      assert_empty search_ids("Encounter", _id: "not-an-id")
+    },
+    %w[ServiceRequest _id] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
+      assert_equal %w[1-11], search_ids("ServiceRequest", _id: "1-11")
+      assert_empty search_ids("ServiceRequest", _id: "1-12")
+    },
+    %w[ServiceRequest category] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
+      assert_equal %w[1-11], search_ids("ServiceRequest", patient: "1", category: "http://snomed.info/sct|3457005")
+      assert_empty search_ids("ServiceRequest", patient: "1", category: "108252007")
+    },
+    %w[ServiceRequest code] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
+      assert_equal %w[1-11], search_ids("ServiceRequest", patient: "1", code: "3457005")
+      assert_empty search_ids("ServiceRequest", patient: "1", code: "http://example.org/other|3457005")
+    },
+    %w[Condition category] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Problem, :for_patient, 1, with: [
+        { ien: "11", status: "A", icd_code: "E11.9", description: "Type 2 diabetes", inactive_icd: false }
+      ])
+      assert_equal %w[1-11], search_ids("Condition", patient: "1", category: "problem-list-item")
+      assert_equal %w[1-11], search_ids("Condition", patient: "1",
+                                      category: "http://terminology.hl7.org/CodeSystem/condition-category|problem-list-item")
+      assert_empty search_ids("Condition", patient: "1", category: "encounter-diagnosis")
+      assert_empty search_ids("Condition", patient: "1", category: "|problem-list-item")
+    },
+    %w[Condition clinical-status] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Problem, :for_patient, 1, with: [
+        { ien: "11", status: "A", icd_code: "E11.9", description: "Type 2 diabetes", inactive_icd: false },
+        { ien: "12", status: "I", icd_code: "J45.909", description: "Asthma", inactive_icd: false }
+      ])
+      assert_equal %w[1-11], search_ids("Condition", patient: "1", "clinical-status": "active")
+      assert_equal %w[1-12], search_ids("Condition", patient: "1",
+                                      "clinical-status": "http://terminology.hl7.org/CodeSystem/condition-clinical|inactive")
+      assert_equal %w[1-11 1-12], search_ids("Condition", patient: "1", "clinical-status": "active,inactive").sort
+      assert_empty search_ids("Condition", patient: "1", "clinical-status": "resolved")
+      assert_equal %w[1-11], search_ids("Condition", patient: "1", category: "problem-list-item", "clinical-status": "active")
+    },
+    %w[AllergyIntolerance clinical-status] => lambda {
+      RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1, with: { assessed: true, nka: false, allergies: [
+        { ien: "11", allergen: "Penicillin", severity: "moderate", signs: "Hives", altered: false }
+      ] })
+      assert_equal 1, search_resources("AllergyIntolerance", patient: "1", "clinical-status": "active").length
+      assert_equal 1, search_resources("AllergyIntolerance", patient: "1",
+                                       "clinical-status": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical|active").length
+      assert_empty search_resources("AllergyIntolerance", patient: "1", "clinical-status": "resolved")
+      assert_refused("AllergyIntolerance", patient: "1", "clinical-status": ",")
     }
   }.freeze
 
   # The patient compartment parameter: required, and it selects the patient.
-  # Where the mock backend can hold a row for patient 1, patient 3 must not
-  # see it.
+  # Where a test here gives patient 1 a row, patient 3 must not see it. Each
+  # is what the rpms-rpc read the type's gateway makes returns for patient 1.
   PATIENT_SEEDS = {
-    "AllergyIntolerance" => [ :allergy_list, { allergen: "Penicillin", reaction: "Hives", severity: "moderate" } ],
-    "Condition" => [ :problem_list, { ien: 11, status: "A", icd_code: "E11.9", description: "Type 2 diabetes" } ],
-    "MedicationRequest" => [ :medication_active, "~OP^11R;O^METFORMIN 500MG TAB^^3271231^1^^^120011^ACTIVE\n" ],
-    "Procedure" => [ :procedure_list, { ien: 7001, name: "Office visit", date: Date.new(2026, 3, 10),
-                                        provider: "MARTINEZ,SARAH", status: "C" } ]
+    "AllergyIntolerance" => -> {
+      RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1, with: { assessed: true, nka: false, allergies: [
+        { ien: "11", allergen: "Penicillin", severity: "moderate", signs: "Hives", altered: false }
+      ] })
+    },
+    "Condition" => -> {
+      RpmsStandIn.answer(RpmsRpc::Problem, :for_patient, 1, with: [
+        { ien: "11", status: "A", icd_code: "E11.9", description: "Type 2 diabetes", inactive_icd: false }
+      ])
+    },
+    "MedicationRequest" => -> {
+      RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, 1, with: [
+        { order_id: "11R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", stop_date: Date.new(2027, 12, 31),
+          instructions: [], comments: [] }
+      ])
+    },
+    "Procedure" => -> {
+      RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
+        with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
+    }
   }.freeze
+
+  READ_SEEDS = PATIENT_SEEDS.merge(
+    "AllergyIntolerance" => -> {
+      RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1, with: { assessed: true, nka: false, allergies: [
+        { ien: "11", allergen: "Penicillin", severity: nil, signs: nil, altered: false }
+      ] })
+    },
+    "ServiceRequest" => -> {
+      RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
+    },
+    "Immunization" => -> {
+      RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [ { ien: "11", vaccine_display: "Influenza" } ])
+    },
+    "Encounter" => -> {
+      RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
+        with: [ { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" } ])
+    }
+  ).freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.*")
@@ -124,7 +276,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     assert_equal "http://www.example.com#{ENGINE}", statement.dig("implementation", "url")
   end
 
-  test "the in-process mock backend is disclosed as synthetic data" do
+  test "the in-process stand-in backend is disclosed as synthetic data" do
     get METADATA
 
     assert_includes statement.dig("implementation", "description"), "synthetic"
@@ -136,12 +288,12 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     assert_equal routed.keys.sort, declared_resources.keys.sort
   end
 
-  test "the declared interactions are the routed ones, less the show stubs" do
+  test "the declared interactions are the routed ones" do
     get METADATA
 
     routed.each do |type, routes|
       expected = []
-      expected << "read" if routes.include?(:show) && STUB_READS.exclude?(type)
+      expected << "read" if routes.include?(:show)
       expected << "search-type" if routes.include?(:index)
       expected << "create" if routes.include?(:create)
       declared = declared_resources.fetch(type).fetch("interaction").map { |i| i["code"] }
@@ -173,15 +325,6 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a show stub answers 404, which is why it declares no read" do
-    STUB_READS.each do |type|
-      get "#{ENGINE}/#{type}/1", headers: @headers
-
-      assert_response :not_found
-      assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"], type
-    end
-  end
-
   test "every declared search parameter has a probe here, and every probe is declared" do
     get METADATA
 
@@ -198,13 +341,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   end
 
   test "the patient parameter is required and selects the patient" do
-    PATIENT_SEEDS.each do |type, (collection, row)|
-      if row.is_a?(String)
-        RpmsRpc.client.seed_text(collection, "1", row)
-      else
-        RpmsRpc.client.seed_keyed_collection(collection, "1", [ row ])
-      end
-    end
+    PATIENT_SEEDS.each_value(&:call)
 
     patient_compartment_types.each do |type|
       get "#{ENGINE}/#{type}", headers: @headers
@@ -238,7 +375,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   test "the parameters common to every search are declared at rest level" do
     get METADATA
 
-    assert_equal %w[_count _offset _sort _include], rest["searchParam"].map { |param| param["name"] }
+    assert_equal %w[_count _offset _sort _include _elements], rest["searchParam"].map { |param| param["name"] }
   end
 
   test "the token endpoint is the one smart-configuration publishes, under the engine mount" do
@@ -251,13 +388,6 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     route = Rails.application.routes.recognize_path(URI(token).path, method: :post)
     assert_equal "lakeraven/ehr/backend_services", route[:controller]
     assert_equal "token", route[:action]
-  end
-
-  test "the EHR launch response names the same token endpoint" do
-    token = metadata_token_endpoint
-    get "#{ENGINE}/smart/launch", params: { launch: "abc", iss: "https://ehr.example.test" }
-
-    assert_equal token, JSON.parse(response.body)["token_endpoint"]
   end
 
   test "a configured token endpoint URL is the one every document publishes" do
@@ -364,12 +494,19 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                          entity_type: "Patient", entity_identifier: "1").id
     when "ValueSet" then "capability-probe"
-    else "1"
+    when "Patient", "Organization", "Location" then "1"
+    else patient_scoped_read_probe_id(type)
     end
   end
 
+  # A search hands back the id a read takes (FHIR::PatientScopedId).
+  def patient_scoped_read_probe_id(type)
+    READ_SEEDS[type]&.call
+    search_ids(type, patient: "1").first
+  end
+
   def assert_search_works(type, resource)
-    search_resources(type, search_params_for(type, resource))
+    search_resources(type, type == "Location" ? { name: "CLINIC" } : search_params_for(type, resource))
   end
 
   # Reaching the handler is what the route table cannot show: an empty body

@@ -30,13 +30,13 @@ module Lakeraven
       # FHIR interactions each IHS capability owns (#574, #647). Patient
       # read and search stay available with no capability; registration is
       # AG's screens, not a FHIR interaction (#542). The supported set is this map filtered
-      # by BackendRegistry.current.provides?. ServiceRequest search-type is the
-      # RPMS referral read. ServiceRequest create is local intake and does not
-      # reach RPMS (ADR 0011); prc_referrals still owns it, so a backend without
-      # referrals does not offer create. Immunization is search-type only; add
-      # read with its show route.
+      # by BackendRegistry.current.provides?. ServiceRequest read and
+      # search-type are the RPMS referral read. ServiceRequest create is local
+      # intake and does not reach RPMS (ADR 0011); prc_referrals still owns it,
+      # so a backend without referrals does not offer create.
       CAPABILITY_FHIR_INTERACTIONS = {
         prc_referrals: [
+          %w[ServiceRequest read],
           %w[ServiceRequest search-type],
           %w[ServiceRequest create]
         ].freeze,
@@ -44,6 +44,7 @@ module Lakeraven
         bprm_registration: [].freeze,
         bprm_scheduling: [].freeze,
         ihs_immunization: [
+          %w[Immunization read],
           %w[Immunization search-type]
         ].freeze,
         pcc_screens: [].freeze

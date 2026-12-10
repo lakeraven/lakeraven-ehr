@@ -10,6 +10,8 @@ module Lakeraven
       class PatientAppointmentsController < BaseController
         WHEN = %w[today past future].freeze
 
+        rate_limit only: :index
+
         # GET /scheduling/patients/:dfn/appointments?when=
         def index
           @dfn = params[:dfn].to_i
@@ -25,9 +27,9 @@ module Lakeraven
 
         def in_when?(date)
           case @when
-          when "today" then date == Date.today
-          when "past" then date && date < Date.today
-          when "future" then date && date > Date.today
+          when "today" then date == SiteTime.today
+          when "past" then date && date < SiteTime.today
+          when "future" then date && date > SiteTime.today
           else true
           end
         end

@@ -14,7 +14,7 @@ module Lakeraven
         before_action :require_bprm_scheduling!
         before_action :require_authentication
         before_action -> { require_capability!("scheduling.open") }
-        helper_method :can_book?
+        helper_method :can_book?, :can_overbook?, :can_set_hours?
 
         private
 
@@ -41,6 +41,22 @@ module Lakeraven
           resource[:modify_appointments] && !kept_out?(resource)
         end
 
+        # Offering an overbook on a full time (S-SCH-01.2): a user who may book
+        # there and holds SDZSUP or the overbook right on the resource. Whether
+        # this one is allowed (the daily maximum, the master right) is decided
+        # when it is booked (AppointmentBookingGateway.book_if_room).
+        def can_overbook?(resource)
+          can_book?(resource) && (supervisor? || resource[:overbook] == true)
+        end
+
+        # Setting a resource's hours (S-SCH-14): an active resource, and SDZSUP or
+        # the user's modify-schedule right on it in BSDX RESOURCE USER.
+        def can_set_hours?(resource)
+          return false if resource[:inactive]
+
+          supervisor? || resource[:modify_schedule] == true
+        end
+
         # Whether the resource's clinic prohibits access and this user is not one
         # of its privileged users. Read once per request per resource.
         def kept_out?(resource)
@@ -59,7 +75,7 @@ module Lakeraven
         def parse_date(value)
           Date.iso8601(value.to_s)
         rescue Date::Error
-          Date.today
+          SiteTime.today
         end
       end
     end

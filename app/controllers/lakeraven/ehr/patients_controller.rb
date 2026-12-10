@@ -3,7 +3,10 @@
 module Lakeraven
   module EHR
     class PatientsController < ApplicationController
+      disclosure_surface :fhir_api
       include PatientCompartment
+
+      rate_limit only: %i[index show]
 
       before_action :enforce_patient_context!, only: :show
       before_action :enforce_patient_search_context!, only: :index
@@ -15,10 +18,13 @@ module Lakeraven
         # the whole match set, not of this page. _revinclude rows are appended
         # after the page and are not counted.
         total = matches.length
-        # A sort reads FHIR elements, so a sorted search builds every match
-        # before paging; an unsorted one builds only the page.
+        # A sort reads FHIR elements, so a sorted search orders every match
+        # before paging; an unsorted one serializes only the page. Sort keys
+        # come from a serialization that does not read race or ethnicity
+        # (name, gender, birthDate, and id do not depend on it). The page
+        # is serialized afterwards, and that serialization does the read.
         page = if fhir_sort_keys.any?
-          fhir_page(fhir_sort(matches.map(&:to_fhir)))
+          fhir_page(patients_in_sort_order(matches)).map(&:to_fhir)
         else
           fhir_page(matches).map(&:to_fhir)
         end
@@ -87,7 +93,9 @@ module Lakeraven
           Patient.search(params[:name].to_s)
         end
         results = filter_by_name(results) if params[:name].present? && (params[:_id].present? || params[:identifier].present?)
-        results = filter_by_birthdate(results) if params.key?(:birthdate)
+        if params.key?(:birthdate)
+          results = results.select { |patient| date_searches_match?(fhir_without_race_ethnicity(patient)) }
+        end
         results = filter_by_gender(results) if params.key?(:gender)
         results
       end
@@ -104,36 +112,35 @@ module Lakeraven
         parts.length == 2 ? parts[1] : identifier
       end
 
-      def filter_by_birthdate(patients)
-        target = Date.iso8601(params[:birthdate])
-        patients.select { |p| p.dob == target }
-      end
-
       # Compared as served: PatientSerializer is what turns RPMS sex into a
       # FHIR gender, so a patient matches the gender its own resource shows.
+      # Gender and birthDate do not depend on race or ethnicity, so this
+      # comparison and the birthdate predicate serialize without reading them.
       def filter_by_gender(patients)
-        patients.select { |p| p.to_fhir[:gender] == params[:gender] }
+        patients.select { |patient| fhir_without_race_ethnicity(patient)[:gender] == params[:gender] }
       end
 
-      BIRTHDATE = /\A\d{4}-\d{2}-\d{2}\z/
+      # fhir_sort's stable order, applied to resources that do not read race
+      # or ethnicity, mapped back onto these patients.
+      def patients_in_sort_order(patients)
+        resources = patients.map { |patient| fhir_without_race_ethnicity(patient) }
+        by_resource = resources.zip(patients).to_h { |resource, patient| [ resource.object_id, patient ] }
+        fhir_sort(resources).map { |resource| by_resource.fetch(resource.object_id) }
+      end
+
+      def fhir_without_race_ethnicity(patient)
+        patient.to_fhir(race_ethnicity: false)
+      end
+
       GENDERS = %w[male female other unknown].freeze
 
-      # A value these filters cannot apply is refused, not skipped: skipping
-      # it answers a search the client did not send. birthdate takes one day;
-      # the date prefixes (ge, lt, ...) and partial dates are not implemented.
+      # A value this filter cannot apply is refused, not skipped: skipping it
+      # answers a search the client did not send. birthdate is a date parameter
+      # (FHIRSearchBundle), refused there.
       def validate_patient_search_values!
-        if params.key?(:birthdate) && !valid_birthdate?(params[:birthdate])
-          return refuse_search_parameter("birthdate", "one day, YYYY-MM-DD")
-        end
         return unless params.key?(:gender) && GENDERS.exclude?(params[:gender])
 
         refuse_search_parameter("gender", "one of #{GENDERS.join(', ')}")
-      end
-
-      def valid_birthdate?(value)
-        value.is_a?(String) && value.match?(BIRTHDATE) && Date.iso8601(value)
-      rescue Date::Error
-        false
       end
     end
   end

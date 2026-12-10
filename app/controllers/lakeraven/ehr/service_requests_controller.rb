@@ -3,7 +3,8 @@
 module Lakeraven
   module EHR
     class ServiceRequestsController < ApplicationController
-      include PatientCompartment
+      disclosure_surface :fhir_api
+      include PatientScopedRead
 
       # One megabyte. Content-Length is checked before the body is read;
       # the raw body is checked again after it is read.
@@ -13,18 +14,12 @@ module Lakeraven
       # can still post. Anything else is refused before the body is read.
       ACCEPTED_INTAKE_MEDIA_TYPES = %w[application/fhir+json application/json].freeze
 
-      compartment_bound :index, param: :patient, require_param: true
+      rate_limit only: :create
       # Create is not a compartment search. A system token has no RPMS
       # connection (ADR 0011). The create permission must come from a system/
       # scope, and the token must carry no patient/ and no user/ scope.
       before_action :authorize_system_intake!, only: :create
       before_action :guard_intake_body!, only: :create
-
-      def index
-        dfn = patient_compartment_dfn
-        results = ServiceRequest.for_patient(dfn)
-        render_bundle_egress(results.map { |r| ServiceRequest.from_rpms_row(r, patient_dfn: dfn).to_fhir })
-      end
 
       def create
         resource = intake_resource
@@ -34,6 +29,10 @@ module Lakeraven
       end
 
       private
+
+      def patient_resources(dfn)
+        ServiceRequest.for_patient(dfn).map { |row| ServiceRequest.from_rpms_row(row, patient_dfn: dfn).to_fhir }
+      end
 
       # Also runs when a withheld capability answers before this before_action.
       def authorize_before_unavailable!

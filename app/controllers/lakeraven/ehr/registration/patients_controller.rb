@@ -13,11 +13,14 @@ module Lakeraven
       # registration.view and patient.register.
       class PatientsController < WebController
         include RpmsUnavailableRendering
+        include RegistrationSiteSettingsLookup
 
         # A form submission token: the UUID the form was issued.
         SUBMISSION_ID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
         REVIEW_PURPOSE = :registration_review
         REVIEW_TTL = 15.minutes
+
+        rate_limit only: %i[index show new create confirm]
 
         before_action :require_bprm_registration!
         before_action :require_authentication
@@ -49,13 +52,31 @@ module Lakeraven
         def show
           @patient = RpmsRpc::Patient.brief_header(params[:dfn].to_i)
           @registered_hrn = flash[:registered_hrn]
-          render :not_found, status: :not_found unless @patient
+          return render :not_found, status: :not_found unless @patient
+
+          # AG's own edit checks run in its registration context, which RPMS
+          # gives registration users only, as for its lookup.
+          @checks = RegistrationChecksGateway.for(params[:dfn]) if capability?("registration.search")
+
+          @record = registration_record
+          @contacts = profile_read { PatientProfileGateway.contacts(params[:dfn]) } if @record
+          @languages = profile_read { PatientProfileGateway.languages(params[:dfn]) } if @record
+          @other_tribes = profile_read { PatientProfileGateway.other_tribes(params[:dfn]) } if @record
+          @eligibility_modifiers = profile_read { PatientProfileGateway.eligibility_modifiers(params[:dfn]) } if @record
+          @advance_directives = profile_read { PatientProfileGateway.advance_directives(params[:dfn]) } if @record
+          @social_status = profile_read { PatientProfileGateway.social_status(params[:dfn]) } if @record
+          @other_names = profile_read { PatientProfileGateway.aliases(params[:dfn]) } if @record
+          @preferred_name = profile_read { PatientProfileGateway.preferred_name(params[:dfn]) } if @record
+          @address_history = profile_read { PatientRecordGateway.address_history(params[:dfn]) } if @record
+          @race_ethnicity = profile_read { PatientProfileGateway.race_ethnicity(params[:dfn]) } if @record
+          @patient = @patient.merge(preferred_name: @preferred_name) if @preferred_name.present?
         end
 
         # GET /registration/patients/new: the form, and the tribe and community
         # the clerk is choosing from (tribe_search, community_search).
         def new
           @registration = PatientRegistration.new(registration_params)
+          @registration.site_settings = registration_settings
           load_picklists
           issue_submission
         end
@@ -66,7 +87,8 @@ module Lakeraven
         # The form shown again after any answer carries a new token.
         def create
           @registration = PatientRegistration.new(registration_params)
-          return render_form(:unprocessable_content) unless @registration.valid?
+          @registration.site_settings = registration_settings
+          return render_form(refused_form_status(@registration)) unless @registration.valid?
 
           submission = params[:submission_id].to_s
           unless submission.match?(SUBMISSION_ID)
@@ -88,6 +110,7 @@ module Lakeraven
         # did not review does the registration file with the override.
         def confirm
           @registration = PatientRegistration.new(registration_params)
+          @registration.site_settings = registration_settings
           review = verified_review(@registration)
           unless @registration.valid? && review
             flash.now[:alert] = "The review has expired or does not match these details. Check the possible matches again."
@@ -109,6 +132,27 @@ module Lakeraven
         end
 
         private
+
+        # The full registration, read through AG (AGGRPC), which RPMS serves to
+        # registration users only: a scheduler sees the summary alone. A read RPMS
+        # does not answer leaves the summary, and says so in the view.
+        def registration_record
+          return nil unless capability?("registration.search")
+
+          PatientRecordGateway.find(params[:dfn].to_i)
+        rescue RpmsRpc::Client::RpcError, RpmsRpc::Client::ConnectionError => e
+          Rails.logger.error("[registration] patient record read failed: #{e.class}")
+          nil
+        end
+
+        # A section of the record (contacts, S-REG-08), or nil when RPMS does not
+        # answer: the rest of the page still shows.
+        def profile_read
+          yield
+        rescue RpmsRpc::Error => e
+          Rails.logger.error("[registration] profile read failed: #{e.class}")
+          nil
+        end
 
         # Registration runs on AG, which only an IHS backend serves (#647).
         def require_bprm_registration!
