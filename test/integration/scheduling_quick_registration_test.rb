@@ -147,4 +147,30 @@ class SchedulingQuickRegistrationTest < ActionDispatch::IntegrationTest
       assert_response :forbidden
     end
   end
+
+  test "hrn already assigned with a chart filed returns to the booking with the missing-number alert" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: false, error: :hrn_already_assigned, dfn: 990_070, message: "HRN is already assigned" }) do |calls|
+      submit
+
+      assert_equal 1, calls.size
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      follow_redirect!
+      assert_select "[role=alert]", text: /did not file a chart number/
+      assert_select "#quick-registered", count: 0
+    end
+  end
+
+  test "a success reply with no chart number returns to the booking with the missing-number alert" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: true, dfn: 990_070, created: true, hrn: nil }) do |calls|
+      submit
+
+      assert_equal 1, calls.size
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      follow_redirect!
+      assert_select "[role=alert]", text: /did not file a chart number/
+      assert_select "#quick-registered", count: 0
+    end
+  end
 end

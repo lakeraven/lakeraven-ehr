@@ -67,6 +67,13 @@ module Lakeraven
         refute registration(no_ssn_reason: "X").valid?
         refute registration.register_attrs.key?(:no_ssn_reason)
       end
+
+      test "register_attrs asks RPMS to mint the site primary health record number" do
+        attrs = registration.register_attrs
+
+        assert_equal :derive, attrs[:hrn_source]
+        refute attrs.key?(:hrn)
+      end
     end
   end
 end
