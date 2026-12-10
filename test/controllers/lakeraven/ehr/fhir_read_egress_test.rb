@@ -1154,23 +1154,47 @@ module Lakeraven
             marker = { "resourceType" => "Basic", "id" => "FILTER-MARKER" }
             marker_ndjson = "{\"resourceType\":\"Basic\",\"id\":\"FILTER-MARKER\"}\n"
 
-            stub_egress_filter(->(payload) {
+            filter_proc = ->(payload) {
               if payload.is_a?(String)
                 marker_ndjson
               else
                 marker
               end
-            }) do
-              call_proc.call
-            end
+            }
 
-            assert_response :success, "Expected successful response but got #{response.status}. Body: #{response.body}"
+            if test_name == "groups show"
+              # Group read egresses only a Group; anything else from the filter is refused, so the
+              # seam is shown by the refusal. Group-shaped seam reflection is covered by
+              # "Group member references reflect Part2EgressFilter output for restricted patients".
+              calls = 0
+              stub_egress_filter(->(payload) {
+                calls += 1
+                filter_proc.call(payload)
+              }) do
+                call_proc.call
+              end
 
-            if test_name == "exports file show"
-              assert_equal marker_ndjson, response.body, "Expected export file body to exactly equal the marker NDJSON"
-            else
+              assert_operator calls, :>=, 1
+              assert_response :service_unavailable
               body = JSON.parse(response.body)
-              assert_equal marker, body, "Expected parsed JSON body to exactly equal the marker hash"
+              assert_equal "OperationOutcome", body["resourceType"]
+              assert_equal "exception", body.dig("issue", 0, "code")
+              assert_equal "Part 2 egress filter did not return a FHIR payload", body.dig("issue", 0, "diagnostics")
+              refute_includes response.body, "Patient/"
+              refute_includes response.body, "FILTER-MARKER"
+            else
+              stub_egress_filter(filter_proc) do
+                call_proc.call
+              end
+
+              assert_response :success, "Expected successful response but got #{response.status}. Body: #{response.body}"
+
+              if test_name == "exports file show"
+                assert_equal marker_ndjson, response.body, "Expected export file body to exactly equal the marker NDJSON"
+              else
+                body = JSON.parse(response.body)
+                assert_equal marker, body, "Expected parsed JSON body to exactly equal the marker hash"
+              end
             end
           end
         end
