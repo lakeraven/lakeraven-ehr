@@ -29,15 +29,18 @@ module Lakeraven
           "DECLINED TO ANSWER" => { system: NULL_FLAVOR_SYSTEM, code: "ASKU", display: "asked but unknown", text: "Declined to answer" }
         }.freeze
 
-        def self.call(patient, race_ethnicity: true)
-          new(patient, race_ethnicity: race_ethnicity).to_h
+        def self.call(patient, race_ethnicity: true, communication: race_ethnicity)
+          new(patient, race_ethnicity: race_ethnicity, communication: communication).to_h
         end
 
         # race_ethnicity: false keeps the legacy race and ethnicity extensions
-        # and does not read what is on file. The default reads.
-        def initialize(patient, race_ethnicity: true)
+        # and does not read what is on file. communication follows that flag
+        # unless the caller sets it: false skips the languages read. The
+        # default reads both.
+        def initialize(patient, race_ethnicity: true, communication: race_ethnicity)
           @p = patient
           @race_ethnicity = race_ethnicity
+          @communication = communication
         end
 
         def to_h
@@ -61,6 +64,7 @@ module Lakeraven
 
           exts = build_extensions
           resource[:extension] = exts if exts.any?
+          add_communication(resource)
 
           resource
         end
@@ -132,6 +136,18 @@ module Lakeraven
           end
 
           exts
+        end
+
+        # Appended after race, ethnicity, tribal affiliation, and SOGI so
+        # those extensions keep their order. Omitted when nothing is recorded.
+        def add_communication(resource)
+          spoken = PatientCommunication.new(@p, read: @communication)
+          entries = spoken.entries
+          resource[:communication] = entries if entries.any?
+          extra = spoken.extensions
+          return if extra.empty?
+
+          resource[:extension] = Array(resource[:extension]) + extra
         end
       end
     end
