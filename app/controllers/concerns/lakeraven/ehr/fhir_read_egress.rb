@@ -68,6 +68,28 @@ module Lakeraven
         entry.merge("resource" => kept)
       end
 
+      # Absolute fullUrl for a resource. Resources whose serializer emits an id
+      # get a REST URL under the engine's ACTUAL mount point (previously the
+      # hardcoded `/fhir/` prefix pointed at a path that doesn't exist);
+      # resources without an id get a valid urn:uuid so the Bundle stays
+      # FHIR-conformant.
+      def entry_full_url(resource)
+        id = resource[:id]
+        if id.present?
+          "#{request.base_url}#{engine_mount_path}/#{resource[:resourceType]}/#{id}"
+        else
+          "urn:uuid:#{SecureRandom.uuid}"
+        end
+      end
+
+      # Path where the host app mounted the engine (e.g. "/lakeraven-ehr" in
+      # test/dummy). Falls back to "" (host root) if the host defined the
+      # engine's routes without mounting it under a prefix.
+      def engine_mount_path
+        @engine_mount_path ||=
+          main_app.respond_to?(:lakeraven_ehr_path) ? main_app.lakeraven_ehr_path : ""
+      end
+
       def render_export_file_egress(file)
         filtered = egress_filter(file["content"])
         kind = export_file_kind(file)

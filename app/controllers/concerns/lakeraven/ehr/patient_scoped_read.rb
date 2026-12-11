@@ -20,11 +20,19 @@ module Lakeraven
       extend ActiveSupport::Concern
       include PatientCompartment
 
+      # A read of one record by the id in the path. Search stays `index`.
+      # Compartment binding, the withheld-capability check, and the audit
+      # entity all go through #read_by_id_action?, so those three cannot
+      # drift. `referral_bundle` is ServiceRequest/$referral-bundle (#255).
+      # `if:` rather than `only:`: other controllers that include this
+      # concern have no such action, and `only:` would raise for it.
+      READ_BY_ID_ACTIONS = %w[show referral_bundle].freeze
+
       included do
         rate_limit only: %i[index show]
 
         compartment_bound :index, param: :patient, require_param: true
-        before_action :enforce_read_compartment!, only: :show
+        before_action :enforce_read_compartment!, if: :read_by_id_action?
       end
 
       def index
@@ -69,6 +77,10 @@ module Lakeraven
         read_patient_dfn
       end
 
+      def read_by_id_action?
+        READ_BY_ID_ACTIONS.include?(action_name)
+      end
+
       def enforce_read_compartment!
         return render_egress_not_found unless read_patient_dfn
 
@@ -82,13 +94,13 @@ module Lakeraven
       # A withheld capability refuses the same caller a read would (#659).
       def authorize_before_unavailable!
         super
-        return if performed? || action_name != "show" || read_patient_dfn.nil?
+        return if performed? || !read_by_id_action? || read_patient_dfn.nil?
 
         authorize_patient_search!(read_patient_dfn)
       end
 
       def audit_entity_reference
-        return super unless (action_name == "show" || id_search?) && read_patient_dfn
+        return super unless (read_by_id_action? || id_search?) && read_patient_dfn
 
         [ "Patient", read_patient_dfn ]
       end
