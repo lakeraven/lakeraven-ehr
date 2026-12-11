@@ -209,11 +209,15 @@ module Lakeraven
 
         get referral_bundle_path(id)
         assert_response :not_found
-        refute_includes response.body, "resourceType"
-        refute_includes response.body, "Bundle"
+        refute_equal "application/fhir+json", response.media_type
+        refute_includes response.body, "Anderson"
+        refute_includes response.body, "collection"
 
         get referral_bundle_path(id), headers: @headers
         assert_response :not_found
+        refute_equal "application/fhir+json", response.media_type
+        refute_includes response.body, "Anderson"
+        refute_includes response.body, "collection"
       end
 
       test "a successful referral bundle read records an AuditEvent against the Patient" do
