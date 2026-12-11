@@ -114,8 +114,8 @@ module Lakeraven
         end
 
         # A language row is a Hash with a positive Integer :ien and a
-        # non-blank String :name. Anything else is dropped; nothing is
-        # guessed from it.
+        # usable name. Anything else is dropped; nothing is scrubbed or
+        # guessed. Preferred-IEN lookup uses this same check.
         def usable_row?(row)
           row.is_a?(Hash) && positive_ien?(row[:ien]) && language_name?(row[:name])
         end
@@ -124,12 +124,15 @@ module Lakeraven
           ien.is_a?(Integer) && ien.positive?
         end
 
+        # Valid encoding first. present? raises ArgumentError on an
+        # invalid byte sequence, so that row is dropped, not repaired.
         def language_name?(name)
-          name.is_a?(String) && name.present?
+          name.is_a?(String) && name.valid_encoding? && name.present?
         end
 
+        # A copy, so the emitted text is not the cached reply's String.
         def entry_for(row)
-          entry = { language: { text: row[:name] } }
+          entry = { language: { text: row[:name].dup } }
           entry[:preferred] = true if row[:ien] == preferred_ien
           entry
         end
