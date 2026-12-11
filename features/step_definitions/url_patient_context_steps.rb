@@ -28,8 +28,6 @@ After("@url_patient_context") do
     RpmsRpc.configure { |c| c.client = @demo_original_client }
     @demo_original_client = nil
   end
-  @patient_repository_restore&.call
-  @patient_repository_restore = nil
 end
 
 Given("the clinician is signed in for URL patient context") do
@@ -94,12 +92,7 @@ Then("no partial patient data is rendered") do
 end
 
 Given("the chart patient lookup fails in the backend") do
-  @patient_repository_restore = StubHelpers.send(
-    :singleton_method_restore,
-    Lakeraven::EHR::PatientRepository,
-    :find
-  )
-  Lakeraven::EHR::PatientRepository.define_singleton_method(:find) do |*_args, **_kwargs|
+  stub_gateway_method(Lakeraven::EHR::PatientRepository, :find) do |*_args, **_kwargs|
     raise StandardError, "rpms unavailable"
   end
 end

@@ -105,10 +105,8 @@ Then("the open result should include {int} allergy(ies)") do |count|
 end
 
 # Helper — installs the EncounterGateway.open stub keyed on the current
-# scenario's @dfn / @visit_ien. Uses define_singleton_method directly so
-# the stub is key-aware (returns nil for the "non-existent encounter"
-# scenario). Restoration is handled by features/support/gateway_stubs.rb
-# via the stub_gateway placeholder call.
+# scenario's @dfn / @visit_ien. Returns nil unless both keys match, so a
+# non-existent encounter stays a miss. Restored with the scenario's other stubs.
 def install_encounter_stub
   encounter = {
     visit_ien: @visit_ien,
@@ -120,10 +118,7 @@ def install_encounter_stub
   }
   expected_dfn = @dfn
   expected_visit = @visit_ien
-  # Register restore via stub_gateway, then immediately replace with the
-  # key-aware version (the placeholder return value is overwritten below).
-  stub_gateway(Lakeraven::EHR::EncounterGateway, :open, nil)
-  Lakeraven::EHR::EncounterGateway.define_singleton_method(:open) do |req_dfn, req_visit|
+  stub_gateway_method(Lakeraven::EHR::EncounterGateway, :open) do |req_dfn, req_visit|
     next nil unless req_dfn == expected_dfn && req_visit == expected_visit
     encounter
   end
