@@ -67,41 +67,41 @@ Then("the open call should fail with a permission-denied result") do
 end
 
 Then("the encounter context should show location {string}") do |location|
-  assert_equal location, @open_result.context[:encounter][:location]
+  assert_equal location, @open_result.payload[:encounter][:location]
 end
 
 Then("the encounter context should show provider {string}") do |provider|
-  assert_equal provider, @open_result.context[:encounter][:provider]
+  assert_equal provider, @open_result.payload[:encounter][:provider]
 end
 
 Then("the encounter context should show status {string}") do |status|
-  assert_equal status, @open_result.context[:encounter][:status]
+  assert_equal status, @open_result.payload[:encounter][:status]
 end
 
 Then("the encounter context should list {int} missing components") do |count|
-  assert_equal count, @open_result.context[:encounter][:missing_components].length
+  assert_equal count, @open_result.payload[:encounter][:missing_components].length
 end
 
 Then("the open result should include the patient brief header with name {string}") do |name|
-  brief = @open_result.context[:brief_header]
+  brief = @open_result.payload[:brief_header]
   refute_nil brief, "Expected brief_header in open result"
   assert_equal name, brief[:name]
 end
 
 Then("the open result should include {int} vitals") do |count|
-  assert_equal count, @open_result.context[:vitals].length
+  assert_equal count, @open_result.payload[:vitals].length
 end
 
 Then("the open result should include {int} problem(s)") do |count|
-  assert_equal count, @open_result.context[:problems].length
+  assert_equal count, @open_result.payload[:problems].length
 end
 
 Then("the open result should include {int} reminder(s)") do |count|
-  assert_equal count, @open_result.context[:reminders].length
+  assert_equal count, @open_result.payload[:reminders].length
 end
 
 Then("the open result should include {int} allergy(ies)") do |count|
-  assert_equal count, @open_result.context[:allergies].length
+  assert_equal count, @open_result.payload[:allergies].length
 end
 
 # Helper — installs the EncounterGateway.open stub keyed on the current
