@@ -13,16 +13,26 @@ result = Lakeraven::EHR::Result.failure(:reason, field: :dfn)
 
 result.success?   # true or false
 result.failure?   # the opposite
-result.error      # nil on success; a non-empty Symbol on failure
-result.payload    # the produced value, or nil
+result.error      # nil on success; a non-blank Symbol on failure
+result.payload    # produced value on success (nil allowed); always nil on failure
 result.extras     # frozen Hash of keyword detail; {} when none
 ```
 
 `Result.new(success:, payload: nil, error: nil, **extras)` is the keyword
 constructor. It raises `ArgumentError` unless `success` is exactly `true` or
-`false`, a success carries no error, and a failure's error is a non-empty
-Symbol. Instances are frozen. `==`, `eql?`, and `hash` compare success,
-payload, error, and extras.
+`false`, a success carries no error, and a failure's error is a Symbol whose
+name is not blank after stripping whitespace. A failure has no payload — put
+detail in extras (`Result.failure(:not_found, field: :dfn)`).
+
+`Result.failure` rejects any extras key in the reserved set `:success`,
+`:error`, and `:payload` (`Result::RESERVED_KEYS`, a frozen constant). Those
+names would override the constructor keywords, so the call raises
+`ArgumentError` and the message names the offending keys.
+
+Instances are frozen, and the extras Hash is frozen. Freezing is shallow:
+payload and nested extras values are the caller's objects and are not
+deep-frozen. `==` compares success, payload, error, and extras with `==`.
+`eql?` compares those same components with `eql?`, so it agrees with `hash`.
 
 Use a `Result` when the operation has a few named failure modes the caller is
 expected to branch on (`:invalid_input`, `:permission_denied`, `:not_found`,
