@@ -29,7 +29,7 @@ module Lakeraven
       PINNED_DEFAULT_INTERACTIONS = {
         "Patient" => %w[read search-type],
         "Practitioner" => %w[read search-type],
-        "ServiceRequest" => %w[read search-type],
+        "ServiceRequest" => %w[read search-type create],
         "Immunization" => %w[read search-type]
       }.freeze
 
@@ -198,7 +198,7 @@ module Lakeraven
         load_metadata_interactions!
         load_scopes_supported!
 
-        assert_includes @scopes_supported, "system/ServiceRequest.rs"
+        assert_includes @scopes_supported, "system/ServiceRequest.crs"
         assert_includes @scopes_supported, "system/Immunization.rs"
         assert_includes @scopes_supported, "system/Patient.rs"
       end

@@ -14,7 +14,8 @@ module Lakeraven
 
       PINNED_CAPABILITY_FHIR_INTERACTIONS = {
         prc_referrals: [
-          %w[ServiceRequest read], %w[ServiceRequest search-type]
+          %w[ServiceRequest read], %w[ServiceRequest search-type],
+          %w[ServiceRequest create]
         ],
         tribal_enrollment: [],
         bprm_registration: [],
@@ -30,11 +31,12 @@ module Lakeraven
                      BackendRegistry.capability_fhir_interactions
       end
 
-      # A backend without the capability withholds the read with the search (#845).
+      # A backend without the capability withholds the read with the search (#845);
+      # ServiceRequest create is local intake that prc_referrals still owns (ADR 0011).
       test "ServiceRequest and Immunization advertise the read and the search their capability owns" do
-        %w[ServiceRequest Immunization].each do |type|
-          assert_equal %w[read search-type], BackendRegistry.supported_fhir_interactions(type), type
-        end
+        assert_equal %w[read search-type], BackendRegistry.supported_fhir_interactions("Immunization")
+        assert_equal %w[create read search-type],
+                     BackendRegistry.supported_fhir_interactions("ServiceRequest").sort
       end
 
       # Walks everything actually advertised (capability-owned and base), and
