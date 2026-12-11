@@ -22,7 +22,8 @@ module Lakeraven
 
       DECLARED_ROUTES = %w[
         lakeraven/ehr/dashboards#show lakeraven/ehr/pending_referrals#index
-        lakeraven/ehr/service_requests#index lakeraven/ehr/service_requests#show
+        lakeraven/ehr/service_requests#index lakeraven/ehr/service_requests#referral_bundle
+        lakeraven/ehr/service_requests#show
       ].freeze
 
       # The declared surfaces that render HTML. What they render is checked on
