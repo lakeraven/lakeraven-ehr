@@ -53,7 +53,7 @@ end
 # -----------------------------------------------------------------------------
 
 Given("the patient has implantable devices with full UDI data") do
-  Lakeraven::EHR::Device.define_singleton_method(:for_patient) do |_dfn, **_opts|
+  stub_gateway_method(Lakeraven::EHR::Device, :for_patient) do |_dfn, **_opts|
     [
       Lakeraven::EHR::Device.new(
         ien: "7001", patient_dfn: "12345",
@@ -161,7 +161,7 @@ Given("the patient has an active implantable device") do
     type_code: "14106009", type_display: "Cardiac pacemaker, device"
   )
   test_device = @test_device
-  Lakeraven::EHR::Device.define_singleton_method(:for_patient) { |_dfn, **_opts| [ test_device ] }
+  stub_gateway_method(Lakeraven::EHR::Device, :for_patient) { |_dfn, **_opts| [ test_device ] }
 end
 
 When("the device status is changed to {string}") do |new_status|
@@ -184,7 +184,7 @@ Given("the patient has active and inactive devices") do
     udi_carrier: "(01)00844588009999", udi_device_identifier: "00844588009999"
   )
   all_devices = [ @active_device, @inactive_device ]
-  Lakeraven::EHR::Device.define_singleton_method(:for_patient) do |_dfn, status: nil|
+  stub_gateway_method(Lakeraven::EHR::Device, :for_patient) do |_dfn, status: nil|
     status.present? ? all_devices.select { |d| d.status == status } : all_devices
   end
 end
@@ -221,7 +221,7 @@ Given("the patient has a device with distinct identifier {string}") do |distinct
     udi_carrier: "(01)00844588003288", udi_device_identifier: "00844588003288",
     distinct_identifier: distinct_id
   )
-  Lakeraven::EHR::Device.define_singleton_method(:for_patient) { |_dfn, **_opts| [ device ] }
+  stub_gateway_method(Lakeraven::EHR::Device, :for_patient) { |_dfn, **_opts| [ device ] }
 end
 
 Then("the FHIR device should include distinct identifier {string}") do |distinct_id|

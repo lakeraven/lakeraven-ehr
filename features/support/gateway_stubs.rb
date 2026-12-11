@@ -1,22 +1,12 @@
 # frozen_string_literal: true
 
-require_relative "../../test/support/stub_helpers"
+require_relative "../../test/support/gateway_stubs"
 
-# Per-scenario gateway stubbing. install_singleton_stub is the same
-# save-and-restore with_stub uses, so a production singleton method is put
-# back after the scenario, including when a step overwrites the stub or the
-# scenario fails. Step definitions, and part2 steps that push their own
-# restore procs, share @gateway_stubs.
+# Canonical Cucumber gateway stubs. Steps, hooks, and helpers called from
+# steps share @gateway_stubs: live_stack reads it, and part2 pushes restore
+# procs the helper cannot express.
+World(GatewayStubs)
 
-Before do
-  @gateway_stubs = []
-end
+Before { begin_gateway_stubs }
 
-After do
-  @gateway_stubs.reverse_each(&:call) if @gateway_stubs
-  @gateway_stubs = nil
-end
-
-def stub_gateway(klass, method_name, return_value)
-  @gateway_stubs << StubHelpers.install_singleton_stub(klass, method_name, return_value)
-end
+After { restore_gateway_stubs }
