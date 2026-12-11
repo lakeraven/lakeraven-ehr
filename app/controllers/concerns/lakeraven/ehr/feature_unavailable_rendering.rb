@@ -32,7 +32,9 @@ module Lakeraven
         "show" => "read",
         "create" => "create",
         "update" => "update",
-        "destroy" => "delete"
+        "destroy" => "delete",
+        # $referral-bundle reads one ServiceRequest, the same interaction as show.
+        "referral_bundle" => "read"
       }.freeze
 
       included do

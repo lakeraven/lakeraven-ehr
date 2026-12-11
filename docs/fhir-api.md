@@ -68,6 +68,15 @@ Bulk export needs a service account on the deployment's RPMS, which is not wired
 - A value the server cannot apply gets a 400 OperationOutcome that says why, so a result is always the search you sent.
 - Most clinical types need `patient`, and a token bound to one patient reads only that patient.
 
+## Referral bundle
+
+`GET /ServiceRequest/:id/$referral-bundle` returns that one referral as a collection Bundle.
+The Bundle carries a `timestamp` and two entries, the ServiceRequest and its Patient, each with an absolute `fullUrl`.
+The token needs ServiceRequest read and Patient read. Missing either is a 403 OperationOutcome, and nothing from the record is returned.
+
+Condition, MedicationRequest, AllergyIntolerance, Observation, Coverage, and Provenance are not included.
+Whether those clinical sections belong in the bundle is still an open disclosure-scope decision.
+
 ## Errors
 
 Every refusal is an OperationOutcome.
