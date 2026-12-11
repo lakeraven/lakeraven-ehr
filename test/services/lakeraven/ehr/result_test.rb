@@ -99,6 +99,42 @@ module Lakeraven
         refute_equal Result.failure(:a), Result.failure(:b)
         refute_equal Result.success(nil), Result.failure(:a)
       end
+
+      test "failure rejects error in extras overriding the reason" do
+        assert_raises(ArgumentError) { Result.failure(:denied, error: :other) }
+      end
+
+      test "failure rejects success in extras overriding constructor keywords" do
+        assert_raises(ArgumentError) { Result.failure(:denied, success: true, error: nil) }
+      end
+
+      test "failure rejects success key in extras even when harmless" do
+        assert_raises(ArgumentError) { Result.failure(:denied, success: false) }
+      end
+
+      test "failure rejects payload in extras" do
+        assert_raises(ArgumentError) { Result.failure(:denied, payload: 5) }
+      end
+
+      test "failure rejects splatted hash with reserved key" do
+        detail = { field: :dfn, error: :not_found }
+
+        assert_raises(ArgumentError) { Result.failure(:invalid_input, **detail) }
+      end
+
+      test "new rejects failure carrying a payload" do
+        assert_raises(ArgumentError) { Result.new(success: false, error: :x, payload: 1) }
+      end
+
+      test "failure rejects whitespace-only symbol reason" do
+        assert_raises(ArgumentError) { Result.failure(:" ") }
+      end
+
+      test "eql? and hash agree for successes failures and hash keys" do
+        refute Result.success(1).eql?(Result.success(1.0))
+        assert_equal :a, { Result.success(1) => :a }[Result.success(1)]
+        assert_equal 1, [ Result.failure(:a, k: 1), Result.failure(:a, k: 1) ].uniq.size
+      end
     end
   end
 end
