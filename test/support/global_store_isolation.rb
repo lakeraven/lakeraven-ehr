@@ -19,7 +19,8 @@ module GlobalStoreIsolation
     -> { Lakeraven::EHR::CarePlanStore.reset_instance! },
     -> { Lakeraven::EHR::DiagnosticReportStore.reset_instance! },
     -> { RpmsStandIn.install_baseline! unless LIVE_RPMS },
-    -> { Lakeraven::EHR::DrugInteraction::AdapterFactory.reset_registrations! }
+    -> { Lakeraven::EHR::DrugInteraction::AdapterFactory.reset_registrations! },
+    -> { Lakeraven::EHR::Terminology::AdapterFactory.reset_registrations! }
   ].freeze
 
   def self.reset!
