@@ -161,3 +161,4 @@ Feature: Encounter and utilization reporting
     And each CSV class row should match the utilization summary by class
     And the CSV export should not contain any patient identifier
     And the encounter report should not show any patient identifier when inspected
+    And the encounter report should not show any patient identifier when serialised

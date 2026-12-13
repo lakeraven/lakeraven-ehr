@@ -1220,6 +1220,296 @@ module Lakeraven
           assert_no_dfn report.to_s
         end
 
+        # -- serialisation carries no patient identifier -------------------------
+
+        test "as_json is exactly the scope and the period, with String keys and ISO dates" do
+          facility = build_report
+          system = build_report(scope: :system, period: Date.new(2026, 2, 10)..Date.new(2026, 2, 10))
+
+          assert_equal(
+            { "scope" => "facility", "period_start" => "2026-01-01", "period_end" => "2026-06-30" }, facility.as_json
+          )
+          assert_equal(
+            { "scope" => "system", "period_start" => "2026-02-10", "period_end" => "2026-02-10" }, system.as_json
+          )
+          assert_equal facility.as_json, facility.as_json(only: %w[patient_dfns]), "as_json takes and ignores options"
+          assert_equal facility.as_json, facility.as_json({}), "as_json takes and ignores options"
+          facility.as_json.each do |key, value|
+            assert_instance_of String, key
+            assert_instance_of String, value
+          end
+          assert_empty @reader_calls, "serialising must not read the source"
+        end
+
+        test "to_json is the JSON of as_json, alone or nested in another structure" do
+          report = build_report
+          expected = { "scope" => "facility", "period_start" => "2026-01-01", "period_end" => "2026-06-30" }
+
+          assert_equal expected, JSON.parse(report.to_json)
+          assert_equal expected.to_json, report.to_json
+          assert_equal [ expected ], JSON.parse([ report ].to_json)
+          assert_equal({ "report" => expected }, JSON.parse({ report: report }.to_json))
+
+          summary_methods.each { |summary| report.public_send(summary) }
+
+          assert_equal expected, report.as_json
+          assert_equal expected, JSON.parse(report.to_json)
+          assert_equal [ expected ], JSON.parse([ report ].to_json)
+        end
+
+        test "as_json, to_json and to_yaml carry no patient identifier, before and after the summaries are computed" do
+          encounters = fixture_encounters
+          encounters["900001"] += [ undated("AMB"), row(nil, Time.utc(2026, 2, 12, 12)),
+                                    row("AMB", Time.utc(2026, 2, 13, 12), "finished", nil) ]
+          reports = [
+            build_report(encounters: encounters),
+            build_report(scope: :system, encounters: encounters),
+            build_report(patient_dfns: DFNS.map(&:to_s), encounters: encounters),
+            build_report(patient_dfns: [ 900002 ], scope: :system, encounters: encounters)
+          ]
+
+          reports.each do |report|
+            assert_no_dfn_serialised report, "before any read"
+
+            summary_methods.each { |summary| report.public_send(summary) }
+
+            assert_no_dfn_serialised report, "after the summaries"
+          end
+        end
+
+        test "as_json, to_json and to_yaml carry no patient identifier after a failed read" do
+          boom = Class.new(StandardError)
+          reader = ->(dfn) { dfn.to_s == "900003" ? raise(boom, "source down") : [ enc("AMB", 2026, 2, 10) ] }
+          [ { scope: :system }, { scope: :facility, location_iens: [ LOCATION ] } ].each do |scoping|
+            report = Reporting::EncounterReport.new(patient_dfns: DFNS, period: PERIOD, encounters_for: reader, **scoping)
+
+            assert_raises(boom) { report.utilization_summary }
+            assert_no_dfn_serialised report, "after a failed read"
+            assert_equal(
+              { "scope" => scoping[:scope].to_s, "period_start" => "2026-01-01", "period_end" => "2026-06-30" },
+              report.as_json
+            )
+          end
+        end
+
+        # -- the caller's DFN Strings are copied ---------------------------------
+
+        test "a DFN String the caller mutates after construction does not change what the reader is called with" do
+          first = +"900001"
+          second = +"900002"
+          report = build_report(patient_dfns: [ first, second, 900003 ])
+
+          first.replace("999999")
+          second << "9"
+          report.utilization_summary
+          report.quarterly_summary
+
+          assert_equal %w[900001 900002 900003], @reader_calls.sort
+          assert_fixture_counts report
+        end
+
+        test "a DFN String mutated between two summaries does not cause another read or change the totals" do
+          given = +"900001"
+          report = build_report(patient_dfns: [ given ])
+
+          before = report.utilization_summary
+          given.replace("900002")
+
+          assert_equal before, report.utilization_summary
+          assert_equal 2, report.utilization_summary[:total_encounters]
+          report.to_csv
+          assert_equal %w[900001], @reader_calls
+        end
+
+        test "the DFN String the reader receives is frozen, whether the caller gave a String or an Integer" do
+          report = build_report(patient_dfns: [ +"900001", 900002, "900003" ])
+
+          report.utilization_summary
+
+          assert_equal 3, @reader_calls.size
+          @reader_calls.each do |dfn|
+            assert_instance_of String, dfn
+            assert_predicate dfn, :frozen?, "the reader must not be able to change the report's DFN"
+          end
+        end
+
+        test "the caller's own DFN String is left as given: not frozen and not the object the reader receives" do
+          given = +"900001"
+          report = build_report(patient_dfns: [ given ])
+
+          report.utilization_summary
+
+          assert_not_predicate given, :frozen?
+          assert_equal "900001", given
+          assert_not_same given, @reader_calls.first
+        end
+
+        # -- each field of an element is read once -------------------------------
+
+        test "each field of every element is read exactly once per report, counted or not, across every summary" do
+          { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
+            elements = [
+              counting("AMB", Time.utc(2026, 2, 10, 12), "finished", LOCATION),
+              counting("HH", Time.utc(2026, 4, 15, 12), "finished", LOCATION),
+              counting("AMB", Time.utc(2026, 2, 11, 12), "cancelled", LOCATION),
+              counting("AMB", Time.utc(2026, 2, 12, 12), "finished", OTHER_LOCATION),
+              counting("AMB", Time.utc(2025, 12, 31, 12), "finished", LOCATION),
+              counting("AMB", nil, "finished", LOCATION),
+              counting(nil, Time.utc(2026, 2, 13, 12), "finished", LOCATION),
+              counting("AMB", Time.utc(2026, 2, 14, 12), "finished", nil)
+            ]
+            report = build_report(patient_dfns: [ 900001 ], scope: scope, location_iens: location_iens,
+                                  encounters: { "900001" => elements })
+
+            2.times { summary_methods.each { |summary| report.public_send(summary) } }
+
+            elements.each_with_index do |element, index|
+              assert_equal(
+                { class_code: 1, period_start: 1, status: 1, location_ien: 1 }, element.reads,
+                "element #{index} of a #{scope} report must have each field read exactly once"
+              )
+            end
+          end
+        end
+
+        test "an element whose status answers finished first and something else afterwards is counted as finished" do
+          %w[cancelled planned entered-in-error].each do |later|
+            { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
+              encounters = fixture_encounters
+              encounters["900003"] += [ changing(status: [ "finished", later ]) ]
+              report = build_report(scope: scope, location_iens: location_iens, encounters: encounters)
+
+              summary = report.utilization_summary
+
+              assert_equal 7, summary[:total_encounters], "finished then #{later} in a #{scope} report"
+              assert_equal 5, summary[:by_class]["AMB"][:encounters]
+              assert_equal "7", csv_row(report, "TOTAL")[4]
+            end
+          end
+        end
+
+        test "an element whose status answers cancelled first and finished afterwards is not counted" do
+          { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
+            encounters = fixture_encounters
+            encounters["900003"] += [ changing(status: %w[cancelled finished]) ]
+            report = build_report(scope: scope, location_iens: location_iens, encounters: encounters)
+
+            assert_fixture_counts report
+            assert_equal 0, report.utilization_summary[:undated_encounters]
+          end
+        end
+
+        test "an element whose status is unreadable first and finished afterwards fails the report" do
+          [ nil, "FINISHED", :finished ].each do |first|
+            assert_unreadable changing(status: [ first, "finished" ]), "status #{first.inspect} then finished"
+          end
+        end
+
+        test "an element whose period_start changes after the first read is placed by its first answer" do
+          inside = Time.utc(2026, 2, 15, 12)
+          outside = Time.utc(2025, 12, 31, 12)
+
+          counted = fixture_encounters
+          counted["900003"] += [ changing(period_start: [ inside, outside ]) ]
+          report = build_report(encounters: counted)
+          assert_equal 7, report.utilization_summary[:total_encounters]
+          assert_equal 4, report.quarterly_summary[:rows].first[:encounters]
+          assert_equal 0, report.utilization_summary[:undated_encounters]
+
+          counted = fixture_encounters
+          counted["900003"] += [ changing(period_start: [ inside, nil ]) ]
+          report = build_report(encounters: counted)
+          assert_equal 7, report.utilization_summary[:total_encounters]
+          assert_equal 0, report.utilization_summary[:undated_encounters]
+
+          left_out = fixture_encounters
+          left_out["900003"] += [ changing(period_start: [ outside, inside ]) ]
+          assert_fixture_counts build_report(encounters: left_out)
+
+          undated_first = fixture_encounters
+          undated_first["900003"] += [ changing(period_start: [ nil, inside ]) ]
+          report = build_report(encounters: undated_first)
+          assert_fixture_counts report
+          assert_equal 1, report.utilization_summary[:undated_encounters]
+        end
+
+        test "an element whose period_start is unreadable first and a time afterwards fails the report" do
+          assert_unreadable changing(period_start: [ "2026-02-15", Time.utc(2026, 2, 15, 12) ]), "String then Time"
+          assert_unreadable changing(period_start: [ 3260215, nil ]), "Integer then nil"
+        end
+
+        test "an element whose location_ien changes after the first read is placed by its first answer" do
+          here_first = fixture_encounters
+          here_first["900003"] += [ changing(location_ien: [ LOCATION, OTHER_LOCATION ]) ]
+          report = build_report(encounters: here_first)
+          assert_equal 7, report.utilization_summary[:total_encounters]
+          assert_equal 0, report.utilization_summary[:unlocated_encounters]
+
+          here_then_none = fixture_encounters
+          here_then_none["900003"] += [ changing(location_ien: [ LOCATION, nil ]) ]
+          report = build_report(encounters: here_then_none)
+          assert_equal 7, report.utilization_summary[:total_encounters]
+          assert_equal 0, report.utilization_summary[:unlocated_encounters]
+
+          elsewhere_first = fixture_encounters
+          elsewhere_first["900003"] += [ changing(location_ien: [ OTHER_LOCATION, LOCATION ]) ]
+          report = build_report(encounters: elsewhere_first)
+          assert_fixture_counts report
+          assert_equal 0, report.utilization_summary[:unlocated_encounters]
+
+          none_first = fixture_encounters
+          none_first["900003"] += [ changing(location_ien: [ nil, LOCATION ]) ]
+          report = build_report(encounters: none_first)
+          assert_fixture_counts report
+          assert_equal 1, report.utilization_summary[:unlocated_encounters]
+        end
+
+        test "an element whose class_code changes after the first read is counted as its first answer" do
+          encounters = fixture_encounters
+          encounters["900003"] += [ changing(class_code: %w[AMB HH]) ]
+          report = build_report(encounters: encounters)
+          assert_equal 5, report.utilization_summary[:by_class]["AMB"][:encounters]
+          assert_equal 2, report.utilization_summary[:by_class]["HH"][:encounters]
+          assert_equal 0, report.utilization_summary[:unclassified_encounters]
+
+          encounters = fixture_encounters
+          encounters["900003"] += [ changing(class_code: [ nil, "AMB" ]) ]
+          report = build_report(encounters: encounters)
+          assert_fixture_counts report
+          assert_equal 1, report.utilization_summary[:unclassified_encounters]
+        end
+
+        # -- an answer that only claims to be a list -----------------------------
+
+        test "an answer whose to_ary returns nil or a String raises SourceUnavailable, not NoMethodError" do
+          [ nil, "ERROR", "" ].each do |not_an_array|
+            answer = Object.new
+            answer.define_singleton_method(:to_ary) { not_an_array }
+            reader = ->(dfn) { dfn.to_s == "900003" ? answer : [ enc("AMB", 2026, 2, 10) ] }
+
+            [ { scope: :system }, { scope: :facility, location_iens: [ LOCATION ] } ].each do |scoping|
+              summary_methods.each do |summary|
+                label = "to_ary answering #{not_an_array.inspect} via #{scoping[:scope]} #{summary}"
+                report = Reporting::EncounterReport.new(patient_dfns: DFNS, period: PERIOD, encounters_for: reader, **scoping)
+
+                error = assert_raises(Reporting::EncounterReport::SourceUnavailable, label) { report.public_send(summary) }
+                assert_no_dfn error.message
+                assert_no_dfn report.inspect
+              end
+            end
+          end
+        end
+
+        test "an answer whose to_ary returns a real Array is still read as that list" do
+          list = [ enc("AMB", 2026, 2, 10), enc("HH", 2026, 4, 15) ]
+          answer = Object.new
+          answer.define_singleton_method(:to_ary) { list }
+          report = Reporting::EncounterReport.new(patient_dfns: [ 900001 ], period: PERIOD, scope: :system,
+                                                  encounters_for: ->(_dfn) { answer })
+
+          assert_equal 2, report.utilization_summary[:total_encounters]
+        end
+
         private
 
         LOCATION = 4001
@@ -1322,6 +1612,52 @@ module Lakeraven
 
         def assert_no_dfn(text, message = nil)
           DFNS.each { |dfn| assert_not_includes text, dfn.to_s, message }
+        end
+
+        # A reader element that counts how often each field is read and may
+        # answer differently on later reads: each field takes the list of its
+        # answers in order, the last one repeating.
+        class ScriptedRow
+          attr_reader :reads
+
+          def initialize(class_code:, period_start:, status:, location_ien:)
+            @answers = { class_code: class_code, period_start: period_start, status: status, location_ien: location_ien }
+            @reads = Hash.new(0)
+          end
+
+          %i[class_code period_start status location_ien].each do |field|
+            define_method(field) do
+              answers = @answers.fetch(field)
+              answer = answers[[ @reads[field], answers.size - 1 ].min]
+              @reads[field] += 1
+              answer
+            end
+          end
+        end
+
+        # An element answering the same every time, counting its reads.
+        def counting(class_code, period_start, status, location_ien)
+          ScriptedRow.new(class_code: [ class_code ], period_start: [ period_start ], status: [ status ],
+                          location_ien: [ location_ien ])
+        end
+
+        # A finished AMB visit at LOCATION on 2026-02-15, except for the
+        # fields given as [first answer, later answer].
+        def changing(**scripted)
+          defaults = { class_code: [ "AMB" ], period_start: [ Time.utc(2026, 2, 15, 12) ], status: [ "finished" ],
+                       location_ien: [ LOCATION ] }
+          ScriptedRow.new(**defaults.merge(scripted))
+        end
+
+        # as_json, to_json and to_yaml of the report, alone and nested.
+        def assert_no_dfn_serialised(report, moment)
+          {
+            "as_json" => report.as_json.inspect, "to_json" => report.to_json, "to_yaml" => report.to_yaml,
+            "nested to_json" => { report: [ report ] }.to_json, "nested to_yaml" => [ report ].to_yaml
+          }.each do |name, text|
+            assert_kind_of String, text
+            assert_no_dfn text, "#{name} must not carry a patient identifier #{moment}"
+          end
         end
       end
     end

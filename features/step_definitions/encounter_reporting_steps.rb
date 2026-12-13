@@ -259,3 +259,17 @@ end
 Then("the CSV export should not contain any patient identifier") do
   @report_patient_dfns.each { |dfn| refute_includes @encounter_report_csv, dfn.to_s }
 end
+
+# A report handed to a logger, a job argument or a JSON response is only its
+# scope and period: never the panel or the visits it read.
+Then("the encounter report should not show any patient identifier when serialised") do
+  expected = {
+    "scope" => @encounter_report.utilization_summary[:scope],
+    "period_start" => @report_period.begin.iso8601, "period_end" => @report_period.end.iso8601
+  }
+  assert_equal expected, @encounter_report.as_json
+  assert_equal expected, JSON.parse(@encounter_report.to_json)
+  [ @encounter_report.as_json.inspect, @encounter_report.to_json, @encounter_report.to_yaml ].each do |text|
+    @report_patient_dfns.each { |dfn| refute_includes text, dfn.to_s }
+  end
+end
