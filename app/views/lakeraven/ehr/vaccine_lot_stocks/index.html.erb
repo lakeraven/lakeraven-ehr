@@ -1,0 +1,74 @@
+<% page_title "Vaccine lot stock" %>
+
+<%= page_header "Vaccine lot stock",
+      "The vaccine lots on file at this facility, by funding source, read from RPMS." %>
+
+<% if @unread %>
+  <%= alert_box :error,
+        "Vaccine lot stock could not be read from RPMS.",
+        "No lot is listed. Try again in a moment.",
+        id: "vaccine-lot-stock-unread" %>
+<% elsif @lots_by_funding.empty? %>
+  <%= empty_state "RPMS has no lots on file.", id: "vaccine-lot-stock-none" %>
+<% else %>
+  <% unknown_doses = @lots_by_funding.values.flatten.any? { |lot| lot.doses_unused.nil? } %>
+  <div id="vaccine-lot-stock">
+    <% if @threshold.nil? %>
+      <%= alert_box :notice,
+            "The low stock threshold is not set, so no lot is flagged as low on stock.",
+            id: "low-stock-threshold-not-set" %>
+    <% elsif unknown_doses %>
+      <%= alert_box :notice,
+            "Low stock cannot be judged for a lot whose doses unused are not read from RPMS.",
+            id: "low-stock-unknown" %>
+    <% end %>
+
+    <% @lots_by_funding.each do |funding, lots| %>
+      <section data-funding="<%= funding %>" class="mt-6">
+        <h2><%= funding %></h2>
+        <table class="data-table">
+          <caption class="sr-only">
+            <%= pluralize(lots.size, "lot") %> funded by <%= funding %>.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Lot number</th>
+              <th scope="col">Vaccine</th>
+              <th scope="col">Expires</th>
+              <th scope="col">Doses unused</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% lots.each do |lot| %>
+              <% state = if lot.active != true
+                           "inactive"
+                         elsif !lot.expiry_known?
+                           "expiry unknown"
+                         elsif lot.expired?(on: @today)
+                           "expired"
+                         end %>
+              <tr
+                data-lot="<%= lot.lot_number %>"
+                <%= tag.attributes(data: { state: state,
+                                           offerable: ("true" if lot.offerable?(on: @today)),
+                                           low_stock: ("true" if lot.low_stock?(@threshold) == true) }.compact) %>
+              >
+                <th scope="row"><%= lot.lot_number %></th>
+                <td><%= lot.vaccine %></td>
+                <td data-expires="<%= lot.expiration_date.iso8601 if lot.expiry_known? %>"><%= lot.expiry_known? ? lot.expiration_date.strftime("%b %-d, %Y") : "Not recorded" %></td>
+                <td data-doses><%= lot.doses_unused.nil? ? "Not read from RPMS" : lot.doses_unused %></td>
+                <td>
+                  <%= state ? state.capitalize : "Active" %>
+                  <% if lot.low_stock?(@threshold) == true %>
+                    <span class="block text-sm">Low stock.</span>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </section>
+    <% end %>
+  </div>
+<% end %>

@@ -62,6 +62,9 @@ module Lakeraven
         # assistant personas hold PROVIDER. Sign-on mints no AllergyIntolerance
         # write scope, so this is what lets a clinician record one.
         "allergy.record" => rule(any: %i[provider charting_coordinator], deny: %i[charting_view_only]),
+        # Read the facility's vaccine lot stock, by funding source (#1335).
+        # Read only: the same keys as charting on a visit; fail closed.
+        "immunization.lot_stock" => rule(any: %i[provider charting_coordinator], deny: %i[charting_view_only]),
         # Work the facility's referrals: list the ones still pending across
         # patients (#873). RPMS: RCIS's menu key BMCZMENU, or its supervisor
         # and manager keys, the same keys Roles.can_process_chs? reads.

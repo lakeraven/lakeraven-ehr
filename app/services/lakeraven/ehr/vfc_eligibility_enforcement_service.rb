@@ -71,9 +71,12 @@ module Lakeraven
         # Return lots eligible for a patient, filtered by vaccine code.
         #
         # @param patient_dfn [String]
+        # Only lots fit to give on the day (VaccineLot#offerable?, #1335).
+        #
         # @param vaccine_code [String] CVX code
+        # @param on [Date] the day the vaccine would be given
         # @return [Array<Hash>]
-        def eligible_lots_for_patient(patient_dfn:, vaccine_code:)
+        def eligible_lots_for_patient(patient_dfn:, vaccine_code:, on: Date.current)
           all_lots = list_lots
           return [] unless all_lots.is_a?(Array)
 
@@ -87,6 +90,7 @@ module Lakeraven
           all_lots
             .select { |lot| lot[:vaccine_code] == vaccine_code }
             .reject { |lot| lot[:funding_source] == "VFC" && !patient_vfc_eligible }
+            .select { |lot| VaccineLot.from_gateway(lot).offerable?(on: on) }
         end
 
         # --- Seams for DI (override in tests via define_singleton_method) ---
