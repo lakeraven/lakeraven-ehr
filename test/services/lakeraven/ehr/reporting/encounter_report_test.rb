@@ -323,7 +323,7 @@ module Lakeraven
             3260210, 20260210, 0, 3260210.12, 1.0, :today, [ 2026, 2, 10 ], true
           ]
 
-          bad_dates.each { |bad| assert_unreadable row("AMB", bad), "period_start #{bad.inspect}" }
+          bad_dates.each { |bad| assert_unreadable("period_start #{bad.inspect}") { row("AMB", bad) } }
         end
 
         test "the reader supplies RPMS wall-clock times: a visit is placed by the date its value shows, not its UTC date" do
@@ -377,7 +377,7 @@ module Lakeraven
         test "a status that is not exactly a valid encounter status fails the report: it is never read as not finished" do
           bad_statuses = [ nil, "", :finished, "FINISHED", "Finished", "Finished ", "finished ", " finished", "done", 1, true ]
 
-          bad_statuses.each { |bad| assert_unreadable row("AMB", Time.utc(2026, 2, 12, 12), bad), "status #{bad.inspect}" }
+          bad_statuses.each { |bad| assert_unreadable("status #{bad.inspect}") { row("AMB", Time.utc(2026, 2, 12, 12), bad) } }
         end
 
         test "a panel whose only encounters have no status fails: it is not an all-zero report" do
@@ -517,7 +517,7 @@ module Lakeraven
           ]
 
           bad_locations.each do |bad|
-            assert_unreadable row("AMB", Time.utc(2026, 2, 12, 12), "finished", bad), "location_ien #{bad.inspect}"
+            assert_unreadable("location_ien #{bad.inspect}") { row("AMB", Time.utc(2026, 2, 12, 12), "finished", bad) }
           end
         end
 
@@ -1131,7 +1131,7 @@ module Lakeraven
             "location_ien, planned" => row("AMB", at, "planned", "")
           }
 
-          uncounted_but_invalid.each { |label, element| assert_unreadable element, label }
+          uncounted_but_invalid.each { |label, element| assert_unreadable(label) { element } }
         end
 
         test "an invalid element fails the report wherever it sits in the answer and whichever patient it belongs to" do
@@ -1401,7 +1401,7 @@ module Lakeraven
 
         test "an element whose status is unreadable first and finished afterwards fails the report" do
           [ nil, "FINISHED", :finished ].each do |first|
-            assert_unreadable changing(status: [ first, "finished" ]), "status #{first.inspect} then finished"
+            assert_unreadable("status #{first.inspect} then finished") { changing(status: [ first, "finished" ]) }
           end
         end
 
@@ -1434,8 +1434,8 @@ module Lakeraven
         end
 
         test "an element whose period_start is unreadable first and a time afterwards fails the report" do
-          assert_unreadable changing(period_start: [ "2026-02-15", Time.utc(2026, 2, 15, 12) ]), "String then Time"
-          assert_unreadable changing(period_start: [ 3260215, nil ]), "Integer then nil"
+          assert_unreadable("String then Time") { changing(period_start: [ "2026-02-15", Time.utc(2026, 2, 15, 12) ]) }
+          assert_unreadable("Integer then nil") { changing(period_start: [ 3260215, nil ]) }
         end
 
         test "an element whose location_ien changes after the first read is placed by its first answer" do
@@ -1538,12 +1538,14 @@ module Lakeraven
         end
 
         # One element the report must refuse, added to an otherwise good answer:
-        # every summary of a facility and of a system report fails closed.
-        def assert_unreadable(element, label)
+        # every summary of a facility and of a system report fails closed. The
+        # block builds the element afresh for each report, so an element that
+        # answers differently on later reads gives every report its first answer.
+        def assert_unreadable(label)
           { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
             summary_methods.each do |summary|
               encounters = fixture_encounters
-              encounters["900003"] += [ element ]
+              encounters["900003"] += [ yield ]
               report = build_report(scope: scope, location_iens: location_iens, encounters: encounters)
 
               error = assert_raises(Reporting::EncounterReport::SourceUnavailable, "#{label} via #{scope} #{summary}") do
