@@ -16,15 +16,28 @@ module Lakeraven
       # visits" and the totals would shrink silently. An RPMS-backed reader
       # comes once rpms-rpc has a visit read that raises on a failed reply.
       #
-      # Only finished encounters are counted, and a facility report counts
-      # only its location_iens. A counted encounter with no date, or with a
-      # class outside Encounter::VALID_CLASS_CODES, is reported apart as
-      # undated or unclassified rather than counted or dropped.
+      # Every element of an answer is checked before any is kept: its status
+      # must be one of Encounter::VALID_STATUSES exactly, its period_start nil
+      # or a Date or time (Strings and numbers are never parsed), and its
+      # location_ien nil or a positive IEN. Anything else raises
+      # SourceUnavailable rather than being guessed at or dropped.
       #
-      # Output is counts only: no DFN appears in a summary, metric or CSV,
-      # and no error this class raises quotes one. An exception the reader
-      # raises propagates unchanged, so its message is the reader's, not
-      # this class's. An answer that is not a list, or an element that is
+      # Only finished encounters are counted, and a facility report counts
+      # only its location_iens. A finished encounter that a facility report
+      # cannot place because it has no location, no date, or a class outside
+      # Encounter::VALID_CLASS_CODES is reported apart as unlocated, undated
+      # or unclassified (in that order of precedence), never counted or
+      # dropped. A system report counts visits with no location normally.
+      #
+      # The unclassified guard sees only the class the reader gives. A future
+      # RPMS reader must not pass rows through Encounter.from_rpms_visit
+      # unchanged: it maps every unmapped service category to AMB, so an
+      # unknown category would be counted as ambulatory, not as unclassified.
+      #
+      # Output is counts only: no DFN appears in a summary, metric, CSV or
+      # inspect, and no error this class raises quotes one. An exception the
+      # reader raises propagates unchanged, so its message is the reader's,
+      # not this class's. An answer that is not a list, or an element that is
       # not a readable encounter, raises SourceUnavailable: a report with a
       # patient missing would show totals that look complete but are not.
       class EncounterReport
@@ -38,6 +51,8 @@ module Lakeraven
         FINISHED = "finished"
         # A DFN or location IEN given as a String: digits, no leading zero.
         IEN_STRING = /\A[1-9]\d*\z/
+        # What a reader element's period_start may be, besides nil.
+        PERIOD_START_TYPES = [ Date, DateTime, Time, ActiveSupport::TimeWithZone ].freeze
         # No demographic source is wired in yet. The breakdown is named as
         # missing rather than reported as 0 or nil, which would read as data.
         NOT_AVAILABLE = "not available"
@@ -45,11 +60,15 @@ module Lakeraven
         ACTIVE_PANEL_LABEL = "Active panel (patients with at least one encounter in the period)"
         UNDATED_LABEL = "Encounters with no date (not counted)"
         UNCLASSIFIED_LABEL = "Encounters with no recognised class (not counted)"
+        UNLOCATED_LABEL = "Encounters with no location (not counted)"
 
         # One finished, in-scope visit, reduced to what the report counts.
         # patient is the DFN string, used only to count distinct patients.
-        Visit = Data.define(:patient, :class_code, :date) do
+        # located is false only for a facility report's visit with no location.
+        Visit = Data.define(:patient, :class_code, :date, :located) do
           def classified? = Encounter::VALID_CLASS_CODES.include?(class_code)
+          def located? = located
+          def in?(period) = !date.nil? && period.cover?(date)
         end
 
         # Arguments are checked here, before any read, so a bad request never
@@ -102,8 +121,9 @@ module Lakeraven
           bands = { name: "demographic_bands", label: "Demographic bands", value: NOT_AVAILABLE, scope: @scope }
           undated = { name: "undated_encounters", label: UNDATED_LABEL, value: undated_count, scope: @scope }
           unclassified = { name: "unclassified_encounters", label: UNCLASSIFIED_LABEL, value: unclassified_count, scope: @scope }
+          unlocated = { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: unlocated_count, scope: @scope }
 
-          [ active, *volumes, bands, undated, unclassified ]
+          [ active, *volumes, bands, undated, unclassified, unlocated ]
         end
 
         def to_csv
@@ -117,8 +137,16 @@ module Lakeraven
             csv << [ *prefix, "demographic_bands", NOT_AVAILABLE, NOT_AVAILABLE ]
             csv << [ *prefix, "undated_encounters", undated_count, NOT_AVAILABLE ]
             csv << [ *prefix, "unclassified_encounters", unclassified_count, NOT_AVAILABLE ]
+            csv << [ *prefix, "unlocated_encounters", unlocated_count, NOT_AVAILABLE ]
           end
         end
+
+        # Names the report but no patient: the DFNs and visits it holds are
+        # left out, so a log line or console echo carries no identifier.
+        def inspect
+          "#<#{self.class.name} scope=#{@scope} period=#{@period.begin.iso8601}..#{@period.end.iso8601}>"
+        end
+        alias to_s inspect
 
         private
 
@@ -155,7 +183,8 @@ module Lakeraven
           {
             demographic_bands: NOT_AVAILABLE,
             undated_encounters: undated_count,
-            unclassified_encounters: unclassified_count
+            unclassified_encounters: unclassified_count,
+            unlocated_encounters: unlocated_count
           }
         end
 
@@ -172,10 +201,14 @@ module Lakeraven
           "#{date.year}-Q#{((date.month - 1) / 3) + 1}"
         end
 
-        # Visits dated inside the period. A visit is placed by its calendar
-        # date, so any time on the first or last day counts.
+        # Located visits dated inside the period. A visit is placed by its
+        # calendar date, so any time on the first or last day counts.
         def dated_visits
-          @dated_visits ||= visits.select { |visit| visit.date && @period.cover?(visit.date) }
+          @dated_visits ||= located_visits.select { |visit| visit.in?(@period) }
+        end
+
+        def located_visits
+          @located_visits ||= visits.select(&:located?)
         end
 
         def counted_visits
@@ -191,7 +224,14 @@ module Lakeraven
         # An undated visit cannot be placed in or out of the period, so it is
         # counted apart rather than dropped silently.
         def undated_count
-          visits.count { |visit| visit.date.nil? }
+          located_visits.count { |visit| visit.date.nil? }
+        end
+
+        # A facility report cannot tell whether a visit with no location was
+        # its own, so one in the period or undated is counted apart. A system
+        # report marks every visit located, so this is 0 there.
+        def unlocated_count
+          visits.count { |visit| !visit.located? && (visit.date.nil? || visit.in?(@period)) }
         end
 
         # Every distinct DFN is read once per report. Nothing is memoized
@@ -204,10 +244,11 @@ module Lakeraven
         # Every element is checked, counted or not, before any is kept.
         def read(dfn)
           encounters = list_of(@encounters_for.call(dfn))
-          raise SourceUnavailable, "encounter source answered an element that is not an encounter" unless encounters.all? { |encounter| encounter?(encounter) }
+          encounters.each { |encounter| check_element(encounter) }
 
           encounters.select { |encounter| counted?(encounter) }.map do |encounter|
-            Visit.new(patient: dfn, class_code: encounter.class_code, date: calendar_date(encounter.period_start))
+            Visit.new(patient: dfn, class_code: encounter.class_code, date: calendar_date(encounter.period_start),
+                      located: @location_iens.nil? || !encounter.location_ien.nil?)
           end
         end
 
@@ -217,14 +258,37 @@ module Lakeraven
           answer.to_ary
         end
 
-        def encounter?(encounter)
-          ENCOUNTER_FIELDS.all? { |field| encounter.respond_to?(field) }
+        # Raises unless the element answers every field with a value the
+        # report can read. The messages name the field, never the value.
+        def check_element(encounter)
+          unless ENCOUNTER_FIELDS.all? { |field| encounter.respond_to?(field) }
+            raise SourceUnavailable, "encounter source answered an element that is not an encounter"
+          end
+          raise SourceUnavailable, "encounter source answered an unreadable status" unless status?(encounter.status)
+          raise SourceUnavailable, "encounter source answered an unreadable period_start" unless period_start?(encounter.period_start)
+          raise SourceUnavailable, "encounter source answered an unreadable location_ien" unless location?(encounter.location_ien)
         end
 
-        # Finished and, for a facility report, at one of its locations. Any
-        # other status is not utilization and is left out silently.
+        def status?(value)
+          value.is_a?(String) && Encounter::VALID_STATUSES.include?(value)
+        end
+
+        def period_start?(value)
+          value.nil? || PERIOD_START_TYPES.any? { |type| value.is_a?(type) }
+        end
+
+        def location?(value)
+          value.nil? || ien?(value)
+        end
+
+        # Finished and, for a facility report, at one of its locations or at
+        # none (counted as unlocated). Any other valid status is not
+        # utilization and is left out silently.
         def counted?(encounter)
-          encounter.status == FINISHED && (@location_iens.nil? || @location_iens.include?(encounter.location_ien.to_i))
+          return false unless encounter.status == FINISHED
+          return true if @location_iens.nil? || encounter.location_ien.nil?
+
+          @location_iens.include?(encounter.location_ien.to_i)
         end
 
         # The reader supplies RPMS wall-clock times, so the calendar date is
