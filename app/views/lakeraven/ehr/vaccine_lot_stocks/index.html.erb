@@ -3,13 +3,18 @@
 <%= page_header "Vaccine lot stock",
       "The vaccine lots on file at this facility, by funding source, read from RPMS." %>
 
-<% if @unread %>
+<% if @unread && @refusal %>
+  <%= alert_box :error,
+        "Vaccine lot stock could not be read from RPMS: RPMS refused to list the lots: #{@refusal}",
+        "No lot is listed.",
+        id: "vaccine-lot-stock-unread" %>
+<% elsif @unread %>
   <%= alert_box :error,
         "Vaccine lot stock could not be read from RPMS.",
         "No lot is listed. Try again in a moment.",
         id: "vaccine-lot-stock-unread" %>
 <% elsif @lots_by_funding.empty? %>
-  <%= empty_state "RPMS has no lots on file.", id: "vaccine-lot-stock-none" %>
+  <%= empty_state "RPMS returned no lots on file. An incomplete reply from RPMS reads the same way, so check RPMS before relying on this.", id: "vaccine-lot-stock-none" %>
 <% else %>
   <% unknown_doses = @lots_by_funding.values.flatten.any? { |lot| lot.doses_unused.nil? } %>
   <div id="vaccine-lot-stock">
@@ -17,7 +22,8 @@
       <%= alert_box :notice,
             "The low stock threshold is not set, so no lot is flagged as low on stock.",
             id: "low-stock-threshold-not-set" %>
-    <% elsif unknown_doses %>
+    <% end %>
+    <% if unknown_doses %>
       <%= alert_box :notice,
             "Low stock cannot be judged for a lot whose doses unused are not read from RPMS.",
             id: "low-stock-unknown" %>
@@ -37,10 +43,19 @@
               <th scope="col">Expires</th>
               <th scope="col">Doses unused</th>
               <th scope="col">Status</th>
+              <th scope="col">Offered for administration</th>
             </tr>
           </thead>
           <tbody>
             <% lots.each do |lot| %>
+              <% reasons = []
+                 reasons << "inactive" if lot.active != true
+                 reasons << "expired" if lot.expired?(on: @today)
+                 reasons << "expiry not recorded" unless lot.expiry_known?
+                 reasons << "doses unused not read" if lot.doses_unused.nil?
+                 reasons << "no doses unused" if lot.doses_unused.is_a?(Integer) && !lot.doses_unused.positive?
+                 offerable = lot.offerable?(on: @today)
+                 reasons << "doses unused not a count" if !offerable && reasons.empty? %>
               <% state = if lot.active != true
                            "inactive"
                          elsif !lot.expiry_known?
@@ -55,15 +70,20 @@
                                            low_stock: ("true" if lot.low_stock?(@threshold) == true) }.compact) %>
               >
                 <th scope="row"><%= lot.lot_number %></th>
-                <td><%= lot.vaccine %></td>
+                <td><%= lot.vaccine.presence || "Not recorded" %></td>
                 <td data-expires="<%= lot.expiration_date.iso8601 if lot.expiry_known? %>"><%= lot.expiry_known? ? lot.expiration_date.strftime("%b %-d, %Y") : "Not recorded" %></td>
                 <td data-doses><%= lot.doses_unused.nil? ? "Not read from RPMS" : lot.doses_unused %></td>
                 <td>
-                  <%= state ? state.capitalize : "Active" %>
+                  <% status = []
+                     status << "Inactive" if lot.active != true
+                     status << "Expired" if lot.expired?(on: @today)
+                     status << "Expiry unknown" unless lot.expiry_known? %>
+                  <%= status.any? ? status.join(", ") : "Active" %>
                   <% if lot.low_stock?(@threshold) == true %>
                     <span class="block text-sm">Low stock.</span>
                   <% end %>
                 </td>
+                <td data-offered="<%= offerable %>"><%= offerable ? "Yes" : "No: #{reasons.join(', ')}" %></td>
               </tr>
             <% end %>
           </tbody>

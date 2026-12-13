@@ -8,14 +8,13 @@ module Lakeraven
     # for. A backend without the IHS Immunization package says the feature is
     # unavailable (#647).
     class VaccineLotStocksController < WebController
-      include FeatureUnavailableRendering
-
       THRESHOLD_KEY = :vaccine_lot_low_stock_threshold
       NOT_RECORDED = "not recorded"
 
       # Throttled like every credentialed route (#498).
       rate_limit only: :index
 
+      before_action :require_ihs_immunization!
       before_action :require_authentication
       before_action -> { require_capability!("immunization.lot_stock") }
 
@@ -29,6 +28,13 @@ module Lakeraven
       end
 
       private
+
+      def require_ihs_immunization!
+        return if BackendRegistry.current.provides?(:ihs_immunization)
+
+        note_audit_denial("browser access refused: backend lacks ihs_immunization")
+        render plain: "Vaccine lot stock is not available on this backend.", status: :not_found
+      end
 
       # The configured low-stock threshold when it is a non-negative Integer,
       # else nil: anything else is treated as not set.
@@ -46,6 +52,7 @@ module Lakeraven
         EligibilityGateway.list_lots.map { |lot| VaccineLot.from_gateway(lot) }
       rescue ::RpmsRpc::Error, IOError, SystemCallError => e
         Rails.logger.error("[vaccine_lot_stock] list_lots raised #{e.class}")
+        @refusal = e.message if e.is_a?(::RpmsRpc::Client::RpcRefusedError)
         nil
       end
 
