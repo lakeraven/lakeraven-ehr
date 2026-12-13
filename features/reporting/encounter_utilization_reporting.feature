@@ -1,0 +1,65 @@
+Feature: Encounter and utilization reporting
+  As a program manager
+  I need encounter volume, unique-patient counts and a few program metrics for a date range
+  So that I can review utilization without exporting to spreadsheets
+
+  # Service layer only (#335, first slice). Encounters are synthetic and are
+  # handed to the report directly; the report is read-only.
+
+  Background:
+    Given synthetic encounters for 3 patients across Q1 and Q2 with classes "AMB" and "HH":
+      | patient | class | date       |
+      | 900001  | AMB   | 2026-02-10 |
+      | 900001  | AMB   | 2026-05-03 |
+      | 900002  | AMB   | 2026-03-01 |
+      | 900002  | HH    | 2026-04-15 |
+      | 900003  | AMB   | 2026-01-20 |
+      | 900003  | HH    | 2026-06-30 |
+    And the encounter reporting period is "2026-01-01" to "2026-06-30"
+
+  Scenario: Quarterly encounter summary grouped by quarter and class
+    When I run the encounter report with "facility" scope
+    Then the quarterly encounter summary should be:
+      | quarter | class_code | encounters | unique_patients |
+      | 2026-Q1 | AMB        | 3          | 3               |
+      | 2026-Q2 | AMB        | 1          | 1               |
+      | 2026-Q2 | HH         | 2          | 2               |
+
+  Scenario: Utilization summary shows total encounters and unique patients
+    When I run the encounter report with "facility" scope
+    Then the utilization summary should show 6 total encounters
+    And the utilization summary should show 3 unique patients
+    And the utilization summary by class should be:
+      | class_code | encounters | unique_patients |
+      | AMB        | 4          | 3               |
+      | HH         | 2          | 2               |
+
+  Scenario Outline: Metrics carry their scope
+    When I run the encounter report with "<scope>" scope
+    Then the program metrics should include "active_panel" with value 3
+    And the program metrics should include encounter volume for class "AMB" with value 4
+    And the program metrics should include encounter volume for class "HH" with value 2
+    And every program metric should be labelled with scope "<scope>"
+    And the quarterly encounter summary should be labelled with scope "<scope>"
+    And the utilization summary should be labelled with scope "<scope>"
+
+    Examples:
+      | scope    |
+      | facility |
+      | system   |
+
+  Scenario: Missing breakdowns are named, not zeroed
+    When I run the encounter report with "facility" scope
+    Then the quarterly encounter summary should name demographic bands as "not available"
+    And the utilization summary should name demographic bands as "not available"
+    And the program metrics should include "demographic_bands" with text "not available"
+    And no demographic band should be reported as zero or blank
+    And the CSV export should name demographic bands as "not available"
+
+  Scenario: CSV totals match on-screen totals
+    When I run the encounter report with "facility" scope
+    And I export the utilization summary as CSV
+    Then the CSV header should be "scope,period_start,period_end,class_code,encounters,unique_patients"
+    And the CSV "TOTAL" row should match the utilization summary totals
+    And each CSV class row should match the utilization summary by class
+    And the CSV export should not contain any patient identifier
