@@ -3,35 +3,108 @@
 require "csv"
 
 # Encounter and utilization reporting (#335). The report takes its encounters
-# through the constructor (encounters_for:), so no gateway is stubbed and no
-# app class is touched. Synthetic DFNs only.
+# through the constructor (encounters_for:), which is required: there is no
+# default RPMS reader, so no gateway is stubbed and no app class is touched.
+# Synthetic DFNs only.
+
+module EncounterReportingWorld
+  # What the report reads from an encounter. A plain value, so a blank or
+  # unrecognised class reaches the report as given.
+  ReportEncounter = Struct.new(:class_code, :period_start, :status, :location_ien)
+
+  class ReadFailure < StandardError; end
+
+  SUMMARIES = %i[quarterly_summary utilization_summary program_metrics to_csv].freeze
+
+  def add_report_encounters(table)
+    @report_encounters ||= Hash.new { |hash, dfn| hash[dfn] = [] }
+    table.hashes.each do |row|
+      date = row["date"].to_s.empty? ? nil : Date.iso8601(row["date"])
+      @report_encounters[row["patient"]] << ReportEncounter.new(
+        row["class"].to_s.empty? ? nil : row["class"],
+        (Time.utc(date.year, date.month, date.day, 12) if date),
+        row.fetch("status"),
+        Integer(row.fetch("location"))
+      )
+    end
+  end
+
+  def encounter_report_csv_row(class_code)
+    row = CSV.parse(@encounter_report.to_csv, headers: true).find { |candidate| candidate["class_code"] == class_code }
+    refute_nil row, "no #{class_code} row in the CSV"
+    row
+  end
+end
+World(EncounterReportingWorld)
 
 Given("synthetic encounters for {int} patients across Q1 and Q2 with classes {string} and {string}:") do |count, first_class, second_class, table|
-  @report_encounters = Hash.new { |hash, dfn| hash[dfn] = [] }
-  table.hashes.each do |row|
-    date = Date.iso8601(row["date"])
-    @report_encounters[row["patient"]] << Lakeraven::EHR::Encounter.new(
-      class_code: row["class"], period_start: Time.utc(date.year, date.month, date.day, 12), status: "finished"
-    )
-  end
+  add_report_encounters(table)
   @report_patient_dfns = @report_encounters.keys.map { |dfn| Integer(dfn) }
 
   assert_equal count, @report_patient_dfns.size
   assert_equal [ first_class, second_class ].sort, table.hashes.map { |row| row["class"] }.uniq.sort
+  assert_equal [ "finished" ], table.hashes.map { |row| row["status"] }.uniq
+end
+
+Given("these further synthetic encounters:") do |table|
+  add_report_encounters(table)
+  assert_equal @report_patient_dfns.map(&:to_s).sort, @report_encounters.keys.sort
 end
 
 Given("the encounter reporting period is {string} to {string}") do |first_day, last_day|
   @report_period = Date.iso8601(first_day)..Date.iso8601(last_day)
 end
 
+Given("the reporting facility locations are {string}") do |iens|
+  @report_location_iens = iens.split(",").map { |ien| Integer(ien.strip) }
+end
+
+Given("the encounter read fails for patient {string}") do |dfn|
+  @report_failing_dfn = dfn
+end
+
+# A facility report is given its locations; a system report must not be.
 When("I run the encounter report with {string} scope") do |scope|
   encounters = @report_encounters
-  @encounter_report = Lakeraven::EHR::Reporting::EncounterReport.new(
-    patient_dfns: @report_patient_dfns,
-    period: @report_period,
-    scope: scope.to_sym,
-    encounters_for: ->(dfn) { encounters.fetch(dfn.to_s, []) }
-  )
+  failing = @report_failing_dfn
+  reader = lambda do |dfn|
+    raise EncounterReportingWorld::ReadFailure, "encounter source down" if dfn.to_s == failing
+
+    encounters.fetch(dfn.to_s, [])
+  end
+  options = { patient_dfns: @report_patient_dfns, period: @report_period, scope: scope.to_sym, encounters_for: reader }
+  options[:location_iens] = @report_location_iens if scope == "facility"
+  @encounter_report = Lakeraven::EHR::Reporting::EncounterReport.new(**options)
+end
+
+Then("every encounter summary should fail with the read failure") do
+  @encounter_report_answers = []
+  EncounterReportingWorld::SUMMARIES.each do |summary|
+    error = assert_raises(EncounterReportingWorld::ReadFailure, "#{summary} must fail") do
+      @encounter_report_answers << @encounter_report.public_send(summary)
+    end
+    assert_equal "encounter source down", error.message
+    @report_patient_dfns.each { |dfn| refute_includes error.message, dfn.to_s }
+  end
+end
+
+Then("no encounter totals should be shown") do
+  assert_empty @encounter_report_answers
+end
+
+Then("the report should show {int} undated encounters and {int} unclassified encounters") do |undated, unclassified|
+  [ @encounter_report.utilization_summary, @encounter_report.quarterly_summary ].each do |summary|
+    assert_equal undated, summary[:undated_encounters]
+    assert_equal unclassified, summary[:unclassified_encounters]
+  end
+end
+
+Then("the CSV export should show {int} undated encounters and {int} unclassified encounters") do |undated, unclassified|
+  { "undated_encounters" => undated, "unclassified_encounters" => unclassified }.each do |class_code, count|
+    row = encounter_report_csv_row(class_code)
+    assert_equal count, Integer(row["encounters"])
+    assert_equal "not available", row["unique_patients"]
+  end
 end
 
 When("I export the utilization summary as CSV") do
@@ -146,7 +219,7 @@ end
 Then("each CSV class row should match the utilization summary by class") do
   by_class = @encounter_report.utilization_summary[:by_class]
   rows = CSV.parse(@encounter_report_csv, headers: true)
-  class_rows = rows.reject { |row| %w[TOTAL demographic_bands].include?(row["class_code"]) }
+  class_rows = rows.reject { |row| %w[TOTAL demographic_bands undated_encounters unclassified_encounters].include?(row["class_code"]) }
 
   assert_equal by_class.keys.sort, class_rows.map { |row| row["class_code"] }
   class_rows.each do |row|

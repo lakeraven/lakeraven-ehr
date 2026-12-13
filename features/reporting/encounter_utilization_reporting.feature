@@ -4,18 +4,21 @@ Feature: Encounter and utilization reporting
   So that I can review utilization without exporting to spreadsheets
 
   # Service layer only (#335, first slice). Encounters are synthetic and are
-  # handed to the report directly; the report is read-only.
+  # handed to the report directly; the report is read-only and has no default
+  # RPMS reader. Only finished encounters with a recognised class are counted;
+  # a facility report counts only its own locations.
 
   Background:
     Given synthetic encounters for 3 patients across Q1 and Q2 with classes "AMB" and "HH":
-      | patient | class | date       |
-      | 900001  | AMB   | 2026-02-10 |
-      | 900001  | AMB   | 2026-05-03 |
-      | 900002  | AMB   | 2026-03-01 |
-      | 900002  | HH    | 2026-04-15 |
-      | 900003  | AMB   | 2026-01-20 |
-      | 900003  | HH    | 2026-06-30 |
+      | patient | class | date       | status   | location |
+      | 900001  | AMB   | 2026-02-10 | finished | 4001     |
+      | 900001  | AMB   | 2026-05-03 | finished | 4001     |
+      | 900002  | AMB   | 2026-03-01 | finished | 4001     |
+      | 900002  | HH    | 2026-04-15 | finished | 4001     |
+      | 900003  | AMB   | 2026-01-20 | finished | 4001     |
+      | 900003  | HH    | 2026-06-30 | finished | 4001     |
     And the encounter reporting period is "2026-01-01" to "2026-06-30"
+    And the reporting facility locations are "4001"
 
   Scenario: Quarterly encounter summary grouped by quarter and class
     When I run the encounter report with "facility" scope
@@ -55,6 +58,47 @@ Feature: Encounter and utilization reporting
     And the program metrics should include "demographic_bands" with text "not available"
     And no demographic band should be reported as zero or blank
     And the CSV export should name demographic bands as "not available"
+
+  Scenario: Encounters that are not utilization are left out of the counts
+    Given these further synthetic encounters:
+      | patient | class | date       | status    | location |
+      | 900001  | AMB   | 2026-02-11 | cancelled | 4001     |
+      | 900002  | AMB   | 2026-03-02 | planned   | 4001     |
+      | 900003  | AMB   | 2026-01-21 | finished  | 4002     |
+      | 900001  | amb   | 2026-02-12 | finished  | 4001     |
+      | 900002  |       | 2026-04-16 | finished  | 4001     |
+      | 900003  | HH    |            | finished  | 4001     |
+    When I run the encounter report with "facility" scope
+    Then the utilization summary should show 6 total encounters
+    And the utilization summary should show 3 unique patients
+    And the utilization summary by class should be:
+      | class_code | encounters | unique_patients |
+      | AMB        | 4          | 3               |
+      | HH         | 2          | 2               |
+    And the quarterly encounter summary should be:
+      | quarter | class_code | encounters | unique_patients |
+      | 2026-Q1 | AMB        | 3          | 3               |
+      | 2026-Q2 | AMB        | 1          | 1               |
+      | 2026-Q2 | HH         | 2          | 2               |
+    And the report should show 1 undated encounters and 2 unclassified encounters
+    And the program metrics should include "undated_encounters" with value 1
+    And the program metrics should include "unclassified_encounters" with value 2
+    And the CSV export should show 1 undated encounters and 2 unclassified encounters
+
+  Scenario: A system report counts every location
+    Given these further synthetic encounters:
+      | patient | class | date       | status   | location |
+      | 900003  | AMB   | 2026-01-21 | finished | 4002     |
+    When I run the encounter report with "system" scope
+    Then the utilization summary should show 7 total encounters
+    And the utilization summary should show 3 unique patients
+    And the utilization summary should be labelled with scope "system"
+
+  Scenario: A failed encounter read fails the report
+    Given the encounter read fails for patient "900002"
+    When I run the encounter report with "facility" scope
+    Then every encounter summary should fail with the read failure
+    And no encounter totals should be shown
 
   Scenario: CSV totals match on-screen totals
     When I run the encounter report with "facility" scope
