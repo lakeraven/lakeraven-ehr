@@ -120,6 +120,12 @@ test "list_lots lists every lot in the same shape" do
   assert_equal %w[VFC NON-VFC], EligibilityGateway.list_lots(via: LotSource).map { |l| l[:funding_source] }
 end
 
+# #1335: the lot stock screen names each lot's vaccine, which the gem reads
+# (the vaccine's NAME) and list_lots dropped.
+test "list_lots carries each lot's vaccine name" do
+  assert_equal %w[MMR MMR], EligibilityGateway.list_lots(via: LotSource).map { |l| l[:vaccine] }
+end
+
 test "list_lots raises when RPMS gives no answer, rather than reading as no lots" do
   assert_raises(RpmsRpc::Client::RpcError) { EligibilityGateway.list_lots(via: NoAnswer) }
 end
