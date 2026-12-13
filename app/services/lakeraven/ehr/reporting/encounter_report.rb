@@ -33,9 +33,20 @@ module Lakeraven
       # RPMS reader must not pass rows through Encounter.from_rpms_visit
       # unchanged: it maps every unmapped service category to AMB, so an
       # unknown category would be counted as ambulatory, not as unclassified.
+      # Likewise, a reader that builds Lakeraven::EHR::Encounter models must
+      # hand the model real Times and Integer IENs, never raw FileMan
+      # strings: the model casts period_start and location_ien before this
+      # class sees them, so a raw string can become a far-future time or nil
+      # and pass the checks below as a plausible value.
       #
-      # Output is counts only: no DFN appears in a summary, metric, CSV or
-      # inspect, and no error this class raises quotes one. An exception the
+      # Each element's four fields are read exactly once, into a snapshot
+      # that is checked and then counted, so an element that answers
+      # differently on a later read is judged by its first answer.
+      #
+      # Output is counts only: no DFN appears in a summary, metric, CSV,
+      # inspect, as_json, to_json or to_yaml, and no error this class raises
+      # quotes one. The caller's DFN Strings are copied, so changing one after
+      # construction changes nothing here, and the reader gets frozen copies. An exception the
       # reader raises propagates unchanged, so its message is the reader's,
       # not this class's. An answer that is not a list, or an element that is
       # not a readable encounter, raises SourceUnavailable: a report with a
@@ -71,6 +82,9 @@ module Lakeraven
           def in?(period) = !date.nil? && period.cover?(date)
         end
 
+        # A reader element's fields as answered by their one read.
+        Snapshot = Data.define(*ENCOUNTER_FIELDS)
+
         # Arguments are checked here, before any read, so a bad request never
         # touches the source. Messages never quote the value refused.
         def initialize(patient_dfns:, period:, scope:, encounters_for:, location_iens: nil)
@@ -83,8 +97,9 @@ module Lakeraven
           raise ArgumentError, "encounters_for must respond to call" unless encounters_for.respond_to?(:call)
 
           @location_iens = scope_locations(scope, location_iens)
-          # An Integer DFN and its String are the same patient.
-          @patient_dfns = patient_dfns.map(&:to_s).uniq.freeze
+          # An Integer DFN and its String are the same patient. Each is a
+          # frozen copy, so neither the caller nor the reader can change it.
+          @patient_dfns = patient_dfns.map { |dfn| dfn.to_s.dup.freeze }.uniq.freeze
           @period = period
           @scope = scope.to_s
           @encounters_for = encounters_for
@@ -147,6 +162,22 @@ module Lakeraven
           "#<#{self.class.name} scope=#{@scope} period=#{@period.begin.iso8601}..#{@period.end.iso8601}>"
         end
         alias to_s inspect
+
+        # Serialised, the report is only its scope and period, so a report
+        # handed to a logger, job argument or JSON response carries no DFN or
+        # visit. Options are accepted and ignored.
+        def as_json(*)
+          { "scope" => @scope, "period_start" => @period.begin.iso8601, "period_end" => @period.end.iso8601 }
+        end
+
+        def to_json(*args)
+          as_json.to_json(*args)
+        end
+
+        # Psych calls this for to_yaml, in place of dumping every ivar.
+        def encode_with(coder)
+          as_json.each { |key, value| coder[key] = value }
+        end
 
         private
 
@@ -241,9 +272,10 @@ module Lakeraven
           @visits ||= @patient_dfns.flat_map { |dfn| read(dfn) }.freeze
         end
 
-        # Every element is checked, counted or not, before any is kept.
+        # Every element is read once and checked, counted or not, before any
+        # is kept.
         def read(dfn)
-          encounters = list_of(@encounters_for.call(dfn))
+          encounters = list_of(@encounters_for.call(dfn)).map { |element| snapshot(element) }
           encounters.each { |encounter| check_element(encounter) }
 
           encounters.select { |encounter| counted?(encounter) }.map do |encounter|
@@ -255,15 +287,24 @@ module Lakeraven
         def list_of(answer)
           raise SourceUnavailable, "encounter source did not answer with a list" unless RpmsReadFailure.list?(answer)
 
-          answer.to_ary
+          list = answer.to_ary
+          raise SourceUnavailable, "encounter source did not answer with a list" unless list.is_a?(Array)
+
+          list
         end
 
-        # Raises unless the element answers every field with a value the
-        # report can read. The messages name the field, never the value.
-        def check_element(encounter)
-          unless ENCOUNTER_FIELDS.all? { |field| encounter.respond_to?(field) }
+        # Reads each field of the element exactly once.
+        def snapshot(element)
+          unless ENCOUNTER_FIELDS.all? { |field| element.respond_to?(field) }
             raise SourceUnavailable, "encounter source answered an element that is not an encounter"
           end
+
+          Snapshot.new(**ENCOUNTER_FIELDS.to_h { |field| [ field, element.public_send(field) ] })
+        end
+
+        # Raises unless the snapshot holds a value the report can read in
+        # every field. The messages name the field, never the value.
+        def check_element(encounter)
           raise SourceUnavailable, "encounter source answered an unreadable status" unless status?(encounter.status)
           raise SourceUnavailable, "encounter source answered an unreadable period_start" unless period_start?(encounter.period_start)
           raise SourceUnavailable, "encounter source answered an unreadable location_ien" unless location?(encounter.location_ien)
