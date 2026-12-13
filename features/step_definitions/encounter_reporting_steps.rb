@@ -24,7 +24,7 @@ module EncounterReportingWorld
         row["class"].to_s.empty? ? nil : row["class"],
         (Time.utc(date.year, date.month, date.day, 12) if date),
         row.fetch("status"),
-        Integer(row.fetch("location"))
+        (Integer(row.fetch("location")) unless row.fetch("location").empty?)
       )
     end
   end
@@ -88,6 +88,16 @@ Then("every encounter summary should fail with the read failure") do
   end
 end
 
+Then("every encounter summary should fail because the encounter source is unreadable") do
+  @encounter_report_answers = []
+  EncounterReportingWorld::SUMMARIES.each do |summary|
+    error = assert_raises(Lakeraven::EHR::Reporting::EncounterReport::SourceUnavailable, "#{summary} must fail") do
+      @encounter_report_answers << @encounter_report.public_send(summary)
+    end
+    @report_patient_dfns.each { |dfn| refute_includes error.message, dfn.to_s }
+  end
+end
+
 Then("no encounter totals should be shown") do
   assert_empty @encounter_report_answers
 end
@@ -96,6 +106,24 @@ Then("the report should show {int} undated encounters and {int} unclassified enc
   [ @encounter_report.utilization_summary, @encounter_report.quarterly_summary ].each do |summary|
     assert_equal undated, summary[:undated_encounters]
     assert_equal unclassified, summary[:unclassified_encounters]
+  end
+end
+
+Then("the report should show {int} unlocated encounters") do |unlocated|
+  [ @encounter_report.utilization_summary, @encounter_report.quarterly_summary ].each do |summary|
+    assert_equal unlocated, summary[:unlocated_encounters]
+  end
+end
+
+Then("the last CSV row should show {int} unlocated encounters") do |unlocated|
+  last = CSV.parse(@encounter_report.to_csv).last
+  assert_equal [ "unlocated_encounters", unlocated.to_s, "not available" ], last.last(3)
+  assert_equal "unclassified_encounters", CSV.parse(@encounter_report.to_csv)[-2][3]
+end
+
+Then("the encounter report should not show any patient identifier when inspected") do
+  [ @encounter_report.inspect, @encounter_report.to_s ].each do |text|
+    @report_patient_dfns.each { |dfn| refute_includes text, dfn.to_s }
   end
 end
 
@@ -219,7 +247,7 @@ end
 Then("each CSV class row should match the utilization summary by class") do
   by_class = @encounter_report.utilization_summary[:by_class]
   rows = CSV.parse(@encounter_report_csv, headers: true)
-  class_rows = rows.reject { |row| %w[TOTAL demographic_bands undated_encounters unclassified_encounters].include?(row["class_code"]) }
+  class_rows = rows.reject { |row| %w[TOTAL demographic_bands undated_encounters unclassified_encounters unlocated_encounters].include?(row["class_code"]) }
 
   assert_equal by_class.keys.sort, class_rows.map { |row| row["class_code"] }
   class_rows.each do |row|

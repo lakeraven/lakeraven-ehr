@@ -169,7 +169,8 @@ module Lakeraven
               ],
               demographic_bands: NOT_AVAILABLE,
               undated_encounters: 0,
-              unclassified_encounters: 0
+              unclassified_encounters: 0,
+              unlocated_encounters: 0
             },
             summary
           )
@@ -233,7 +234,8 @@ module Lakeraven
               },
               demographic_bands: NOT_AVAILABLE,
               undated_encounters: 0,
-              unclassified_encounters: 0
+              unclassified_encounters: 0,
+              unlocated_encounters: 0
             },
             summary
           )
@@ -255,7 +257,8 @@ module Lakeraven
               },
               demographic_bands: NOT_AVAILABLE,
               undated_encounters: 0,
-              unclassified_encounters: 0
+              unclassified_encounters: 0,
+              unlocated_encounters: 0
             },
             summary
           )
@@ -289,21 +292,38 @@ module Lakeraven
           assert_equal 2, summary[:unique_patients]
         end
 
-        test "period_start may be a Date, a Time or a DateTime" do
+        test "period_start may be a Date, a Time, a DateTime or an ActiveSupport::TimeWithZone" do
+          # 03:00 UTC on 1 April is 31 March on the Anchorage wall clock: Q1.
+          zoned = Time.utc(2026, 4, 1, 3, 0).in_time_zone("America/Anchorage")
+          assert_instance_of ActiveSupport::TimeWithZone, zoned
           encounters = {
             "900001" => [
               row("AMB", Date.new(2026, 2, 10)),
               row("AMB", Time.utc(2026, 2, 11, 9, 30)),
-              row("AMB", DateTime.new(2026, 5, 3, 14, 0, 0))
+              row("AMB", DateTime.new(2026, 5, 3, 14, 0, 0)),
+              row("AMB", zoned)
             ]
           }
-          report = build_report(patient_dfns: [ 900001 ], encounters: encounters)
 
-          assert_equal 3, report.utilization_summary[:total_encounters]
-          assert_equal(
-            [ [ "2026-Q1", 2 ], [ "2026-Q2", 1 ] ],
-            report.quarterly_summary[:rows].map { |row| [ row[:quarter], row[:encounters] ] }
-          )
+          [ :facility, :system ].each do |scope|
+            report = build_report(patient_dfns: [ 900001 ], scope: scope, encounters: encounters)
+
+            assert_equal 4, report.utilization_summary[:total_encounters]
+            assert_equal(
+              [ [ "2026-Q1", 3 ], [ "2026-Q2", 1 ] ],
+              report.quarterly_summary[:rows].map { |row| [ row[:quarter], row[:encounters] ] }
+            )
+            assert_equal 0, report.utilization_summary[:undated_encounters]
+          end
+        end
+
+        test "a period_start that is not nil, a Date or a time fails the report: Strings and numbers are never parsed" do
+          bad_dates = [
+            "3260210", "04/03/2026", "2026-02-10", "2026-02-10T12:00:00Z", "", "not a date",
+            3260210, 20260210, 0, 3260210.12, 1.0, :today, [ 2026, 2, 10 ], true
+          ]
+
+          bad_dates.each { |bad| assert_unreadable row("AMB", bad), "period_start #{bad.inspect}" }
         end
 
         test "the reader supplies RPMS wall-clock times: a visit is placed by the date its value shows, not its UTC date" do
@@ -329,20 +349,46 @@ module Lakeraven
 
         # -- only finished encounters are utilization ----------------------------
 
-        test "only finished encounters are counted; any other status is left out of every count" do
+        test "only finished encounters are counted; any other valid status is left out of every count" do
+          not_finished = Encounter::VALID_STATUSES - [ "finished" ]
+          assert_equal %w[arrived cancelled entered-in-error in-progress onleave planned triaged unknown], not_finished.sort
           encounters = fixture_encounters
-          not_finished = [ "cancelled", "planned", "arrived", "triaged", "in-progress", "onleave", "entered-in-error",
-                           "unknown", nil, "", "Finished", "FINISHED", "finished ", :finished ]
           encounters["900001"] += not_finished.map { |status| row("AMB", Time.utc(2026, 2, 12, 12), status) }
-          # Not finished and undated, and not finished and unclassified: neither is reported apart.
-          encounters["900002"] += [ row("AMB", nil, "cancelled"), row(nil, Time.utc(2026, 2, 12, 12), "planned") ]
-          report = build_report(encounters: encounters)
+          # Not finished and undated, unclassified or with no location: none is reported apart.
+          encounters["900002"] += [
+            row("AMB", nil, "cancelled"),
+            row(nil, Time.utc(2026, 2, 12, 12), "planned"),
+            row("AMB", Time.utc(2026, 2, 12, 12), "arrived", nil),
+            row(nil, nil, "entered-in-error", nil)
+          ]
 
-          assert_fixture_counts report
-          assert_equal 0, report.utilization_summary[:undated_encounters]
-          assert_equal 0, report.utilization_summary[:unclassified_encounters]
-          assert_equal 0, report.quarterly_summary[:undated_encounters]
-          assert_equal 0, report.quarterly_summary[:unclassified_encounters]
+          [ :facility, :system ].each do |scope|
+            report = build_report(scope: scope, encounters: encounters)
+
+            assert_fixture_counts report
+            [ report.utilization_summary, report.quarterly_summary ].each do |summary|
+              assert_equal 0, summary[:undated_encounters]
+              assert_equal 0, summary[:unclassified_encounters]
+              assert_equal 0, summary[:unlocated_encounters]
+            end
+          end
+        end
+
+        test "a status that is not exactly a valid encounter status fails the report: it is never read as not finished" do
+          bad_statuses = [ nil, "", :finished, "FINISHED", "Finished", "Finished ", "finished ", " finished", "done", 1, true ]
+
+          bad_statuses.each { |bad| assert_unreadable row("AMB", Time.utc(2026, 2, 12, 12), bad), "status #{bad.inspect}" }
+        end
+
+        test "a panel whose only encounters have no status fails: it is not an all-zero report" do
+          encounters = DFNS.to_h { |dfn| [ dfn.to_s, [ row("AMB", Time.utc(2026, 2, 12, 12), nil) ] ] }
+
+          { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
+            summary_methods.each do |summary|
+              report = build_report(scope: scope, location_iens: location_iens, encounters: encounters)
+              assert_raises(Reporting::EncounterReport::SourceUnavailable, "#{scope} #{summary}") { report.public_send(summary) }
+            end
+          end
         end
 
         test "a patient with no finished encounter is not a unique patient or in the active panel" do
@@ -429,6 +475,7 @@ module Lakeraven
           facility = build_report(encounters: encounters).utilization_summary
           assert_equal 0, facility[:undated_encounters]
           assert_equal 0, facility[:unclassified_encounters]
+          assert_equal 0, facility[:unlocated_encounters]
 
           system = build_report(scope: :system, encounters: encounters).utilization_summary
           assert_equal 1, system[:undated_encounters]
@@ -445,7 +492,7 @@ module Lakeraven
                             .utilization_summary[:total_encounters]
         end
 
-        test "a visit's location_ien is compared as an Integer; a visit with no location is in no facility" do
+        test "a visit's location_ien is compared as an Integer; a facility report counts a visit with no location as unlocated" do
           encounters = {
             "900001" => [
               row("AMB", Time.utc(2026, 2, 10, 12), "finished", LOCATION.to_s),
@@ -456,9 +503,126 @@ module Lakeraven
 
           facility = build_report(patient_dfns: [ 900001 ], encounters: encounters)
           assert_equal 1, facility.utilization_summary[:total_encounters]
+          assert_equal 1, facility.utilization_summary[:unlocated_encounters]
 
           system = build_report(patient_dfns: [ 900001 ], scope: :system, encounters: encounters)
           assert_equal 3, system.utilization_summary[:total_encounters]
+          assert_equal 0, system.utilization_summary[:unlocated_encounters]
+        end
+
+        test "a location_ien that is not nil, a positive Integer or a String of digits fails the report" do
+          bad_locations = [
+            "4001abc", 4001.9, 4001.0, 0, -1, "", " 4001", "4001 ", "04001", "0", "-1", "4001.0", "4001\n",
+            :"4001", [ 4001 ], true
+          ]
+
+          bad_locations.each do |bad|
+            assert_unreadable row("AMB", Time.utc(2026, 2, 12, 12), "finished", bad), "location_ien #{bad.inspect}"
+          end
+        end
+
+        # -- finished visits with no location ------------------------------------
+
+        test "a facility report counts a finished visit with no location as unlocated and nowhere else" do
+          encounters = fixture_encounters
+          encounters["900001"] += [
+            row("AMB", Time.utc(2026, 2, 12, 12), "finished", nil),
+            row("HH", nil, "finished", nil),
+            row(nil, Time.utc(2026, 2, 13, 12), "finished", nil),
+            row(nil, nil, "finished", nil)
+          ]
+          report = build_report(encounters: encounters)
+
+          assert_fixture_counts report
+          [ report.utilization_summary, report.quarterly_summary ].each do |summary|
+            assert_equal 4, summary[:unlocated_encounters]
+            assert_kind_of Integer, summary[:unlocated_encounters]
+            assert_equal 0, summary[:undated_encounters]
+            assert_equal 0, summary[:unclassified_encounters]
+          end
+          assert_includes report.program_metrics, { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: 4, scope: "facility" }
+          assert_equal 0, metric(report, "undated_encounters")[:value]
+          assert_equal 0, metric(report, "unclassified_encounters")[:value]
+          assert_equal [ "facility", "2026-01-01", "2026-06-30", "unlocated_encounters", "4", NOT_AVAILABLE ],
+                       CSV.parse(report.to_csv).last
+          assert_equal "0", csv_row(report, "undated_encounters")[4]
+          assert_equal "0", csv_row(report, "unclassified_encounters")[4]
+        end
+
+        test "a system report counts visits with no location normally and reports none as unlocated" do
+          encounters = fixture_encounters
+          encounters["900001"] += [
+            row("AMB", Time.utc(2026, 2, 12, 12), "finished", nil),
+            row("HH", nil, "finished", nil),
+            row(nil, Time.utc(2026, 2, 13, 12), "finished", nil),
+            row(nil, nil, "finished", nil)
+          ]
+          report = build_report(scope: :system, encounters: encounters)
+          summary = report.utilization_summary
+
+          assert_equal 7, summary[:total_encounters]
+          assert_equal 3, summary[:unique_patients]
+          assert_equal({ encounters: 5, unique_patients: 3 }, summary[:by_class]["AMB"])
+          assert_equal 2, summary[:undated_encounters]
+          assert_equal 1, summary[:unclassified_encounters]
+          assert_equal 0, summary[:unlocated_encounters]
+          assert_equal 0, report.quarterly_summary[:unlocated_encounters]
+          assert_includes report.program_metrics, { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: 0, scope: "system" }
+          assert_equal [ "system", "2026-01-01", "2026-06-30", "unlocated_encounters", "0", NOT_AVAILABLE ],
+                       CSV.parse(report.to_csv).last
+        end
+
+        test "an unlocated visit dated outside the period, or not finished, is not reported by a facility report" do
+          encounters = fixture_encounters
+          encounters["900001"] += [
+            row("AMB", Time.utc(2025, 12, 31, 12), "finished", nil),
+            row("AMB", Time.utc(2026, 7, 1, 12), "finished", nil),
+            row("AMB", Time.utc(2026, 2, 12, 12), "cancelled", nil),
+            row("AMB", nil, "planned", nil),
+            row("AMB", Time.utc(2026, 6, 30, 23, 59), "finished", nil)
+          ]
+          report = build_report(encounters: encounters)
+
+          assert_fixture_counts report
+          assert_equal 1, report.utilization_summary[:unlocated_encounters]
+          assert_equal 1, report.quarterly_summary[:unlocated_encounters]
+          assert_equal 0, report.utilization_summary[:undated_encounters]
+        end
+
+        test "a patient whose only finished visits have no location is not a facility unique patient" do
+          encounters = fixture_encounters
+          encounters["900003"] = encounters["900003"].map { |encounter| relocate(encounter, nil) }
+          report = build_report(encounters: encounters)
+
+          assert_equal 4, report.utilization_summary[:total_encounters]
+          assert_equal 2, report.utilization_summary[:unique_patients]
+          assert_equal 2, report.utilization_summary[:unlocated_encounters]
+          assert_equal 2, metric(report, "active_panel")[:value]
+          assert_equal %w[facility 2026-01-01 2026-06-30 TOTAL 4 2], csv_row(report, "TOTAL")
+
+          system = build_report(scope: :system, encounters: encounters)
+          assert_fixture_counts system
+          assert_equal 0, system.utilization_summary[:unlocated_encounters]
+        end
+
+        test "a located visit that is undated and unclassified is counted as undated only" do
+          encounters = fixture_encounters
+          encounters["900002"] += [ row(nil, nil), row("amb", nil) ]
+
+          [ :facility, :system ].each do |scope|
+            report = build_report(scope: scope, encounters: encounters)
+
+            assert_fixture_counts report
+            [ report.utilization_summary, report.quarterly_summary ].each do |summary|
+              assert_equal 2, summary[:undated_encounters]
+              assert_equal 0, summary[:unclassified_encounters]
+              assert_equal 0, summary[:unlocated_encounters]
+            end
+            assert_equal 2, metric(report, "undated_encounters")[:value]
+            assert_equal 0, metric(report, "unclassified_encounters")[:value]
+            assert_equal "2", csv_row(report, "undated_encounters")[4]
+            assert_equal "0", csv_row(report, "unclassified_encounters")[4]
+          end
         end
 
         # -- encounters with no recognised class ---------------------------------
@@ -475,7 +639,7 @@ module Lakeraven
           assert_kind_of Integer, report.utilization_summary[:unclassified_encounters]
           assert_equal 0, report.utilization_summary[:undated_encounters]
           assert_equal %w[AMB HH], report.program_metrics.filter_map { |candidate| candidate[:class_code] }.sort
-          assert_equal %w[AMB HH TOTAL demographic_bands undated_encounters unclassified_encounters],
+          assert_equal %w[AMB HH TOTAL demographic_bands undated_encounters unclassified_encounters unlocated_encounters],
                        CSV.parse(report.to_csv, headers: true).map { |line| line["class_code"] }
         end
 
@@ -572,12 +736,14 @@ module Lakeraven
           assert_equal({}, utilization[:by_class])
           assert_equal 0, utilization[:undated_encounters]
           assert_equal 0, utilization[:unclassified_encounters]
+          assert_equal 0, utilization[:unlocated_encounters]
           assert_equal NOT_AVAILABLE, utilization[:demographic_bands]
 
           quarterly = report.quarterly_summary
           assert_equal [], quarterly[:rows]
           assert_equal 0, quarterly[:undated_encounters]
           assert_equal 0, quarterly[:unclassified_encounters]
+          assert_equal 0, quarterly[:unlocated_encounters]
           assert_equal NOT_AVAILABLE, quarterly[:demographic_bands]
 
           assert_empty @reader_calls
@@ -594,11 +760,27 @@ module Lakeraven
 
         # -- program metrics -----------------------------------------------------
 
+        test "program metrics report a facility's unlocated encounters, matching the summary" do
+          encounters = fixture_encounters
+          encounters["900001"] += [ row("AMB", Time.utc(2026, 2, 12, 12), "finished", nil), undated("AMB") ]
+          encounters["900003"] += [ row("HH", nil, "finished", nil), row("amb", Time.utc(2026, 4, 12, 12)) ]
+          report = build_report(scope: :facility, encounters: encounters)
+          metrics = report.program_metrics
+
+          assert_equal 7, metrics.size
+          assert_includes metrics, { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: 2, scope: "facility" }
+          assert_includes metrics, { name: "undated_encounters", label: UNDATED_LABEL, value: 1, scope: "facility" }
+          assert_includes metrics, { name: "unclassified_encounters", label: UNCLASSIFIED_LABEL, value: 1, scope: "facility" }
+          assert_equal 3, metric(report, "active_panel")[:value]
+          assert_equal report.utilization_summary[:unlocated_encounters], metric(report, "unlocated_encounters")[:value]
+          assert_equal report.quarterly_summary[:unlocated_encounters], Integer(csv_row(report, "unlocated_encounters")[4])
+        end
+
         test "program metrics are the active panel, volume per class, the named missing breakdown and the uncounted" do
           metrics = build_report(scope: :facility).program_metrics
 
           assert_kind_of Array, metrics
-          assert_equal 6, metrics.size
+          assert_equal 7, metrics.size
           assert_includes metrics, {
             name: "active_panel",
             label: "Active panel (patients with at least one encounter in the period)",
@@ -620,6 +802,9 @@ module Lakeraven
           assert_includes metrics, {
             name: "unclassified_encounters", label: UNCLASSIFIED_LABEL, value: 0, scope: "facility"
           }
+          assert_includes metrics, {
+            name: "unlocated_encounters", label: "Encounters with no location (not counted)", value: 0, scope: "facility"
+          }
         end
 
         test "program metrics report how many encounters were undated or unclassified" do
@@ -630,7 +815,8 @@ module Lakeraven
           report = build_report(scope: :system, encounters: encounters)
           metrics = report.program_metrics
 
-          assert_equal 6, metrics.size
+          assert_equal 7, metrics.size
+          assert_includes metrics, { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: 0, scope: "system" }
           assert_includes metrics, { name: "undated_encounters", label: UNDATED_LABEL, value: 2, scope: "system" }
           assert_includes metrics, { name: "unclassified_encounters", label: UNCLASSIFIED_LABEL, value: 3, scope: "system" }
           assert_equal 3, metric(report, "active_panel")[:value]
@@ -663,7 +849,8 @@ module Lakeraven
               },
               { name: "demographic_bands", label: "Demographic bands", value: NOT_AVAILABLE, scope: "system" },
               { name: "unclassified_encounters", label: UNCLASSIFIED_LABEL, value: 0, scope: "system" },
-              { name: "undated_encounters", label: UNDATED_LABEL, value: 0, scope: "system" }
+              { name: "undated_encounters", label: UNDATED_LABEL, value: 0, scope: "system" },
+              { name: "unlocated_encounters", label: UNLOCATED_LABEL, value: 0, scope: "system" }
             ],
             metrics.sort_by { |metric| metric[:name] }
           )
@@ -684,7 +871,8 @@ module Lakeraven
               %w[facility 2026-01-01 2026-06-30 TOTAL 6 3],
               [ "facility", "2026-01-01", "2026-06-30", "demographic_bands", NOT_AVAILABLE, NOT_AVAILABLE ],
               [ "facility", "2026-01-01", "2026-06-30", "undated_encounters", "0", NOT_AVAILABLE ],
-              [ "facility", "2026-01-01", "2026-06-30", "unclassified_encounters", "0", NOT_AVAILABLE ]
+              [ "facility", "2026-01-01", "2026-06-30", "unclassified_encounters", "0", NOT_AVAILABLE ],
+              [ "facility", "2026-01-01", "2026-06-30", "unlocated_encounters", "0", NOT_AVAILABLE ]
             ],
             CSV.parse(csv)
           )
@@ -704,7 +892,8 @@ module Lakeraven
               %w[system 2026-01-01 2026-06-30 TOTAL 6 3],
               [ "system", "2026-01-01", "2026-06-30", "demographic_bands", NOT_AVAILABLE, NOT_AVAILABLE ],
               [ "system", "2026-01-01", "2026-06-30", "undated_encounters", "1", NOT_AVAILABLE ],
-              [ "system", "2026-01-01", "2026-06-30", "unclassified_encounters", "2", NOT_AVAILABLE ]
+              [ "system", "2026-01-01", "2026-06-30", "unclassified_encounters", "2", NOT_AVAILABLE ],
+              [ "system", "2026-01-01", "2026-06-30", "unlocated_encounters", "0", NOT_AVAILABLE ]
             ],
             CSV.parse(report.to_csv)
           )
@@ -736,7 +925,7 @@ module Lakeraven
           encounters = { "900001" => [ enc("VR", 2026, 2, 1), enc("HH", 2026, 2, 2), enc("AMB", 2026, 2, 3) ] }
           table = CSV.parse(build_report(patient_dfns: [ 900001 ], encounters: encounters).to_csv, headers: true)
 
-          assert_equal %w[AMB HH VR TOTAL demographic_bands undated_encounters unclassified_encounters],
+          assert_equal %w[AMB HH VR TOTAL demographic_bands undated_encounters unclassified_encounters unlocated_encounters],
                        table.map { |row| row["class_code"] }
         end
 
@@ -749,7 +938,8 @@ module Lakeraven
               %w[system 2026-01-01 2026-06-30 TOTAL 0 0],
               [ "system", "2026-01-01", "2026-06-30", "demographic_bands", NOT_AVAILABLE, NOT_AVAILABLE ],
               [ "system", "2026-01-01", "2026-06-30", "undated_encounters", "0", NOT_AVAILABLE ],
-              [ "system", "2026-01-01", "2026-06-30", "unclassified_encounters", "0", NOT_AVAILABLE ]
+              [ "system", "2026-01-01", "2026-06-30", "unclassified_encounters", "0", NOT_AVAILABLE ],
+              [ "system", "2026-01-01", "2026-06-30", "unlocated_encounters", "0", NOT_AVAILABLE ]
             ],
             CSV.parse(csv)
           )
@@ -925,6 +1115,42 @@ module Lakeraven
           assert_raises(Reporting::EncounterReport::SourceUnavailable) { build_report(encounters: encounters).utilization_summary }
         end
 
+        test "every element is validated before any is kept: an invalid element that would not be counted still fails the report" do
+          at = Time.utc(2026, 2, 12, 12)
+          out_of_period = Time.utc(2025, 1, 1, 12)
+          uncounted_but_invalid = {
+            "status, at another location" => row("AMB", at, "FINISHED", OTHER_LOCATION),
+            "status, out of period" => row("AMB", out_of_period, nil, LOCATION),
+            "status, undated at another location" => row("AMB", nil, :finished, OTHER_LOCATION),
+            "period_start, cancelled" => row("AMB", "04/03/2026", "cancelled", LOCATION),
+            "period_start, at another location" => row("AMB", "3260210", "finished", OTHER_LOCATION),
+            "period_start, planned at another location" => row("AMB", 3260210, "planned", OTHER_LOCATION),
+            "location_ien, cancelled" => row("AMB", at, "cancelled", "4001abc"),
+            "location_ien, out of period" => row("AMB", out_of_period, "finished", 4002.9),
+            "location_ien, entered in error and undated" => row("AMB", nil, "entered-in-error", 0),
+            "location_ien, planned" => row("AMB", at, "planned", "")
+          }
+
+          uncounted_but_invalid.each { |label, element| assert_unreadable element, label }
+        end
+
+        test "an invalid element fails the report wherever it sits in the answer and whichever patient it belongs to" do
+          bad = row("AMB", Time.utc(2026, 2, 12, 12), "cancelled", "4001abc")
+
+          DFNS.map(&:to_s).each do |dfn|
+            [ :unshift, :push ].each do |position|
+              encounters = fixture_encounters
+              encounters[dfn] = encounters[dfn].dup.public_send(position, bad)
+
+              summary_methods.each do |summary|
+                assert_raises(Reporting::EncounterReport::SourceUnavailable, "#{position} via #{summary}") do
+                  build_report(encounters: encounters).public_send(summary)
+                end
+              end
+            end
+          end
+        end
+
         test "SourceUnavailable is a StandardError" do
           assert_operator Reporting::EncounterReport::SourceUnavailable, :<, StandardError
           assert_not_operator Reporting::EncounterReport::SourceUnavailable, :<=, ArgumentError
@@ -937,6 +1163,7 @@ module Lakeraven
           encounters["900001"] += [ undated("AMB"), row(nil, Time.utc(2026, 2, 12, 12)),
                                     enc("AMB", 2026, 2, 20, status: "cancelled"),
                                     enc("AMB", 2026, 2, 21, location_ien: OTHER_LOCATION) ]
+          encounters["900002"] += [ row("HH", nil, "finished", nil) ]
 
           [ build_report(encounters: encounters), build_report(scope: :system, encounters: encounters) ].each do |report|
             outputs = {
@@ -947,11 +1174,50 @@ module Lakeraven
             }
             outputs.each { |name, text| assert_no_dfn text, "#{name} must not carry a patient identifier" }
 
-            assert_equal 1, report.utilization_summary[:undated_encounters]
+            facility = report.utilization_summary[:scope] == "facility"
+            assert_equal (facility ? 1 : 2), report.utilization_summary[:undated_encounters]
             assert_equal 1, report.utilization_summary[:unclassified_encounters]
-            assert_equal 1, metric(report, "undated_encounters")[:value]
+            assert_equal (facility ? 1 : 0), report.utilization_summary[:unlocated_encounters]
+            assert_equal (facility ? 1 : 2), metric(report, "undated_encounters")[:value]
             assert_equal "1", csv_row(report, "unclassified_encounters")[4]
+            assert_equal (facility ? "1" : "0"), csv_row(report, "unlocated_encounters")[4]
+            assert_equal (facility ? 1 : 0), metric(report, "unlocated_encounters")[:value]
           end
+        end
+
+        test "inspect and to_s carry no patient identifier, before and after the summaries are computed" do
+          encounters = fixture_encounters
+          encounters["900001"] += [ undated("AMB"), row(nil, Time.utc(2026, 2, 12, 12)),
+                                    row("AMB", Time.utc(2026, 2, 13, 12), "finished", nil) ]
+          reports = [
+            build_report(encounters: encounters),
+            build_report(scope: :system, encounters: encounters),
+            build_report(patient_dfns: DFNS.map(&:to_s), encounters: encounters),
+            build_report(patient_dfns: [ 900002 ], scope: :system, encounters: encounters)
+          ]
+
+          reports.each do |report|
+            assert_no_dfn report.inspect, "inspect must not carry a patient identifier before any read"
+            assert_no_dfn report.to_s, "to_s must not carry a patient identifier before any read"
+            assert_no_dfn "#{report}", "interpolation must not carry a patient identifier"
+
+            summary_methods.each { |summary| report.public_send(summary) }
+
+            assert_no_dfn report.inspect, "inspect must not carry a patient identifier after the summaries"
+            assert_no_dfn report.to_s, "to_s must not carry a patient identifier after the summaries"
+            assert_kind_of String, report.inspect
+            assert_includes report.inspect, "EncounterReport"
+          end
+        end
+
+        test "inspect carries no patient identifier after a failed read" do
+          boom = Class.new(StandardError)
+          reader = ->(dfn) { dfn.to_s == "900003" ? raise(boom, "source down") : [ enc("AMB", 2026, 2, 10) ] }
+          report = Reporting::EncounterReport.new(patient_dfns: DFNS, period: PERIOD, scope: :system, encounters_for: reader)
+
+          assert_raises(boom) { report.utilization_summary }
+          assert_no_dfn report.inspect
+          assert_no_dfn report.to_s
         end
 
         private
@@ -961,6 +1227,7 @@ module Lakeraven
         OMIT = Object.new.freeze
         UNDATED_LABEL = "Encounters with no date (not counted)"
         UNCLASSIFIED_LABEL = "Encounters with no recognised class (not counted)"
+        UNLOCATED_LABEL = "Encounters with no location (not counted)"
         # What a reader element must answer. Used where Encounter would cast
         # or refuse the value under test (a nil or Symbol class, an odd status).
         Row = Struct.new(:class_code, :period_start, :status, :location_ien)
@@ -978,6 +1245,23 @@ module Lakeraven
 
         def row(class_code, period_start, status = "finished", location_ien = LOCATION)
           Row.new(class_code, period_start, status, location_ien)
+        end
+
+        # One element the report must refuse, added to an otherwise good answer:
+        # every summary of a facility and of a system report fails closed.
+        def assert_unreadable(element, label)
+          { facility: [ LOCATION ], system: OMIT }.each do |scope, location_iens|
+            summary_methods.each do |summary|
+              encounters = fixture_encounters
+              encounters["900003"] += [ element ]
+              report = build_report(scope: scope, location_iens: location_iens, encounters: encounters)
+
+              error = assert_raises(Reporting::EncounterReport::SourceUnavailable, "#{label} via #{scope} #{summary}") do
+                report.public_send(summary)
+              end
+              assert_no_dfn error.message
+            end
+          end
         end
 
         def relocate(encounter, location_ien)
