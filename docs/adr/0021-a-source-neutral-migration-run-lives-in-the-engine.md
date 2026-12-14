@@ -21,9 +21,9 @@ Two of those reasons have changed, and one still holds:
 2. **The neutral extract shape is the seam.** The engine defines and documents the columns it accepts for each entity type. It knows nothing about any source system's schema.
 3. **Source-system mappers live outside the engine.** A mapper turns one source system's export into the neutral shape. It lives in lakeraven-integrations, or in a customer repository when it uses customer-specific configuration. A mapper never writes to RPMS. Only the engine's run does.
 4. **Loads use the gateways and nothing else.** There are no direct FileMan writes. A patient load reuses registration matching, so a migration never creates a patient blindly.
-5. **Fail closed.** A row that cannot be validated is rejected and reported by field, not loaded. A reconciliation that cannot account for every source record does not pass. A run without recorded sign-off is not ready for cutover. A lookup that fails is reported as "could not determine" and is never taken as a match.
+5. **Fail closed.** A row that cannot be validated is rejected and reported by field and row number, not loaded. A reconciliation that cannot account for every source record does not pass. A run without recorded sign-off is not ready for cutover. A lookup that fails is reported as "could not determine" and is never taken as a match.
 6. **Rollback prefers history.** Wherever RPMS keeps history, rollback marks records entered-in-error instead of deleting them, and it records provenance naming the rollback.
-7. **No PHI in logs or errors.** Errors name the field and the source key, never the patient.
+7. **No PHI in logs or errors.** Errors and logs name the field and a run-local row number, never the patient. A source key can itself be an identifier such as a medical record number, so raw source keys appear only in the reconciliation and sample-audit reports, which are access-controlled like any other patient data.
 
 ## Consequences
 
