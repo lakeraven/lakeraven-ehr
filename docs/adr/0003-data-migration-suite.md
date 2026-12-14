@@ -1,6 +1,6 @@
 # ADR 0003: Data migration ETL suite stays archived in predecessor-app, not ported
 
-**Status:** Accepted
+**Status:** Superseded by [ADR 0021](0021-a-source-neutral-migration-run-lives-in-the-engine.md) on 14 Dec 2026 (originally accepted 28 Jul 2026)
 **Date:** 2026-05-24 (accepted 2026-07-28)
 
 ## Context
