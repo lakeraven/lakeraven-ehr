@@ -237,6 +237,139 @@ module Lakeraven
         end
       end
 
+      # --- the Part 2 egress seam ---
+      #
+      # Lab results can carry 42 CFR Part 2 content (a drug screen), so the
+      # page is wired through filter_fhir_for_egress as the screenings pages
+      # are: the released results go to the filter as Observations in one
+      # searchset Bundle, and the page shows only what comes back.
+
+      # Replaces Part2EgressFilter.call with `implementation` for the block,
+      # the way FhirReadEgressTest#stub_egress_filter does, restoring it in
+      # ensure; `handed` collects each payload the filter was given.
+      def with_egress_filter(implementation, handed = [])
+        filter = Part2EgressFilter.singleton_class
+        original = filter.instance_method(:call)
+        filter.define_method(:call) do |payload, *_rest, **_opts|
+          handed << payload
+          implementation.call(payload)
+        end
+        yield
+      ensure
+        filter.define_method(:call, original)
+      end
+
+      def bundle_observations(bundle)
+        Array(bundle["entry"]).map { |e| e["resource"] }.select { |r| r.is_a?(Hash) && r["resourceType"] == "Observation" }
+      end
+
+      # The page's lab payload: a Bundle with Observations in it. Anything
+      # else the page sends through the seam (the patient banner) is passed
+      # through untouched by the stubs below, so each test is about labs.
+      def lab_bundle?(payload)
+        return false unless payload.is_a?(Hash)
+
+        bundle = payload.deep_stringify_keys
+        bundle["resourceType"] == "Bundle" && bundle_observations(bundle).any?
+      end
+
+      def on_lab_bundle(implementation)
+        ->(payload) { lab_bundle?(payload) ? implementation.call(payload) : payload }
+      end
+
+      # The payload with the Observations whose code text is one of `names`
+      # taken out.
+      def dropping(payload, *names)
+        return payload unless lab_bundle?(payload)
+
+        bundle = payload.deep_dup.deep_stringify_keys
+        bundle["entry"] = Array(bundle["entry"]).reject { |e| names.include?(e.dig("resource", "code", "text")) }
+        bundle["total"] = bundle["entry"].size if bundle.key?("total")
+        bundle
+      end
+
+      test "the filter is handed a searchset Bundle with an Observation for each released result and none for the pending one" do
+        handed = []
+        with_egress_filter(->(payload) { payload }, handed) { get LABS }
+
+        assert_response :ok
+        bundles = handed.select { |p| p.is_a?(Hash) }.map(&:deep_stringify_keys).select { |p| p["resourceType"] == "Bundle" }
+        lab_bundles = bundles.select { |b| bundle_observations(b).any? }
+        assert_equal 1, lab_bundles.size, "one Bundle holds the page's results"
+        bundle = lab_bundles.first
+        assert_equal "searchset", bundle["type"]
+
+        observations = bundle_observations(bundle)
+        names = observations.map { |o| o.dig("code", "text") }
+        assert_equal %w[CREATININE GLUCOSE POTASSIUM], names.sort
+        refute_includes names, "A1C"
+        assert observations.all? { |o| o.dig("subject", "reference") == "Patient/#{DFN}" }
+        assert_equal observations.size, observations.map { |o| o["id"] }.compact.uniq.size, "each Observation has its own id"
+      end
+
+      test "a filter that refuses answers 503 and shows no lab value" do
+        with_egress_filter(on_lab_bundle(->(_payload) { nil })) { get LABS }
+
+        assert_response :service_unavailable
+        %w[182 4.1 70-110 3.5-5.1 GLUCOSE POTASSIUM CREATININE].each do |value|
+          refute_includes response.body, value, "a refused page carries no lab value (#{value})"
+        end
+        refute_includes response.body, "No released lab results"
+      end
+
+      test "a result the filter drops is not shown, and the others are" do
+        with_egress_filter(->(payload) { dropping(payload, "GLUCOSE") }) { get LABS }
+
+        assert_response :ok
+        assert_nil row_for("GLUCOSE"), "the filter dropped GLUCOSE"
+        results = doc.at_css("#lab-results")
+        assert results, "expected #lab-results"
+        refute_includes results.text, "GLUCOSE"
+        refute_includes results.text, "182"
+        assert row_for("POTASSIUM"), "POTASSIUM came back from the filter"
+        %w[4.1 mmol/L 3.5-5.1].each { |part| assert_includes row_for("POTASSIUM").text, part }
+        assert row_for("CREATININE"), "CREATININE came back from the filter"
+        assert_equal "Critical low", row_for("CREATININE").at_css("[data-flag]")&.text.to_s.strip
+      end
+
+      test "a row is rendered from the Observation the filter returned, not from the RPMS read" do
+        rewrite = lambda do |payload|
+          bundle = payload.deep_dup.deep_stringify_keys
+          glucose = bundle_observations(bundle).find { |o| o.dig("code", "text") == "GLUCOSE" }
+          glucose["valueQuantity"] = { "value" => 99, "unit" => "mg/dL" } if glucose
+          glucose&.delete("valueString")
+          glucose&.delete("interpretation")
+          bundle
+        end
+
+        with_egress_filter(on_lab_bundle(rewrite)) { get LABS }
+
+        assert_response :ok
+        glucose = row_for("GLUCOSE")
+        assert glucose, "GLUCOSE came back from the filter"
+        assert_includes glucose.text, "99"
+        refute_includes glucose.text, "182", "the value RPMS gave is not what the filter returned"
+        assert_equal "", glucose.at_css("[data-flag]")&.text.to_s.strip, "the filter took the interpretation out"
+      end
+
+      test "when the filter drops every result the page says they could not be shown, never that there are none" do
+        with_egress_filter(->(payload) { dropping(payload, "GLUCOSE", "CREATININE", "POTASSIUM") }) { get LABS }
+
+        assert_response :ok
+        assert doc.at_css("#lab-results-withheld"), "expected #lab-results-withheld"
+        assert_nil doc.at_css("#lab-results-none")
+        refute_includes response.body, "No released lab results"
+        %w[GLUCOSE POTASSIUM CREATININE 182].each { |value| refute_includes response.body, value }
+      end
+
+      test "an empty Bundle back from the filter is withheld, not none" do
+        with_egress_filter(on_lab_bundle(->(_payload) { { "resourceType" => "Bundle", "type" => "searchset", "entry" => [] } })) { get LABS }
+
+        assert_response :ok
+        assert doc.at_css("#lab-results-withheld"), "expected #lab-results-withheld"
+        refute_includes response.body, "No released lab results"
+      end
+
       # --- who may read ---
 
       test "a token without Observation read is forbidden and RPMS is not asked" do
