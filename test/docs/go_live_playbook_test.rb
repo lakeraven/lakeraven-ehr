@@ -465,6 +465,96 @@ module Lakeraven
         assert ok, "phase #{phase_label(6)}: a go/no-go item about the second factor must say `no-go`"
       end
 
+      test "go/no-go criteria make an undrilled interface a no-go" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/interface/i) }
+        ok = items.any? { |b| b.text.include?("no-go") && b.text.match?(/drilled/i) }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: an item about interfaces must say `no-go` and `drilled`"
+      end
+
+      test "go/no-go criteria make the Part 2 fallback a separate, writable system" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/part 2/i) }
+        ok = items.any? { |b| b.text.match?(/separate/i) && b.text.match?(/writable/i) }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: the item about Part 2 must say `separate` and " \
+                   "`writable` (the Part 2 fallback is not the prior EHR being retired)"
+      end
+
+      test "go-live readiness checks state controlled-substance e-prescribing mandates and waivers" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? do |b|
+          b.text.match?(/controlled substance/i) && b.text.match?(/state/i) && b.text.match?(/waiver/i)
+        end
+        assert ok, "phase #{phase_label(6)}: a block about controlled substances must say `state` and `waiver` " \
+                   "(state e-prescribing mandates are checked)"
+      end
+
+      test "go/no-go criteria make an unresolved controlled-substance route a no-go" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/controlled substance/i) }
+        ok = items.any? { |b| b.text.include?("no-go") }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: an item about controlled substances must say `no-go`"
+      end
+
+      test "go/no-go criteria require a signed-off final load for switching clinics" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/final load/i) }
+        ok = items.any? { |b| b.text.match?(/signed off/i) && b.text.match?(/switching clinics/i) }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: an item about the final load must say `signed off` " \
+                   "and `switching clinics`"
+      end
+
+      test "rollback criteria define the window as G+90 days" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        assert_match(/G\+90 days/i, body.join("\n"),
+                     "phase #{phase_label(6)}: rollback criteria must define the window rollback can be called in " \
+                     "as `G+90 days`")
+      end
+
+      test "rollback criteria default a fired trigger to rollback unless both signers write a reason" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        assert_match(/written reason/i, body.join("\n"),
+                     "phase #{phase_label(6)}: rollback criteria must say a fired trigger rolls back unless both " \
+                     "signers record a `written reason` to continue")
+      end
+
+      test "go-live readiness day sheet carries allergies and medications" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? do |b|
+          b.text.match?(/day sheet/i) && b.text.match?(/allerg/i) && b.text.match?(/medication/i)
+        end
+        assert ok, "phase #{phase_label(6)}: a block about the `day sheet` must mention `allerg` and `medication`"
+      end
+
+      test "migrate freeze recovery covers any no-go after the freeze starts" do
+        assert_playbook_exists
+        assert_section_includes(3, [ "any no-go" ])
+      end
+
+      test "compliance covers third-party billing service BAAs and the risk analysis" do
+        assert_playbook_exists
+        assert_section_includes(4, [ "billing service", "risk analysis" ])
+      end
+
+      test "exit obtains a written extension when the last safe notice date is too early" do
+        assert_playbook_exists
+        ok = blocks(section(2)).any? { |b| b.text.match?(/last safe/i) && b.text.match?(/extension/i) }
+        assert ok, "phase #{phase_label(2)}: a block mentioning the `last safe` notice date must say `extension` " \
+                   "(obtained in writing before G is fixed)"
+      end
+
+      test "a new G re-checks the termination effective date" do
+        assert_playbook_exists
+        ok = blocks(lines).any? { |b| b.text.match?(/\bnew g\b/i) && b.text.match?(/effective date/i) }
+        assert ok, "playbook: a block mentioning a `new G` must also mention the `effective date`"
+      end
+
       test "downtime drill runs on paper while the snapshot is not built" do
         assert_playbook_exists
         linked = blocks_linking(section(6), 915)
