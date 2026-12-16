@@ -492,6 +492,22 @@ module Lakeraven
         refute_includes response.body, "1.0e-05"
       end
 
+      test "a value the filter rewrote is shown as filtered, not as the text RPMS recorded" do
+        rewrite = lambda do |payload|
+          bundle = payload.deep_dup.deep_stringify_keys
+          glucose = bundle_observations(bundle).find { |o| o.dig("code", "text") == "GLUCOSE" }
+          glucose["valueQuantity"]["value"] = 99 if glucose
+          bundle
+        end
+
+        with_egress_filter(on_lab_bundle(rewrite)) { get LABS }
+
+        assert_response :ok
+        cells = value_cells("GLUCOSE")
+        assert_includes cells, "99", "the filtered value: #{cells.inspect}"
+        refute_includes row_for("GLUCOSE").text, "182", "the stale rendered text is not shown"
+      end
+
       # --- no result silently lost (#1337 review) ---
 
       test "two specimens with no accession collected the same minute are both shown" do

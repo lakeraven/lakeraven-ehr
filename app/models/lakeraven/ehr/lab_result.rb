@@ -20,11 +20,14 @@ module Lakeraven
     # A plain number is a valueQuantity whose value is a JSON number, and
     # the exact text RPMS recorded ("1.50", "0.00001") rides on that value
     # as the standard rendered-value extension; read back, the value is
-    # that text, else the number written out without an exponent. Any
-    # other value (a word, or a comparator value such as ">500") is a
-    # valueString as RPMS gave it, and units RPMS gave with it are kept on
-    # the Observation's lab-result-units extension so the page still shows
-    # them.
+    # that text when it is still the same number as the value (a filter
+    # that changed the value changed what is shown), else the number
+    # written out without an exponent. Any other value (a word, a
+    # comparator value such as ">500", or a number a JSON number cannot
+    # carry exactly, such as one too large for a Float) is a valueString as
+    # RPMS gave it, and units RPMS gave with it are kept on the
+    # Observation's lab-result-units extension so the page still shows
+    # them; they are read back only with that valueString.
     class LabResult
       FLAG_LABELS = { "H" => "High", "L" => "Low", "H*" => "Critical high", "L*" => "Critical low" }.freeze
 
@@ -103,7 +106,7 @@ module Lakeraven
         { valueQuantity: { value: number(value.to_s), _value: rendered, unit: units.presence }.compact }
       end
 
-      def numeric? = value.to_s.match?(NUMBER)
+      def numeric? = !number(value.to_s).nil?
 
       # Units RPMS gave with a value that is not a quantity.
       def fhir_units_extension
@@ -112,8 +115,15 @@ module Lakeraven
         [ { url: UNITS_EXTENSION_URL, valueString: units } ]
       end
 
+      # The JSON number for a plain number's text, or nil when the text is
+      # not one or no finite Float carries it exactly ("9" * 400 + ".5" is
+      # Infinity; 21 significant digits round).
       def number(text)
-        text.include?(".") ? Float(text.sub(/\A(-?)\./, '\10.')) : Integer(text, 10)
+        return nil unless text.match?(NUMBER)
+        return Integer(text, 10) unless text.include?(".")
+
+        float = Float(text.sub(/\A(-?)\./, '\10.'))
+        float if float.finite? && BigDecimal(float.to_s) == BigDecimal(text.sub(/\A(-?)\./, '\10.'))
       end
 
       def fhir_interpretation
@@ -140,7 +150,7 @@ module Lakeraven
           LabResult.new(
             name: string(value_at(value_at(@resource, "code"), "text")),
             value: observed_value(quantity),
-            units: quantity.is_a?(Hash) ? string(value_at(quantity, "unit")) : units_extension,
+            units: units(quantity),
             reference_range: string(value_at(first(value_at(@resource, "referenceRange")), "text")),
             flag: flag,
             loinc: loinc
@@ -149,23 +159,49 @@ module Lakeraven
 
         private
 
-        # The text RPMS recorded when the value carries it, else the number
-        # written out in full (never "1.0e-05"), after its comparator.
+        # After its comparator, the text RPMS recorded when the value
+        # carries it and it is still that same number, else the number
+        # written out in full (never "1.0e-05"). Text that disagrees with
+        # the value is stale: what is shown is what the filter returned.
         def observed_value(quantity)
           number = value_at(quantity, "value")
           return string(value_at(@resource, "valueString")) unless number.is_a?(Numeric)
 
           rendered = extension_string(value_at(quantity, "_value"), RENDERED_VALUE_URL)
-          rendered || "#{string(value_at(quantity, 'comparator'))}#{plain(number)}"
+          rendered = nil unless same_number?(rendered, number)
+          "#{string(value_at(quantity, 'comparator'))}#{rendered || plain(number)}"
+        end
+
+        def same_number?(text, number)
+          return false unless text&.match?(NUMBER)
+
+          expected = decimal(number)
+          !expected.nil? && BigDecimal(text.sub(/\A(-?)\./, '\10.')) == expected
+        end
+
+        def decimal(number)
+          return nil if number.is_a?(Float) && !number.finite?
+
+          BigDecimal(number.is_a?(Float) ? number.to_s : number, 0)
+        rescue ArgumentError, TypeError
+          nil
         end
 
         def plain(number)
-          return number.to_s unless number.is_a?(Float) && number.finite?
+          return BigDecimal(number.to_s).to_s("F") if number.is_a?(Float) && number.finite?
+          return number.to_s("F") if number.is_a?(BigDecimal) && number.finite?
 
-          BigDecimal(number.to_s).to_s("F")
+          number.to_s
         end
 
-        def units_extension = extension_string(@resource, UNITS_EXTENSION_URL)
+        # A quantity's own unit; for a text value, the units extension, but
+        # only while that text value is there to go with it.
+        def units(quantity)
+          return string(value_at(quantity, "unit")) if quantity.is_a?(Hash)
+          return nil unless string(value_at(@resource, "valueString"))
+
+          extension_string(@resource, UNITS_EXTENSION_URL)
+        end
 
         def extension_string(element, url)
           extension = Array(value_at(element, "extension")).find { |e| value_at(e, "url") == url }
