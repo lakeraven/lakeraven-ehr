@@ -21,10 +21,27 @@ Phases 2 and 3 apply to switching clinics only. A new clinic skips them and lose
 no other phase depends on them.
 
 Several capabilities are not built yet: migration, the interfaces (e-prescribing, labs,
-clearinghouse, patient portal), rollback and export on exit. Each is marked `Not built yet`, with
+clearinghouse, patient portal, immunization registry), rollback and export on exit. Each is marked `Not built yet`, with
 its open issue where one exists. A question that needs an answer, not a build, is marked
 `Open decision`. Treat an unbuilt capability as absent. The playbook gives the
 fallback the clinic uses instead, and the clinic trains and drills that fallback.
+
+### Open owner decisions
+
+These are decisions a person makes: the owner, with counsel where named. The playbook does not
+decide them. Until each is decided, the default is fail closed.
+
+- **42 CFR Part 2 handling.** `Open decision`. SUD labelling ([lakeraven-ehr#906](https://github.com/lakeraven/lakeraven-ehr/issues/906)) and the Part 2
+  boundary ([lakeraven-ehr#560](https://github.com/lakeraven/lakeraven-ehr/issues/560)) are `Not built yet`, and counsel's answers ([lakeraven-ehr#534](https://github.com/lakeraven/lakeraven-ehr/issues/534))
+  are an `Open decision`. Do not go live with a Part 2 program in Lakeraven EHR until it is
+  decided. Part 2 records and services stay on the separate Part 2 record system (phase 4).
+- **Scope of the state e-prescribing mandate.** `Open decision`. Does the clinic's state require
+  electronic prescribing for all prescriptions, not only controlled substances, and is a paper
+  fallback lawful there? Do not go live with prescribing on the paper fallback until it is
+  decided and any required waiver is in writing.
+- **Immunization registry interface.** `Open decision`. How are immunizations reported to the
+  state registry while [lakeraven-ehr#1262](https://github.com/lakeraven/lakeraven-ehr/issues/1262) to [lakeraven-ehr#1268](https://github.com/lakeraven/lakeraven-ehr/issues/1268) are `Not built yet`? Do not go live with
+  immunization administration until it is decided and the reporting route is drilled.
 
 ### Back-planned timeline
 
@@ -104,6 +121,9 @@ Count back from G. These are the minimum windows:
 | Training | 4 to 6 weeks, before G | Super-users G-8 to G-6 weeks, then each role group G-6 to G-1 week (5 weeks). |
 | Overlap | 2 to 4 weeks, after G (G to G+2-4 weeks) | Switching clinics keep the prior system read-only for lookups. New clinics keep paper downtime forms ready from G to G+2-4 weeks. |
 
+Role training runs G-6 to G-1 week (5 weeks), inside the 4-to-6-week window. Super-users train
+before that, G-8 to G-6 weeks, so training as a whole spans G-8 to G-1 week (7 weeks).
+
 If a window before G does not fit, move G. Do not shorten it. The overlap runs after G, so it
 does not move G; it sets how long the prior contract must run.
 
@@ -143,6 +163,7 @@ numbers.
 - [ ] At least 6 weeks reserved before G for migration and testing (switching clinics only); new clinics reserve 6 weeks for setup and interface work.
 - [ ] 4 to 6 weeks reserved before G for training: super-users G-8 to G-6 weeks, role training G-6 to G-1 week (5 weeks).
 - [ ] 2 to 4 weeks reserved after G for the overlap (switching clinics only); new clinics have paper downtime forms ready from G to G+2-4 weeks.
+- [ ] Payer enrollment: a new clinic is enrolled with its payers (for example Medicare, Medicaid and private payers) before G; claims for any payer without enrollment are held until enrollment is in place (new clinic).
 
 #### Baseline
 
@@ -185,6 +206,10 @@ just as bad: a no-go that moves G must never leave the clinic without a system.
   the contract allows). Ask for that in
   writing. The rollback criteria and the go/no-go record whether it is secured.
 
+- **Return or destruction of PHI.** Once the prior contract ends, get written confirmation that
+  the prior vendor returned or destroyed the clinic's PHI, as its BAA requires. Ask for it only
+  after the clinic's independent backup is verified.
+
 ### Suggested sequence
 
 1. Project owner and billing lead read the contract and mark the dates (G-16 weeks).
@@ -194,6 +219,8 @@ just as bad: a no-go that moves G must never leave the clinic without a system.
    weeks).
 4. IT contact receives the backup, verifies it opens, and archives a second copy.
 5. IT contact confirms read-only access on a real login, not only in an email.
+6. After the prior contract ends and the independent backup is verified, project owner gets the
+   vendor's written confirmation that it returned or destroyed the clinic's PHI.
 
 ### Checklist
 
@@ -207,6 +234,7 @@ just as bad: a no-go that moves G must never leave the clinic without a system.
 - [ ] Independent backup of the full prior-system data received, verified to open, and archived in clinic-controlled storage (switching clinics only).
 - [ ] Read-only access to the prior system confirmed through the overlap, with an end date, and tested with a real login (switching clinics only).
 - [ ] A named person has access to the prior system for the whole overlap and knows how to look up an old chart (switching clinics only).
+- [ ] Once the prior contract ends, written confirmation received that the prior vendor returned or destroyed the clinic's PHI, as its BAA requires, after the independent backup was verified (switching clinics only).
 
 ## 3. Migrate
 
@@ -236,6 +264,9 @@ Write these decisions on one page; the clinical lead and billing lead initial it
   Which stay in the archive?
 - **Balance forward.** How are open patient balances carried over? State a single cutover date
   and have billing agree the balance total to the ledger.
+- **Outside Part 2 material.** The clinical lead screens migrated documents for outside Part 2
+  material, for example outside substance use disorder reports carrying a redisclosure notice,
+  and keeps it out of the load. It is counted in the "excluded" row and stays in the archive.
 - **Part 2 records.** Not migrated (phase 4). Identify them in the prior system by the clinic's
   Part 2 program or clinic codes, have the clinical lead review the list, and count them as an
   "excluded" row in the reconciliation table.
@@ -267,8 +298,8 @@ The final load moves the real data, so it gets its own checks.
 
 1. **Data freeze.** At a stated time the prior system stops taking new entries. Staff work on
    paper from then until the final load is signed off. Keep the freeze as short as possible.
-2. **Final load.** Run the final load between G-3 and G-1 days, scheduled to finish and be signed
-   off before the go/no-go meeting (24 hours before G).
+2. **Final load.** Run the final load between G-3 and G-1 days. It is finished and signed off by
+   the go/no-go meeting at G-24 hours.
 3. **Reconcile and audit.** Repeat the count reconciliation and a fresh 25-chart sample audit on
    the final load.
 4. **Sign-off on the final load.** Sign off on the final load, not on the test migration.
@@ -299,6 +330,7 @@ Two sign-offs are recorded: the test migration, and the final load.
 - [ ] Test migration sample audit of at least 25 charts done by a clinician, differences logged and fixed (switching clinics only).
 - [ ] Test migration signed off (about G-6 weeks) by the clinical lead, billing lead and project owner (switching clinics only).
 - [ ] Part 2 records identified by the clinic's Part 2 codes, reviewed by the clinical lead and counted as "excluded" in the reconciliation (switching clinics only).
+- [ ] Migrated documents screened by the clinical lead for outside Part 2 material (for example outside substance use disorder reports carrying a redisclosure notice), kept out of the load, counted as "excluded" and left in the archive (switching clinics only).
 - [ ] Data freeze time announced and paper forms ready for the freeze (switching clinics only).
 - [ ] Final load run between G-3 and G-1 days, finished and signed off before the go/no-go meeting (switching clinics only).
 - [ ] Final load reconciled and sample-audited; balance forward agreed to the prior system's ledger by the billing lead (switching clinics only).
@@ -343,6 +375,9 @@ Privacy and security steps that must be done before patient data goes anywhere.
   before G. A new clinic that runs a Part 2 program has one before G. Without it, the clinic's
   Part 2 program is a no-go. Counsel signs off the arrangement in writing. A migration into
   Lakeraven EHR never moves them (phase 3).
+- **Part 2 services off the schedule and chart.** While the Part 2 boundary is not built, Part 2
+  program services are not scheduled or charted in Lakeraven EHR. They are scheduled and charted
+  on the separate Part 2 record system.
 - **BAAs with other parties.** Every outside party the clinic sends PHI to for this go-live needs
   a BAA too, for example a billing service used as the claims route, or a vendor storing the
   backup. Not only Lakeraven and its subcontractors.
@@ -386,6 +421,7 @@ group (G-6 to G-1 week), with the super-user in the room. Train the fallback, no
 | Front desk | Instructor-led, then scheduling practice | 5 | Registration, scheduling, check-in, insurance, payments, downtime forms. |
 | Clinical staff | Instructor-led, then shadowing the super-user | 6 | Rooming, vitals, immunizations, medication lists, orders, filing paper lab results. |
 | Billing | Instructor-led, then claim practice | 6 | Charge capture, balances, remittances, and the clinic's defined billing route for claims. |
+| Community health aides (CHAP clinics only) | Instructor-led on the standard views, then practice | 6 | Standard views only, since the CHAP worker view ([lakeraven-ehr#175](https://github.com/lakeraven/lakeraven-ehr/issues/175), `Not built yet`) is not built. Train the fallback, not the unbuilt view. |
 | Office manager | Instructor-led | 4 | Reports, staff accounts, schedules, the issue log. |
 | IT | Hands-on with the Lakeraven team | 6 | Accounts, devices, network, monitoring, the downtime process. |
 
@@ -432,7 +468,7 @@ not on a fixed date.
 
 ### Interfaces and fallbacks
 
-None of the four interfaces below is built. For each, the clinic uses a fallback until it ships.
+None of the five interfaces below is built. For each, the clinic uses a fallback until it ships.
 An interface is ready when either of these is true:
 
 - it passes a live test on a real connection, not a mock; or
@@ -456,7 +492,14 @@ proves nothing about the real connection.
   follow federal and state rules for the route. Before go-live, check whether the clinic's state
   requires controlled substance prescriptions to be electronic, and whether the CMS Part D EPCS
   requirement applies to its prescribers; where it does, obtain the waiver or exception in
-  writing. DEA two-factor rules cannot be met in the product.
+  writing. DEA two-factor rules cannot be met in the product. Some states require electronic
+  prescribing for all prescriptions, not only controlled substances. Where the state mandate
+  covers the clinic's prescriptions and there is no written waiver or exception, the paper
+  fallback is not lawful and prescribing on it is a no-go. Before go-live, the IT contact and the
+  Lakeraven team confirm that the production server runs the not-configured e-prescribing mode,
+  not the mock adapter (a server not in production selects the mock adapter, which reports
+  "transmitted" without sending anything). Check: sign a test order on a synthetic patient. It
+  must show "not sent". A test order that shows "transmitted" is a no-go.
 - **Labs.** `Not built yet`: results reach RPMS only when they match an open order
   ([lakeraven-ehr#1273](https://github.com/lakeraven/lakeraven-ehr/issues/1273)); integration-engine
   channels carry reference-lab orders and results
@@ -473,6 +516,12 @@ proves nothing about the real connection.
 - **Patient portal.** `Not built yet`: view, download and transmit is
   [lakeraven-ehr#225](https://github.com/lakeraven/lakeraven-ehr/issues/225). Fallback: the
   portal is not offered to patients. Do not announce it.
+- **Immunization registry.** `Not built yet`: [lakeraven-ehr#1262](https://github.com/lakeraven/lakeraven-ehr/issues/1262), [lakeraven-ehr#1263](https://github.com/lakeraven/lakeraven-ehr/issues/1263),
+  [lakeraven-ehr#1264](https://github.com/lakeraven/lakeraven-ehr/issues/1264), [lakeraven-ehr#1265](https://github.com/lakeraven/lakeraven-ehr/issues/1265), [lakeraven-ehr#1266](https://github.com/lakeraven/lakeraven-ehr/issues/1266),
+  [lakeraven-ehr#1267](https://github.com/lakeraven/lakeraven-ehr/issues/1267) and [lakeraven-ehr#1268](https://github.com/lakeraven/lakeraven-ehr/issues/1268). Today immunization exchange runs only against
+  a mock adapter. Fallback: the clinic's own written, drilled reporting route (for example, entry
+  in the state registry's own web portal by a named person, on a stated schedule). The choice of
+  route is an open owner decision (see How to use).
 
 ### Downtime drill
 
@@ -487,6 +536,15 @@ so paper care has clinical data if Lakeraven EHR cannot be reached. No print or 
 since G" feature in Lakeraven EHR is verified. Use the browser's print of the schedule and chart
 screens, or copy by hand, and drill the evening routine before G. Drill the interface fallbacks
 in the same session.
+
+If Lakeraven EHR cannot be reached in the evening and the copy cannot be made, keep the
+previous night's copy in use and log the gap. Anything not on paper is unknown. Ask the patient, and
+confirm allergies and current medications with the patient before any medication is given. Never
+record or assume "no known allergies" from a missing list.
+
+The nightly copies hold PHI. Keep them in a locked drawer or cabinet at the front desk or
+nurses' station. Shred each copy once the next night's copy supersedes it, or once paper entries
+are keyed in. They never leave the clinic.
 
 ### Go/no-go criteria
 
@@ -513,6 +571,13 @@ system (phase 2).
   exception the state mandate or the CMS Part D EPCS requirement calls for is in writing.
   Controlled substance prescribing with no lawful route (state mandate unchecked, or a required
   waiver missing) is a no-go.
+- E-prescribing mode: the production server runs the not-configured mode, not the mock adapter. A
+  test order on a synthetic patient that shows "transmitted" instead of "not sent" is a no-go.
+- All prescriptions: where the state mandate requires electronic prescribing for all
+  prescriptions, not only controlled substances, and there is no written waiver or exception, the
+  paper fallback is not lawful. Prescribing on it is a no-go.
+- Rollback read-only access: the Lakeraven team has confirmed in writing that Lakeraven EHR stays
+  read-only for lookups after a rollback. No written confirmation is a no-go.
 - The second factor decision is recorded. An unrecorded decision is a no-go. If the decision
   requires a second factor that is not in place, that is a no-go.
 - The downtime drill was run and the clinic can work on paper.
@@ -556,11 +621,15 @@ Agree these terms at the go/no-go meeting and write them down:
   (or a named deputy for either) may call rollback alone. Name both deputies at the meeting, so a
   call can be made when both signers are away. Paper forms are at every station. For any other trigger, the two decide
   together.
-- **Data entered since go-live.** The nightly copies (above) are the paper record. Anything
-  charted on the day of the rollback is re-written on paper by the clinician who charted it. Export on exit is not built yet
-  ([lakeraven-ehr#503](https://github.com/lakeraven/lakeraven-ehr/issues/503),
-  [lakeraven-ehr#229](https://github.com/lakeraven/lakeraven-ehr/issues/229), `Not built yet`),
-  so nothing is carried back electronically.
+- **Records charted since go-live.** After a rollback, Lakeraven EHR stays read-only for
+  lookups, with no new charting, so clinicians can reach what was charted since G. Accounts are
+  not disabled and the clinic's Lakeraven agreement is not ended, because export on exit is not
+  built yet ([lakeraven-ehr#503](https://github.com/lakeraven/lakeraven-ehr/issues/503), [lakeraven-ehr#229](https://github.com/lakeraven/lakeraven-ehr/issues/229), `Not built yet`). The Lakeraven team
+  confirms this in writing before go-live. If read-only Lakeraven EHR cannot be reached, staff
+  call the IT contact, who calls the Lakeraven team. Until it is back, the nightly paper copies
+  (above) are the record and missing data is treated as unknown. Anything charted on the day of
+  the rollback is re-written on paper by the clinician who charted it. Nothing is carried back
+  electronically.
 
 ### Checklist
 
@@ -571,8 +640,10 @@ Agree these terms at the go/no-go meeting and write them down:
 - [ ] Devices work: workstations, printers, scanners, card readers and tablets tested in each room.
 - [ ] Network and internet failover tested.
 - [ ] E-prescribing: live test passed on a real connection, or the written fallback in place and drilled (a switching clinic's current route confirmed not to run through the prior EHR; a new clinic's own route; Schedule II on signed paper unless the pharmacy and counsel confirm an exception); not verified against a mock: [lakeraven-ehr#708](https://github.com/lakeraven/lakeraven-ehr/issues/708), [lakeraven-ehr#405](https://github.com/lakeraven/lakeraven-ehr/issues/405) (`Not built yet`).
+- [ ] E-prescribing mode: the IT contact and the Lakeraven team confirm the production server runs the not-configured mode, not the mock adapter; a test order signed on a synthetic patient shows "not sent" (a test order that shows "transmitted" is a no-go).
 - [ ] Labs: live test passed on a real connection, or paper requisitions, hand-filed results, a daily-checked log of pending paper lab orders and a phoned critical-value protocol with the reference lab in place and drilled as the fallback: [lakeraven-ehr#1273](https://github.com/lakeraven/lakeraven-ehr/issues/1273), [lakeraven-ehr#1274](https://github.com/lakeraven/lakeraven-ehr/issues/1274), [lakeraven-ehr#1275](https://github.com/lakeraven/lakeraven-ehr/issues/1275) (`Not built yet`).
-- [ ] Controlled substances: the state electronic-prescribing mandate checked, and any waiver or exception (including for the CMS Part D EPCS requirement) obtained in writing.
+- [ ] Controlled substances and all prescriptions: the state electronic-prescribing mandate checked for both, and any waiver or exception (including for the CMS Part D EPCS requirement) obtained in writing.
+- [ ] Immunization registry: live test passed on a real connection, or the clinic's written reporting route in place and drilled: [lakeraven-ehr#1262](https://github.com/lakeraven/lakeraven-ehr/issues/1262) to [lakeraven-ehr#1268](https://github.com/lakeraven/lakeraven-ehr/issues/1268) (`Not built yet`).
 - [ ] Clearinghouse (`Not built yet`, no issue): the billing route in place and drilled (a switching clinic's current route confirmed not to run through the prior EHR; a new clinic's own route).
 - [ ] Patient portal: [lakeraven-ehr#225](https://github.com/lakeraven/lakeraven-ehr/issues/225) (`Not built yet`); confirmed not offered to patients.
 - [ ] Downtime drill run on paper downtime forms, including the evening print-or-copy routine for the day sheet and each booked patient's allergy, medication and problem lists; read-only snapshot not built yet: [lakeraven-ehr#915](https://github.com/lakeraven/lakeraven-ehr/issues/915) (`Not built yet`).
