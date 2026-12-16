@@ -6,7 +6,7 @@
 <% if @unreadable %>
   <%= alert_box :error,
         "RPMS's goals for this patient could not be read, so none are shown.",
-        "Check the patient's goals in RPMS before relying on this page.",
+        (@rpms_refusal ? "RPMS refused the request: #{@rpms_refusal}" : "Check the patient's goals in RPMS before relying on this page."),
         id: "patient-goals-unreadable" %>
 <% elsif @goals.empty? %>
   <%= empty_state "No goals are recorded in RPMS for this patient.", id: "patient-goals-none" %>

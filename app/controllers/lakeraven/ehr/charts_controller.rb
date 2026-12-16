@@ -142,6 +142,11 @@ module Lakeraven
       def screenings_allowed? = can_read?(ScreeningsController::SCREENING_RESOURCE)
       helper_method :screenings_allowed?
 
+      # The chart links to the patient's goals for a credential that may read
+      # them: the check GoalsController makes on a read (#1338).
+      def goals_allowed? = can_read?(GoalsController::GOAL_RESOURCE)
+      helper_method :goals_allowed?
+
       # The chart renders in the engine layout, like every other page with a
       # patient open. The layout asks for the banner and for capabilities.
       # The banner is the chart's own (assign_patient_banner), read from the

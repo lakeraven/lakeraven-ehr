@@ -28,9 +28,12 @@ module Lakeraven
         @goals = GoalGateway.for_patient(@dfn)
       rescue ::RpmsRpc::Client::RpcError, GoalGateway::UnreadableGoals => e
         # The class only: the message may carry patient data.
-        Rails.logger.info("[goals] goals unreadable: #{e.class.name}")
+        return end_session_for_closed_rpms! if rpms_connection_closed?
+
+        Rails.logger.error("[goals] goals unreadable: #{e.class.name}")
         @unreadable = true
-        render :index, status: :service_unavailable
+        @rpms_refusal = e.message if e.is_a?(::RpmsRpc::Client::RpcRefusedError)
+        render :index, status: (@rpms_refusal ? :forbidden : :service_unavailable)
       end
 
       private

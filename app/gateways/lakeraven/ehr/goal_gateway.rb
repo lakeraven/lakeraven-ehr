@@ -20,7 +20,13 @@ module Lakeraven
       def self.for_patient(dfn, via: default_provider)
         CapabilityGuard.ensure!(:pcc_screens)
 
-        Array(via.for_patient(dfn.to_s)).reject { |row| row[:status] == DELETED }.map { |row| build(dfn, row) }
+        canonical = Patient.canonical_dfn(dfn)
+        raise UnreadableGoals, "goals request names no patient" if canonical.nil?
+
+        reply = via.for_patient(canonical)
+        raise UnreadableGoals, "goals reply is not a list" unless reply.is_a?(Array) && reply.all?(Hash)
+
+        reply.reject { |row| row[:status] == DELETED }.map { |row| build(canonical, row) }
       end
 
       def self.build(dfn, row)
