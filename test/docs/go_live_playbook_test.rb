@@ -1066,6 +1066,153 @@ module Lakeraven
         real = emails.reject { |d| %w[example.org example.com example.net].include?(d.downcase) }
         assert_empty real, "playbook contains email domains other than example.org/.com/.net: #{real.inspect}"
       end
+
+      # --- 7f. owner continue: five closing changes ---
+
+      WRITE_SURFACES = {
+        "scheduling" => /schedul/i,
+        "registration" => /registration/i,
+        "demographics" => /demographic/i,
+        "consents" => /consent/i,
+        "orders" => /order/i,
+        "notes" => /note/i,
+        "allergies" => /allerg/i,
+        "immunizations" => /immuniz/i,
+        "C-CDA import" => /C-CDA/i,
+        "SMART apps or API clients" => /API|SMART/
+      }.freeze
+
+      NOTHING_FOUND = /finding nothing|nothing found|finds nothing/i
+
+      def rollback_body
+        subsection(6, "### Rollback criteria").last
+      end
+
+      # 1. Rollback write block.
+      test "rollback criteria end open sessions before the write block is confirmed" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /open sessions?/i, /\bend(?:ed|s)?\b/i, /before/i, /confirm/i)
+        assert ok, "phase #{phase_label(6)}: rollback write block: a rollback criteria block must say `open sessions` " \
+                   "are `ended` `before` the write block is `confirmed` (keys are copied into a session at " \
+                   "sign-on, so removing keys does not stop a session already open)"
+      end
+
+      test "rollback criteria write-block step names every write surface" do
+        assert_playbook_exists
+        best = blocks(rollback_body).map do |b|
+          [ b, WRITE_SURFACES.reject { |_, p| b.text.match?(p) }.keys ]
+        end.min_by { |_, missing| missing.length }
+        missing = best ? best.last : WRITE_SURFACES.keys
+        assert_empty missing, "phase #{phase_label(6)}: rollback write block: one rollback criteria block (the " \
+                              "write-block step) must name every write path; the closest block is missing " \
+                              "#{missing.inspect}"
+      end
+
+      test "rollback criteria make an unconfirmed write path no rollback sign-off" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /cannot (?:be )?confirm/i, /no rollback sign-off/i)
+        assert ok, "phase #{phase_label(6)}: rollback write block: a rollback criteria block must say a write path " \
+                   "the team `cannot confirm` blocked means `no rollback sign-off`"
+      end
+
+      # 2. Post-rollback entry check.
+      test "rollback criteria treat finding nothing after the rollback as cannot confirm, passing only on a reconciled positive count" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /after the rollback/i, NOTHING_FOUND, /cannot confirm/i,
+                             /positive count/i, /reconcil/i, /source/i)
+        assert ok, "phase #{phase_label(6)}: post-rollback entry check: a rollback criteria block must say that " \
+                   "`finding nothing` `after the rollback` means `cannot confirm`, and the check passes only on a " \
+                   "`positive count` `reconciled` against the `source`"
+      end
+
+      test "go-live readiness never says finding nothing means nothing was entered" do
+        assert_playbook_exists
+        bad = blocks(section(6)).select do |b|
+          b.text.match?(NOTHING_FOUND) && b.text.match?(/means nothing (?:was )?entered/i)
+        end.map(&:text)
+        assert_empty bad, "phase #{phase_label(6)}: post-rollback entry check: finding nothing must not be read as " \
+                          "`nothing entered`: #{bad.inspect}"
+        assert block_matching?(rollback_body, NOTHING_FOUND, /cannot confirm/i),
+               "phase #{phase_label(6)}: post-rollback entry check: a rollback criteria block must say `finding " \
+               "nothing` means `cannot confirm`, not `nothing entered`"
+      end
+
+      # 3. Owner-decision defaults.
+      test "every open owner decision defaults to no-go" do
+        assert_playbook_exists
+        items = owner_decision_items
+        refute_empty items, "playbook: `#{OPEN_OWNER_DECISIONS}` has no `#{OPEN_DECISION}` items"
+        open = items.reject { |b| b.text.include?("no-go") }.map(&:text)
+        assert_empty open, "playbook: owner-decision defaults: every open owner decision must default to `no-go`, " \
+                           "agreeing with the go/no-go rule: #{open.inspect}"
+      end
+
+      test "open owner decisions say an unanswered owner decision blocks go-live" do
+        assert_playbook_exists
+        ok = block_matching?(open_owner_decisions, /unanswered/i, /blocks go-live/i)
+        assert ok, "playbook: owner-decision defaults: `#{OPEN_OWNER_DECISIONS}` must have a block saying an " \
+                   "`unanswered` owner decision `blocks go-live`"
+      end
+
+      test "go/no-go criteria make an unanswered owner decision a no-go" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? do |b|
+          b.text.match?(/unanswered/i) && b.text.match?(/owner decision/i) && b.text.include?("no-go")
+        end
+        assert ok, "phase #{phase_label(6)}: owner-decision defaults: a go/no-go item must say an `unanswered` " \
+                   "`owner decision` is a `no-go`"
+      end
+
+      test "no checklist item lets an owner-decision default hold and no go/no-go item goes live without the capability" do
+        assert_playbook_exists
+        holds = checklist_items(6).grep(/default holds/i)
+        assert_empty holds, "phase #{phase_label(6)}: owner-decision defaults: the checklist must not let an " \
+                            "unanswered owner decision pass because its `default holds` (it is a no-go): " \
+                            "#{holds.inspect}"
+        not_offered = go_no_go_items.select { |b| b.text.match?(/not offered at go-live/i) }.map(&:text)
+        assert_empty not_offered, "phase #{phase_label(6)}: owner-decision defaults: a go/no-go item must not say " \
+                                  "an undecided capability is simply `not offered at go-live` (it is a no-go): " \
+                                  "#{not_offered.inspect}"
+      end
+
+      # 4. Nightly copies after a rollback.
+      test "rollback criteria pause or re-point the nightly copies with a recorded check" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /nightly (?:paper )?cop/i, /pause/i, /re-point/i, /check|confirm/i,
+                             /recorded|logged|signed/i)
+        assert ok, "phase #{phase_label(6)}: nightly copies after a rollback: a rollback criteria block must add a " \
+                   "step that `pauses` or `re-points` the `nightly copies`, with a `check` that it was done, " \
+                   "`recorded`"
+      end
+
+      test "first 90 days nightly paper copies item accounts for a rollback" do
+        assert_playbook_exists
+        items = checklist_items(7).grep(/nightly paper copies/i)
+        refute_empty items, "phase #{phase_label(7)}: checklist has no item about `nightly paper copies`"
+        bad = items.grep_v(/rollback/i)
+        assert_empty bad, "phase #{phase_label(7)}: nightly copies after a rollback: the `nightly paper copies` " \
+                          "checklist item must mention `rollback`, so keeping them to G+90 days does not " \
+                          "contradict a rollback pause: #{bad.inspect}"
+      end
+
+      # 5. Public-health reporting.
+      test "go/no-go criteria make unconfirmed public-health reporting a no-go" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? do |b|
+          b.text.match?(/public.health/i) && b.text.match?(/report/i) && b.text.match?(/not confirmed/i) &&
+            b.text.include?("no-go")
+        end
+        assert ok, "phase #{phase_label(6)}: public-health reporting: a go/no-go item must say `public-health` " \
+                   "`reporting` `not confirmed` is a `no-go`"
+      end
+
+      test "7 days or 24 hours before checklist confirms public-health reporting" do
+        assert_playbook_exists
+        items = window_items(6, "#### 7 days before") + window_items(6, "#### 24 hours before")
+        ok = items.any? { |l| l.match?(/public.health/i) && l.match?(/confirm/i) }
+        assert ok, "phase #{phase_label(6)}: public-health reporting: a `#### 7 days before` or `#### 24 hours " \
+                   "before` checklist item must `confirm` `public-health` reporting"
+      end
     end
   end
 end
