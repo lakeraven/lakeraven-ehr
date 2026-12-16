@@ -51,6 +51,9 @@ module LabResultsStepHelpers
   def open_lab_results!(params = {})
     open_lab_patient!
     @lab_range = params
+    # Opening the patient context writes its own audit row at the same frozen
+    # instant; mark the high-water id so the Then sees only the lab read's rows.
+    @lab_audit_floor = Lakeraven::EHR::AuditEvent.maximum(:id) || 0
     get "#{PatientBannerTestHelper::MOUNT}/patients/#{@lab_dfn}/labs", params
   end
 end
@@ -168,8 +171,14 @@ end
 
 Then("the access is recorded against the patient and the provider") do
   assert_equal 200, current_response.status, html_response_body[0, 800]
-  event = Lakeraven::EHR::AuditEvent.where(entity_type: "Patient", entity_identifier: @lab_dfn).recent.first
-  assert event, "expected an AuditEvent for Patient/#{@lab_dfn}"
-  assert_equal "R", event.action
-  assert_equal PatientBannerTestHelper::DUZ, event.agent_who_identifier
+  refute_nil @lab_audit_floor, "the lab results GET did not record an audit high-water mark"
+  events = Lakeraven::EHR::AuditEvent
+             .where(entity_type: "Patient", entity_identifier: @lab_dfn)
+             .where("id > ?", @lab_audit_floor).order(:id).to_a
+  refute_empty events, "expected the lab results read to write an AuditEvent for Patient/#{@lab_dfn}"
+  read = events.find do |e|
+    e.action == "R" && e.outcome == "0" && e.agent_who_identifier == PatientBannerTestHelper::DUZ
+  end
+  assert read, "expected a successful read (R/0) by DUZ #{PatientBannerTestHelper::DUZ} among " \
+               "#{events.map { |e| [ e.action, e.outcome, e.agent_who_identifier ] }.inspect}"
 end
