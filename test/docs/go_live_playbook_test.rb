@@ -1079,7 +1079,13 @@ module Lakeraven
         "allergies" => /allerg/i,
         "immunizations" => /immuniz/i,
         "C-CDA import" => /C-CDA/i,
-        "SMART apps or API clients" => /API|SMART/
+        "SMART apps or API clients" => /API|SMART/,
+        "screenings" => /screening/i,
+        "chief complaints" => /chief complaint/i,
+        "allergy reviews" => /allergy review/i,
+        "referrals" => /referral/i,
+        "notifications" => /notification/i,
+        "measure import" => /measure import|Measure\/\$import/i
       }.freeze
 
       NOTHING_FOUND = /finding nothing|nothing found|finds nothing/i
@@ -1212,6 +1218,87 @@ module Lakeraven
         ok = items.any? { |l| l.match?(/public.health/i) && l.match?(/confirm/i) }
         assert ok, "phase #{phase_label(6)}: public-health reporting: a `#### 7 days before` or `#### 24 hours " \
                    "before` checklist item must `confirm` `public-health` reporting"
+      end
+
+      # --- 7g. round-2 gate findings ---
+
+      # Sentences of a block of text, split after `.`, `!` or `?` followed by whitespace.
+      def sentences(text)
+        text.gsub(/\s+/, " ").split(/(?<=[.!?])\s+/)
+      end
+
+      # 2. Post-rollback count covers Lakeraven EHR's own database.
+      test "rollback criteria count entries after the rollback in RPMS and Lakeraven EHR's own database" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /positive count/i, /RPMS/, /(?:own|Lakeraven EHR(?:'s)?) database/i)
+        assert ok, "phase #{phase_label(6)}: post-rollback count: a rollback criteria block must say the `positive " \
+                   "count` covers `RPMS` and Lakeraven EHR's `own database` (screenings, in-clinic signed consents " \
+                   "and C-CDA import reconciliation sessions are stored there, not in RPMS, so an RPMS-only count " \
+                   "cannot see them)"
+      end
+
+      # 3. No use of Lakeraven EHR until rollback sign-off.
+      test "rollback criteria say nobody uses Lakeraven EHR until rollback sign-off, not even for lookups" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, /rollback sign-off/i, /even for lookups|not even for lookups/i)
+        assert ok, "phase #{phase_label(6)}: no rollback sign-off: a rollback criteria block must say that until " \
+                   "`rollback sign-off` nobody uses Lakeraven EHR, `not even for lookups` (an open write path must " \
+                   "change how Lakeraven EHR is used, not only mean staff keep charting on paper)"
+      end
+
+      # 4. Go/no-go written confirmation covers sessions and tokens.
+      test "go/no-go criteria require written confirmation that rollback ends open sessions and revokes tokens" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? do |b|
+          b.text.match?(/rollback/i) && b.text.match?(/open sessions?/i) && b.text.match?(/revok/i) &&
+            b.text.match?(/in writing|written/i) && b.text.include?("no-go")
+        end
+        assert ok, "phase #{phase_label(6)}: rollback read-only method: a go/no-go item must say the `written` " \
+                   "pre-go-live confirmation of the `rollback` method covers ending `open sessions` and " \
+                   "`revoking` issued tokens, not only removing keys, and that without it the answer is `no-go`"
+      end
+
+      # 5. 24-hour and 7-day checklist items cover ending open sessions.
+      test "24 hours before rollback read-only confirmation covers ending open sessions" do
+        assert_playbook_exists
+        items = window_items(6, "#### 24 hours before").select { |l| l.match?(/rollback/i) && l.match?(/read-only/i) }
+        refute_empty items, "phase #{phase_label(6)}: `#### 24 hours before` has no item about the `rollback` " \
+                            "`read-only` method"
+        bad = items.grep_v(/open sessions?/i)
+        assert_empty bad, "phase #{phase_label(6)}: rollback read-only method: the `#### 24 hours before` rollback " \
+                          "read-only item must cover ending `open sessions`, not only removing keys and a test " \
+                          "login: #{bad.inspect}"
+      end
+
+      test "7 days before downtime drill rehearses ending open sessions" do
+        assert_playbook_exists
+        items = window_items(6, "#### 7 days before").grep(/downtime drill/i)
+        refute_empty items, "phase #{phase_label(6)}: `#### 7 days before` has no `downtime drill` item"
+        bad = items.grep_v(/open sessions?/i)
+        assert_empty bad, "phase #{phase_label(6)}: rollback read-only method: the `#### 7 days before` " \
+                          "`downtime drill` item must rehearse ending `open sessions`: #{bad.inspect}"
+      end
+
+      # 6. A failed or unreconciled count is escalated and the data treated as unknown.
+      test "rollback criteria escalate a count that cannot be confirmed and treat the data as unknown" do
+        assert_playbook_exists
+        ok = blocks(rollback_body).any? do |b|
+          b.text.match?(/cannot confirm/i) &&
+            sentences(b.text).any? { |s| s.match?(/count/i) && s.match?(/escalat|IT contact/i) && s.match?(/unknown/i) }
+        end
+        assert ok, "phase #{phase_label(6)}: post-rollback count: a rollback criteria block that says `cannot " \
+                   "confirm` must say, in one sentence about the `count`, what happens when it fails or does not " \
+                   "reconcile: it is `escalated` (or goes to the `IT contact`) and the data is treated as `unknown`"
+      end
+
+      # 7. Public-health reporting: the signers' exception does not apply.
+      test "go/no-go public-health reporting item says the signers' exception does not apply" do
+        assert_playbook_exists
+        items = go_no_go_items.select { |b| b.text.match?(/public.health/i) }
+        refute_empty items, "phase #{phase_label(6)}: go/no-go criteria have no `public-health` item"
+        ok = items.any? { |b| b.text.match?(/exception/i) }
+        assert ok, "phase #{phase_label(6)}: public-health reporting: the go/no-go `public-health` item must say " \
+                   "the signers' `exception` does not apply to it"
       end
     end
   end
