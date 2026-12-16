@@ -29,9 +29,20 @@ module Lakeraven
         1336 => 3, # migration run
         915 => 6,  # downtime snapshot
         134 => 6,  # rollback
-        1344 => 7, # post-go-live access review
-        961 => 4   # BAA recorded
+        1344 => 7  # post-go-live access review
       }.freeze
+
+      # Every lakeraven-ehr issue the playbook may cite. All are verified OPEN, so a block
+      # linking one must say `Not built yet`. An issue not listed here must not be cited.
+      OPEN_ISSUES = [ 134, 175, 176, 225, 229, 405, 503, 531, 534, 560, 708, 906, 915, 961,
+                      1218, 1273, 1274, 1275, 1336, 1344 ].freeze
+
+      ISSUE_NUMBER = %r{https://github\.com/lakeraven/lakeraven-ehr/issues/(\d+)}
+
+      TRAINING_ROLES = [ "Providers", "Front desk", "Clinical staff", "Billing", "Office manager",
+                         "IT", "Super-users" ].freeze
+
+      PHONE = /(?:\+1[ .-]?)?\(?\d{3}\)?[ .-](\d{3})[ .-](\d{4})/
 
       ANCHORS = {
         1 => [ "project owner", "clinical lead", "billing lead", "it contact", "super-user",
@@ -40,7 +51,7 @@ module Lakeraven
         3 => [ "active patients", "inactive", "documents", "balance forward", "sandbox",
                "reconcile", "sample audit", "sign-off" ],
         4 => [ "baa", "access list", "audit trail", "in transit", "at rest" ],
-        5 => [ "providers", "front desk", "clinical staff", "billing", "office manager", "it",
+        5 => [ "providers", "front desk", "clinical staff", "billing", "office manager",
                "hours", "super-users", "first" ],
         6 => [ "logs in", "devices", "labs", "e-prescribing", "clearinghouse", "patient portal",
                "downtime drill", "go/no-go meeting", "25 to 40 percent" ],
@@ -110,6 +121,57 @@ module Lakeraven
 
       def phase_label(phase)
         PHASES.fetch(phase).delete_prefix("## ")
+      end
+
+      Block = Struct.new(:kind, :text)
+
+      LIST_START = /\A(- |\d+\. )/
+
+      # Splits lines into blocks: a list item (`- ` or `N. ` plus indented continuation lines),
+      # a paragraph (consecutive non-blank, non-heading, non-table lines) or a single table row.
+      def blocks(source)
+        source.each_with_object([]) do |line, out|
+          prev = out.last
+          if line.strip.empty? || line.start_with?("#")
+            out << Block.new(:break, "")
+          elsif line.start_with?("|")
+            out << Block.new(:row, line)
+          elsif line.match?(LIST_START)
+            out << Block.new(:item, line)
+          elsif line.match?(/\A\s/) && prev&.kind == :item
+            prev.text += "\n#{line}"
+          elsif prev&.kind == :para
+            prev.text += "\n#{line}"
+          else
+            out << Block.new(:para, line)
+          end
+        end.reject { |b| b.kind == :break }
+      end
+
+      def issue_link(number)
+        /#{Regexp.escape(ISSUE_URL)}#{number}(?!\d)/
+      end
+
+      def not_built?(block)
+        block.text.include?("Not built yet")
+      end
+
+      def blocks_linking(source, numbers)
+        blocks(source).select { |b| Array(numbers).any? { |n| b.text.match?(issue_link(n)) } }
+      end
+
+      # Asserts some block in the phase links one of the issues and says `Not built yet`.
+      def assert_unbuilt_link(phase, numbers, what)
+        linked = blocks_linking(section(phase), numbers)
+        ok = linked.any? { |b| not_built?(b) }
+        refs = Array(numbers).map { |n| "##{n}" }.join(" or ")
+        assert ok, "phase #{phase_label(phase)}: #{what} must link #{refs} in a block saying `Not built yet`"
+      end
+
+      def assert_section_includes(phase, phrases)
+        body = section(phase).join("\n").downcase
+        missing = phrases.reject { |p| body.include?(p) }
+        assert_empty missing, "phase #{phase_label(phase)}: section is missing #{missing.inspect}"
       end
 
       # --- 1. existence ----------------------------------------------------
@@ -242,6 +304,43 @@ module Lakeraven
         end
       end
 
+      test "every cited lakeraven-ehr issue is a verified open issue" do
+        assert_playbook_exists
+        cited = text.scan(ISSUE_NUMBER).flatten.map(&:to_i).uniq
+        unknown = cited - OPEN_ISSUES
+        assert_empty unknown, "playbook cites issues not in the verified OPEN_ISSUES list: #{unknown.inspect}"
+      end
+
+      test "every block linking an open issue says Not built yet and never Built" do
+        assert_playbook_exists
+        linked = blocks_linking(lines, OPEN_ISSUES)
+        refute_empty linked, "expected blocks linking open lakeraven-ehr issues"
+        missing = linked.reject { |b| not_built?(b) }.map(&:text)
+        assert_empty missing, "blocks linking an open issue must say `Not built yet`: #{missing.inspect}"
+        built = linked.select { |b| b.text.match?(/\bBuilt\b/) }.map(&:text)
+        assert_empty built, "blocks linking an open issue must not say `Built`: #{built.inspect}"
+      end
+
+      # --- 6b. interfaces are product-dependent ---------------------------------
+
+      test "go-live readiness marks e-prescribing, lab interface and patient portal Not built yet" do
+        assert_playbook_exists
+        assert_unbuilt_link(6, [ 405, 708 ], "e-prescribing")
+        assert_unbuilt_link(6, 1275, "the lab interface")
+        assert_unbuilt_link(6, 225, "the patient portal")
+      end
+
+      test "go-live readiness marks the clearinghouse Not built yet" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? { |b| b.text.match?(/clearinghouse/i) && not_built?(b) }
+        assert ok, "phase #{phase_label(6)}: a block must mention the clearinghouse and say `Not built yet`"
+      end
+
+      test "go-live readiness names a fallback and never verifies an interface against a mock" do
+        assert_playbook_exists
+        assert_section_includes(6, [ "fallback", "mock" ])
+      end
+
       # --- 7. go/no-go ---------------------------------------------------------
 
       test "go-live readiness has go/no-go criteria before the checklist, signed off by project owner and clinical lead" do
@@ -254,6 +353,53 @@ module Lakeraven
         assert signer, "phase #{phase_label(6)}: go/no-go criteria need a line starting `**Signed off by:**`"
         assert_match(/project owner/i, signer, "phase #{phase_label(6)}: go/no-go sign-off must name the project owner")
         assert_match(/clinical lead/i, signer, "phase #{phase_label(6)}: go/no-go sign-off must name the clinical lead")
+        refute_match(/alone|informed/i, signer,
+                     "phase #{phase_label(6)}: go/no-go sign-off must not let one signer act alone or merely be informed")
+      end
+
+      test "go/no-go criteria make an unsigned migration a no-go for switching clinics only" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/migration/i) }
+        ok = items.any? { |b| b.text.match?(/switching clinics/i) && b.text.match?(/no-go/i) }
+        assert ok, "phase #{phase_label(6)}: a go/no-go item about migration must say `switching clinics` and `no-go`"
+      end
+
+      test "go/no-go criteria make a missing second-factor decision a no-go" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        items = blocks(body).select { |b| b.kind == :item && b.text.match?(/second factor/i) }
+        ok = items.any? { |b| b.text.match?(/no-go/i) }
+        assert ok, "phase #{phase_label(6)}: a go/no-go item about the second factor must say `no-go`"
+      end
+
+      test "downtime drill runs on paper while the snapshot is not built" do
+        assert_playbook_exists
+        linked = blocks_linking(section(6), 915)
+        refute_empty linked, "phase #{phase_label(6)}: the downtime drill must link ##{915}"
+        missing = linked.reject { |b| b.text.match?(/paper/i) }.map(&:text)
+        assert_empty missing, "phase #{phase_label(6)}: every block linking #915 must say `paper`: #{missing.inspect}"
+      end
+
+      test "rollback criteria fall back to paper and claim no in-product rollback" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        bs = blocks(body)
+        assert bs.any? { |b| b.text.match?(issue_link(134)) && not_built?(b) },
+               "phase #{phase_label(6)}: rollback criteria must link #134 in a block saying `Not built yet`"
+        assert_match(/paper/i, body.join("\n"), "phase #{phase_label(6)}: rollback criteria must name paper as a fallback")
+        claims = bs.reject { |b| not_built?(b) }.select { |b| b.text.match?(/in-product rollback|within minutes/i) }
+        assert_empty claims.map(&:text),
+                     "phase #{phase_label(6)}: rollback criteria must not promise `in-product rollback` or " \
+                     "`within minutes` outside a `Not built yet` block"
+      end
+
+      test "rollback criteria let a patient-safety trigger apply at any time" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        joined = body.join("\n").downcase
+        missing = [ "patient-safety", "at any time" ].reject { |p| joined.include?(p) }
+        assert_empty missing, "phase #{phase_label(6)}: rollback criteria are missing #{missing.inspect}"
       end
 
       test "go-live readiness has rollback criteria before the checklist stating how long a rollback takes" do
@@ -282,6 +428,59 @@ module Lakeraven
         end
       end
 
+      # --- 7b. fail-closed and timing rules ------------------------------------
+
+      test "migrate fails closed: not ready for cutover, with a final load and data freeze" do
+        assert_playbook_exists
+        assert_section_includes(3, [ "not ready for cutover", "final load", "data freeze" ])
+      end
+
+      test "migrate depends on compliance, and exit depends on plan" do
+        assert_playbook_exists
+        line = line_starting(3, "**Depends on:**").to_s
+        assert_includes line, "4. Compliance", "phase #{phase_label(3)}: must depend on `4. Compliance` (BAA first): #{line}"
+        line = line_starting(2, "**Depends on:**").to_s
+        assert_includes line, "1. Plan", "phase #{phase_label(2)}: must depend on `1. Plan`: #{line}"
+      end
+
+      test "back-planned timeline has a final load row" do
+        assert_playbook_exists
+        stop = lines.index(PHASES[1]) || lines.length
+        rows = lines[0...stop].select { |l| l.start_with?("|") }
+        assert rows.any? { |r| r.match?(/final load/i) },
+               "back-planned timeline (before #{PHASES[1]}): needs a row mentioning `final load`"
+      end
+
+      test "compliance covers 42 CFR Part 2, subcontractors and unbuilt SUD labelling" do
+        assert_playbook_exists
+        assert_section_includes(4, [ "42 cfr part 2", "subcontractor" ])
+        assert_unbuilt_link(4, 906, "SUD labelling")
+      end
+
+      test "a new clinic's baseline is its own first four weeks, never a borrowed figure" do
+        assert_playbook_exists
+        assert_section_includes(1, [ "new clinic", "first four weeks" ])
+        refute_match(/borrow/i, text, "playbook must not suggest a borrowed baseline figure")
+      end
+
+      test "plan checklist checks the prior contract's notice period" do
+        assert_playbook_exists
+        assert checklist_items(1).any? { |l| l.match?(/notice period/i) },
+               "phase #{phase_label(1)}: a checklist item must check the `notice period` before G is fixed"
+      end
+
+      test "exit sets the termination effective date after the overlap" do
+        assert_playbook_exists
+        assert_section_includes(2, [ "effective date", "after the overlap" ])
+      end
+
+      test "training table has a row for every role group" do
+        assert_playbook_exists
+        firsts = section(5).select { |l| l.start_with?("| ") }.map { |l| l.split("|")[1].to_s.strip.downcase }
+        missing = TRAINING_ROLES.reject { |r| firsts.any? { |c| c.start_with?(r.downcase) } }
+        assert_empty missing, "phase #{phase_label(5)}: training table is missing rows for #{missing.inspect}"
+      end
+
       # --- 8. content anchors -------------------------------------------------
 
       ANCHORS.each do |phase, anchors|
@@ -305,8 +504,8 @@ module Lakeraven
         assert_no_match(/\d{3}-\d{2}-\d{4}/, text, "playbook contains an SSN-shaped number")
         assert_no_match(/\b\d{10}\b/, text, "playbook contains a 10-digit (NPI-shaped) number")
 
-        phones = text.to_enum(:scan, /\(?\d{3}\)?[ .-](\d{3}-\d{4})/).map { Regexp.last_match }
-        real_phones = phones.reject { |m| m[1].match?(/\A555-01\d\d\z/) }.map { |m| m[0] }
+        phones = text.to_enum(:scan, PHONE).map { Regexp.last_match }
+        real_phones = phones.reject { |m| m[1] == "555" && m[2].match?(/\A01\d\d\z/) }.map { |m| m[0] }
         assert_empty real_phones, "playbook contains non-fictional phone numbers (use 555-01xx): #{real_phones.inspect}"
 
         emails = text.scan(/[\w.+-]+@([\w-]+(?:\.[\w-]+)+)/).flatten
