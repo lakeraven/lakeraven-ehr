@@ -7,11 +7,14 @@ module Lakeraven
     # A patient's RPMS goals as Goal records (#1338). RpmsRpc::PatientGoal lists
     # deleted goals too, so those are left out. Only the status codes with an
     # evidenced meaning are mapped (A active, ME met); any other code, or a
-    # goal with no name, raises UnreadableGoals rather than guessing.
+    # goal with no name, raises UnreadableGoals rather than guessing. A goal not
+    # set (its setting is not "GOAL SET") has no evidenced meaning, so it is not
+    # shown as a goal; that raises UnreadableGoals too.
     class GoalGateway
       class UnreadableGoals < StandardError; end
 
       DELETED = "D"
+      GOAL_SET = "GOAL SET"
       LIFECYCLE = {
         "A" => { lifecycle_status: "active" },
         "ME" => { lifecycle_status: "completed", achievement_status: "achieved" }
@@ -30,6 +33,8 @@ module Lakeraven
       end
 
       def self.build(dfn, row)
+        raise UnreadableGoals, "goal is not set" unless row[:setting] == GOAL_SET
+
         mapping = LIFECYCLE[row[:status]]
         raise UnreadableGoals, "goal status has no mapping" unless mapping
         raise UnreadableGoals, "goal has no name" if row[:name].to_s.strip.empty?
