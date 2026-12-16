@@ -174,6 +174,34 @@ module Lakeraven
         end
       end
 
+      # Round 3 (#1338 gate review): RpmsRpc::PatientGoal rows carry setting
+      # "GOAL SET" or "GOAL NOT SET". Nothing evidences what a NOT SET row's
+      # other fields mean, so any non-deleted row whose setting is not exactly
+      # "GOAL SET" is unreadable rather than shown or guessed at.
+      test "an active, named GOAL NOT SET row raises UnreadableGoals, never reads as a goal" do
+        row = goal_row(ien: 17, status: "A", status_name: "ACTIVE", name: "Reduce A1C").merge(setting: "GOAL NOT SET")
+
+        assert_raises(GoalGateway::UnreadableGoals) do
+          GoalGateway.for_patient(DFN, via: FakePatientGoal.new([ walk_row, row ]))
+        end
+      end
+
+      test "a row with no setting raises UnreadableGoals" do
+        row = goal_row(ien: 18, status: "A", status_name: "ACTIVE", name: "Reduce A1C").merge(setting: nil)
+
+        assert_raises(GoalGateway::UnreadableGoals) do
+          GoalGateway.for_patient(DFN, via: FakePatientGoal.new([ walk_row, row ]))
+        end
+      end
+
+      test "a deleted GOAL NOT SET row is simply left out" do
+        row = deleted_row.merge(setting: "GOAL NOT SET")
+
+        goals = GoalGateway.for_patient(DFN, via: FakePatientGoal.new([ walk_row, row ]))
+
+        assert_equal [ "Walk 20 minutes daily" ], goals.map(&:description)
+      end
+
       test "each goal serializes as a FHIR Goal with lifecycleStatus, subject and target due date" do
         walk, tobacco = GoalGateway.for_patient(DFN, via: FakePatientGoal.new([ walk_row, tobacco_row ]))
 

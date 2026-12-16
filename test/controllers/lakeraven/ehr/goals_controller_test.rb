@@ -240,6 +240,41 @@ module Lakeraven
         assert_equal "Forbidden: Patient context mismatch", response.body
         assert_empty RpmsStandIn.calls(RpmsRpc::PatientGoal, :for_patient)
       end
+      # Round 3 (#1338 gate review).
+
+      test "a GOAL NOT SET row: goals could not be read (503), never shown as a goal" do
+        RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, DFN, with: [
+          goal_row(ien: 17, status: "A", status_name: "ACTIVE", name: "Reduce A1C").merge(setting: "GOAL NOT SET")
+        ])
+
+        get GOALS
+
+        assert_goals_unreadable!
+        refute_includes response.body, "Reduce A1C"
+      end
+
+      # Reports the RPMS connection closed on GoalsController for the block.
+      def with_rpms_connection_closed
+        klass = GoalsController
+        klass.define_method(:rpms_connection_closed?) { true }
+        klass.send(:private, :rpms_connection_closed?)
+        yield
+      ensure
+        klass.remove_method(:rpms_connection_closed?)
+      end
+
+      test "an unmapped goal status with the RPMS connection closed: 503 unreadable, the session is not ended" do
+        RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, DFN, with: [
+          goal_row(ien: 15, status: "S", status_name: "STOPPED", name: "Lose 10 pounds")
+        ])
+
+        with_rpms_connection_closed { get GOALS }
+
+        assert_goals_unreadable!
+        refute_predicate response, :redirect?
+        refute_match(/sign in again/i, flash[:alert].to_s)
+        assert_equal 1, RpmsStandIn.calls(RpmsRpc::PatientGoal, :for_patient).size, "the goal read was made"
+      end
     end
   end
 end
