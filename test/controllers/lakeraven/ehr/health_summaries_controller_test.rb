@@ -2,6 +2,7 @@
 
 require "test_helper"
 require_relative "../../../support/patient_banner_test_helper"
+require_relative "../../../support/health_summary_report_text"
 
 module Lakeraven
   module EHR
@@ -12,6 +13,7 @@ module Lakeraven
     # empty summary as complete.
     class HealthSummariesControllerTest < ActionDispatch::IntegrationTest
       include PatientBannerTestHelper
+      include IhsFeatureAvailabilityTestHelper
 
       DFN = "3"
       OTHER_DFN = "2"
@@ -21,8 +23,9 @@ module Lakeraven
       BROKER_SECRET = "BROKER-FAULT-QX7731"
       ERROR_SUMMARY_SECRET = "ERROR-SUMMARY-ZP4410"
 
-      def summary_for(type, sections: default_sections)
-        { type: type, generated_at: Time.new(2026, 12, 1, 9, 0, 0), sections: sections, raw_content: "raw" }
+      # raw_content is the complete report the sections were parsed from.
+      def summary_for(type, sections: default_sections, raw_content: HealthSummaryReportText.report(type, sections))
+        { type: type, generated_at: Time.new(2026, 12, 1, 9, 0, 0), sections: sections, raw_content: raw_content }
       end
 
       def default_sections
@@ -45,6 +48,7 @@ module Lakeraven
       end
 
       teardown do
+        teardown_restricted_backend
         restore_forgery_protection!
         teardown_oauth!
         RpmsRpc.configure { |c| c.client = @original_client }
@@ -135,6 +139,54 @@ module Lakeraven
         assert_empty type_calls
       end
 
+      # -- Session patient context, credential, capability --------------------
+
+      def assert_no_health_summary_read!
+        assert_empty summary_calls, "no health summary may be asked for"
+        assert_empty type_calls, "no summary type list may be read"
+        assert_nil page.at_css("#health-summary")
+      end
+
+      test "a valid DocumentReference token with no patient context opened in the session is forbidden, no RPMS call" do
+        reset! # a fresh browser session: signed in, but no patient context opened
+        sign_in_clinician!(scopes: SCOPES)
+
+        get SUMMARY
+
+        assert_response :forbidden
+        assert_no_health_summary_read!
+      end
+
+      test "the session's context opened for another patient does not open this one's health summary" do
+        reset!
+        sign_in_clinician!(scopes: SCOPES)
+        open_patient_context!(OTHER_DFN)
+
+        get SUMMARY
+
+        assert_response :forbidden
+        assert_no_health_summary_read!
+      end
+
+      test "no token at all is unauthorized and no health summary is read" do
+        reset! # a fresh browser: no session, no credential
+
+        get SUMMARY
+
+        assert_response :unauthorized
+        assert_no_health_summary_read!
+      end
+
+      test "a backend without pcc_screens says the feature is not available and reads no health summary" do
+        with_restricted_backend(capabilities: BackendRegistry::CAPABILITIES.without(:pcc_screens)) do
+          get SUMMARY
+        end
+
+        assert_response :not_found
+        assert_match(/not available on this system/i, response.body)
+        assert_no_health_summary_read!
+      end
+
       # -- Rendering ----------------------------------------------------------
 
       test "with no type, the default ADULT REGULAR summary is shown in its sections" do
@@ -214,6 +266,33 @@ module Lakeraven
         assert_includes page.at_css("section.health-summary-section pre")&.text.to_s, "<script>alert('hs')</script>"
       end
 
+      test "a site type name and a section name carrying markup render escaped" do
+        evil_type = %("><img src=x onerror=alert(1)>)
+        RpmsStandIn.answer(RpmsRpc::HealthSummary, :summary_types,
+                           with: [ { ien: "7", name: "ADULT REGULAR" }, { ien: "13", name: evil_type } ])
+        answer_summary do |_dfn, summary_type: nil, **|
+          summary_for(summary_type, sections: [
+            { name: "<b>bold</b>", content: "DEMOPATIENT,MARA  F  DOB 06/30/1997\n" }
+          ])
+        end
+
+        get SUMMARY, params: { type: evil_type }
+
+        assert_response :success
+        container = page.at_css("#health-summary")
+        assert container, "expected #health-summary"
+        assert_equal evil_type, container["data-summary-type"]
+        assert_empty page.css("img[onerror]"), "no img[onerror] element may be rendered"
+        assert_empty page.css("img"), "the type name renders no img element"
+        assert_empty container.css("b"), "no b element inside #health-summary"
+        assert_equal "<b>bold</b>", container.at_css("section.health-summary-section h3")&.text&.strip
+        refute_includes response.body, evil_type
+        refute_includes response.body, "<b>bold</b>"
+        assert_includes response.body, "&lt;b&gt;bold&lt;/b&gt;"
+        assert_includes response.body, "&lt;img src=x onerror=alert(1)&gt;"
+        assert_equal evil_type, summary_calls.first&.dig(:kwargs, :summary_type)
+      end
+
       test "no type and ADULT REGULAR is not a site type: the user is asked to pick one and no summary is requested" do
         RpmsStandIn.answer(RpmsRpc::HealthSummary, :summary_types,
                            with: [ { ien: "9", name: "PEDIATRIC" }, { ien: "11", name: "DIABETES STANDARD" } ])
@@ -288,6 +367,35 @@ module Lakeraven
         get SUMMARY
 
         assert_summary_unreadable!
+        refute_includes response.body, "DEMOPATIENT,MARA  F  DOB"
+      end
+
+      test "for_patient answers a report cut off before its END line: 503, could not be read, no summary" do
+        sections = default_sections
+        answer_summary(summary_for("ADULT REGULAR", sections: sections,
+                                   raw_content: HealthSummaryReportText.report("ADULT REGULAR", sections, ending: false)))
+
+        get SUMMARY
+
+        assert_summary_unreadable!
+        refute_includes response.body, "DEMOPATIENT,MARA  F  DOB"
+        refute_includes response.body, "TD  06/01/2020"
+      end
+
+      test "for_patient answers a report that faulted after partial output: 503, the fault text never shown" do
+        fault = RpmsRpc::HealthSummary::REPORT_FAULT
+        sections = [
+          { name: "DEMOGRAPHICS", content: "DEMOPATIENT,MARA  F  DOB 06/30/1997\n#{fault}\n#{HealthSummaryReportText::FAULT_DETAIL}\n" }
+        ]
+        answer_summary(summary_for("ADULT REGULAR", sections: sections,
+                                   raw_content: HealthSummaryReportText.faulted_report("ADULT REGULAR", default_sections.first(1))))
+
+        get SUMMARY
+
+        assert_summary_unreadable!
+        refute_includes response.body, fault
+        refute_includes response.body, "The error was"
+        refute_includes response.body, "GVUNDEF"
         refute_includes response.body, "DEMOPATIENT,MARA  F  DOB"
       end
 

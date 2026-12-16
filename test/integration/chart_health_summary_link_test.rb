@@ -7,10 +7,13 @@ require "test_helper"
 # Sign-on grants no DocumentReference scope here, so these tokens add it
 # themselves.
 class ChartHealthSummaryLinkTest < ActionDispatch::IntegrationTest
+  include IhsFeatureAvailabilityTestHelper
+
   CHART_OPTION = [ "CIAV VUECENTRIC" ].freeze
   HEALTH_SUMMARY_HREF = "/lakeraven-ehr/patients/1/health_summary"
 
   teardown do
+    teardown_restricted_backend
     Doorkeeper::AccessToken.delete_all
     Doorkeeper::Application.delete_all
   end
@@ -26,6 +29,19 @@ class ChartHealthSummaryLinkTest < ActionDispatch::IntegrationTest
 
   test "the chart offers no health summary link to a token without DocumentReference read" do
     get "/lakeraven-ehr/patients/1", headers: signed_on_as(%i[orders_enter])
+
+    assert_response :ok
+    assert_select "a[href='#{HEALTH_SUMMARY_HREF}']", count: 0
+    assert_select "a[href^='#{HEALTH_SUMMARY_HREF}']", count: 0
+  end
+
+  test "the chart offers no health summary link on a backend without pcc_screens, even with DocumentReference read" do
+    headers = signed_on_as(%i[orders_enter], extra_scopes: "user/DocumentReference.read")
+
+    with_restricted_backend(capabilities: Lakeraven::EHR::BackendRegistry::CAPABILITIES.without(:pcc_screens)) do
+      refute Lakeraven::EHR::BackendRegistry.current.provides?(:pcc_screens), "guard: the backend withholds pcc_screens"
+      get "/lakeraven-ehr/patients/1", headers: headers
+    end
 
     assert_response :ok
     assert_select "a[href='#{HEALTH_SUMMARY_HREF}']", count: 0

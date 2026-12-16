@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../../support/health_summary_report_text"
 
 # A patient's RPMS health summary, by type (#1339). Read only, over
 # RpmsRpc::HealthSummary (summary_types, for_patient). The broker client
@@ -45,8 +46,9 @@ module Lakeraven
         end
       end
 
-      def summary(type = "ADULT REGULAR", sections: default_sections)
-        { type: type, generated_at: Time.new(2026, 12, 1, 9, 0, 0), sections: sections, raw_content: "raw" }
+      # raw_content is the complete report the sections were parsed from.
+      def summary(type = "ADULT REGULAR", sections: default_sections, raw_content: HealthSummaryReportText.report(type, sections))
+        { type: type, generated_at: Time.new(2026, 12, 1, 9, 0, 0), sections: sections, raw_content: raw_content }
       end
 
       def default_sections
@@ -268,6 +270,139 @@ module Lakeraven
         calls = RpmsStandIn.calls(RpmsRpc::HealthSummary, :for_patient)
         assert_equal 1, calls.size
         assert_equal "ADULT REGULAR", calls.first[:kwargs][:summary_type]
+      end
+
+      # -- a truncated or faulted report never reads as complete (#1339) -----
+      #
+      # for_patient's reply carries raw_content, the report text. A complete
+      # IHS report's last non-blank line starts with "*** END "; REPORT_FAULT
+      # is what HSX^ORWRPBHS prints when generating it faults, after whatever
+      # it had printed already.
+
+      def for_patient_with(reply)
+        HealthSummaryGateway.for_patient(DFN, summary_type: "ADULT REGULAR", via: FakeHealthSummary.new(summary: reply))
+      end
+
+      test "a complete report (sections, the END line last, no fault) is a summary" do
+        result = for_patient_with(summary)
+
+        assert_equal "ADULT REGULAR", result[:type]
+        assert_equal [ "DEMOGRAPHICS", "IMMUNIZATIONS" ], result[:sections].map { |s| s[:name] }
+      end
+
+      test "blank lines after the END line still read as complete" do
+        result = for_patient_with(summary(raw_content: "#{HealthSummaryReportText.report('ADULT REGULAR', default_sections)}\n  \n\n"))
+
+        assert_equal [ "DEMOGRAPHICS", "IMMUNIZATIONS" ], result[:sections].map { |s| s[:name] }
+      end
+
+      test "a reply without raw_content raises Unreadable" do
+        reply = summary.except(:raw_content)
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(reply) }
+      end
+
+      [ nil, 7, [ "*** END  CONFIDENTIAL PATIENT INFORMATION" ], { text: "x" } ].each do |raw|
+        test "raw_content that is not a String (#{raw.inspect}) raises Unreadable" do
+          assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: raw)) }
+        end
+      end
+
+      test "empty raw_content raises Unreadable" do
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: "")) }
+      end
+
+      test "a report cut off before its END line raises Unreadable" do
+        truncated = HealthSummaryReportText.report("ADULT REGULAR", default_sections, ending: false)
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: truncated)) }
+      end
+
+      test "a report whose last non-blank line is not the END line (text after it) raises Unreadable" do
+        trailing = "#{HealthSummaryReportText.report('ADULT REGULAR', default_sections)}TD  06/01/2020\n"
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: trailing)) }
+      end
+
+      test "an END line that is not at the start of the last line does not count" do
+        complete = HealthSummaryReportText.report("ADULT REGULAR", default_sections)
+        shifted = complete.sub(HealthSummaryReportText::END_LINE, "  x #{HealthSummaryReportText::END_LINE}")
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: shifted)) }
+      end
+
+      test "a report that printed REPORT_FAULT after partial output raises Unreadable, even ending with the END line" do
+        faulted = HealthSummaryReportText.faulted_report("ADULT REGULAR", default_sections.first(1))
+
+        assert_raises(HealthSummaryGateway::Unreadable) do
+          for_patient_with(summary(sections: default_sections.first(1), raw_content: faulted))
+        end
+      end
+
+      test "REPORT_FAULT anywhere within a line raises Unreadable" do
+        complete = HealthSummaryReportText.report("ADULT REGULAR", default_sections)
+        faulted = complete.sub("TD  06/01/2020", "TD  06/01/2020   #{RpmsRpc::HealthSummary::REPORT_FAULT}")
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: faulted)) }
+      end
+
+      test "Unreadable for a faulted report does not carry the fault's text" do
+        faulted = HealthSummaryReportText.faulted_report("ADULT REGULAR", default_sections)
+
+        error = assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(summary(raw_content: faulted)) }
+        refute_includes error.message, "GVUNDEF"
+        refute_includes error.message, "DEMO,ALICE"
+      end
+
+      # -- the same, through the broker client's own parser ----------------
+
+      def parsed(text, type = "ADULT REGULAR")
+        RpmsRpc::HealthSummary.send(:parse_health_summary, text, type)
+      end
+
+      test "parsed: a complete synthetic report is a summary of its sections" do
+        reply = parsed(HealthSummaryReportText.report("ADULT REGULAR", default_sections))
+        assert_equal [ "DEMOGRAPHICS", "IMMUNIZATIONS" ], reply[:sections].map { |s| s[:name] }, "fixture guard: the parser reads the banners"
+
+        result = for_patient_with(reply)
+
+        assert_equal "ADULT REGULAR", result[:type]
+        assert_equal [ "DEMOGRAPHICS", "IMMUNIZATIONS" ], result[:sections].map { |s| s[:name] }
+        assert_includes result[:sections].last[:content], "TD  06/01/2020"
+      end
+
+      test "parsed: the same report with its END line removed raises Unreadable" do
+        reply = parsed(HealthSummaryReportText.report("ADULT REGULAR", default_sections, ending: false))
+        assert_equal [ "DEMOGRAPHICS", "IMMUNIZATIONS" ], reply[:sections].map { |s| s[:name] }, "fixture guard: it parses to sections"
+        refute reply.key?(:error)
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(reply) }
+      end
+
+      test "parsed: a section, then REPORT_FAULT and its error line, raises Unreadable" do
+        reply = parsed(HealthSummaryReportText.faulted_report("ADULT REGULAR", default_sections.first(1)))
+        assert_equal [ "DEMOGRAPHICS" ], reply[:sections].map { |s| s[:name] }, "fixture guard: the client answers it as a summary"
+        refute reply.key?(:error)
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(reply) }
+      end
+
+      test "parsed: banner-less text ('Report not available') raises Unreadable" do
+        reply = parsed("Report not available\n")
+        refute reply.key?(:error), "fixture guard: the client answers it as a one-section summary"
+        assert_equal 1, reply[:sections].size
+
+        assert_raises(HealthSummaryGateway::Unreadable) { for_patient_with(reply) }
+      end
+
+      test "parsed: the stand-in answering the parsed truncated report through the default provider raises Unreadable" do
+        RpmsStandIn.answer(RpmsRpc::HealthSummary, :summary_types, with: TYPES.map(&:dup))
+        RpmsStandIn.answer(RpmsRpc::HealthSummary, :for_patient, DFN,
+                           with: parsed(HealthSummaryReportText.report("ADULT REGULAR", default_sections, ending: false)))
+
+        assert_raises(HealthSummaryGateway::Unreadable) do
+          HealthSummaryGateway.for_patient(DFN, summary_type: "ADULT REGULAR")
+        end
       end
 
       # -- capability ------------------------------------------------------

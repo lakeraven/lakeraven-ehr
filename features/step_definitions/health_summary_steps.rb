@@ -2,6 +2,7 @@
 
 require "nokogiri"
 require_relative "../../test/support/patient_banner_test_helper"
+require_relative "../../test/support/health_summary_report_text"
 
 # The patient's RPMS health summary in the chart
 # (features/health_summary/health_summary.feature, #1339). On the stand-in:
@@ -49,7 +50,7 @@ Given("the patient {string} has an {string} summary with sections {string} and {
   # The summary of the type asked for, as the broker client answers it.
   RpmsStandIn.answer(RpmsRpc::HealthSummary, :for_patient, @hs_dfn) do |_dfn, summary_type: type, **|
     { type: summary_type, generated_at: Time.new(2026, 12, 1, 9, 0, 0),
-      sections: sections.map(&:dup), raw_content: sections.map { |s| s[:content] }.join }
+      sections: sections.map(&:dup), raw_content: HealthSummaryReportText.report(summary_type, sections) }
   end
 end
 

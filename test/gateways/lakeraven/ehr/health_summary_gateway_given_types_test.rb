@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../../../support/health_summary_report_text"
 
 # HealthSummaryGateway.for_patient with the site's type names already read
 # (the controller reads summary_types once and passes them, #1339).
@@ -22,7 +23,8 @@ module Lakeraven
 
         def for_patient(dfn, summary_type:)
           @calls << [ dfn, summary_type ]
-          { type: summary_type, sections: [ { name: "DEMOGRAPHICS", content: "DEMO,ALICE\n" } ] }
+          sections = [ { name: "DEMOGRAPHICS", content: "DEMO,ALICE\n" } ]
+          { type: summary_type, sections: sections, raw_content: HealthSummaryReportText.report(summary_type, sections) }
         end
       end
 
