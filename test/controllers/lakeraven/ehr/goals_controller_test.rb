@@ -155,6 +155,82 @@ module Lakeraven
         assert_empty RpmsStandIn.calls(RpmsRpc::PatientGoal, :for_patient)
       end
 
+      # Round 2 (#1338 gate review).
+
+      # Rails.logger as lines of "SEVERITY message", for the duration of the block.
+      def capture_log
+        io = StringIO.new
+        original = Rails.logger
+        logger = ActiveSupport::Logger.new(io)
+        logger.formatter = proc { |severity, _time, _prog, msg| "#{severity} #{msg}\n" }
+        Rails.logger = logger
+        begin
+          yield
+        ensure
+          Rails.logger = original
+        end
+        io.string
+      end
+
+      test "a leading-zero dfn: the context and page for 03 list patient 3's goals, never 'no goals'" do
+        open_patient_context!("03")
+
+        get "#{MOUNT}/patients/03/goals"
+
+        assert_response :success
+        assert_nil page.at_css("#patient-goals-none"), "patient 3 has goals; 03 must not read as none"
+        table = page.at_css("table#patient-goals")
+        assert table, "expected table#patient-goals"
+        assert_includes table.text, "Walk 20 minutes daily"
+        assert_includes table.text, "Stop tobacco"
+        assert_equal [ [ "3" ] ], RpmsStandIn.calls(RpmsRpc::PatientGoal, :for_patient).map { |c| c[:args].map(&:to_s) }
+      end
+
+      test "a provider reply that is not a list: goals could not be read (503), never 'no goals'" do
+        RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, DFN, with: nil)
+
+        get GOALS
+
+        assert_goals_unreadable!
+      end
+
+      test "RPMS refuses the goal call to this user: 403, goals could not be read, RPMS's reason shown" do
+        refuse_goal_read!(RpmsRpc::Client::RpcRefusedError.new("No access to goals"))
+
+        get GOALS
+
+        assert_response :forbidden
+        node = page.at_css("#patient-goals-unreadable")
+        assert node, "expected #patient-goals-unreadable"
+        assert_match(/could not be read/i, node.text)
+        assert_includes page.text, "No access to goals"
+        refute_includes response.body, "patient-goals-none"
+        refute_match(/no goals/i, response.body)
+        assert_nil page.at_css("table#patient-goals")
+      end
+
+      test "a refused goal call logs its class at ERROR and never RPMS's message" do
+        refuse_goal_read!(RpmsRpc::Client::RpcRefusedError.new("No access to goals"))
+
+        log = capture_log { get GOALS }
+
+        assert_response :forbidden
+        assert(log.lines.any? { |l| l.start_with?("ERROR") && l.include?("RpmsRpc::Client::RpcRefusedError") },
+               "expected an ERROR line naming RpmsRpc::Client::RpcRefusedError in:\n#{log}")
+        refute_includes log, "No access to goals", "the refusal message must not be logged"
+      end
+
+      test "an RpcError on the goal call logs its class at ERROR and never its message" do
+        refuse_goal_read!(RpmsRpc::Client::RpcError.new("goal call failed for DEMO,PATIENT"))
+
+        log = capture_log { get GOALS }
+
+        assert_response :service_unavailable
+        assert(log.lines.any? { |l| l.start_with?("ERROR") && l.include?("RpmsRpc::Client::RpcError") },
+               "expected an ERROR line naming RpmsRpc::Client::RpcError in:\n#{log}")
+        refute_includes log, "DEMO,PATIENT", "the error message must not be logged"
+      end
+
       test "a patient-scoped token bound to another patient cannot read this one's goals" do
         other = clinician_token(scopes: "patient/Goal.read", app_name: "smart-patient-app", duz: OTHER_DFN)
 

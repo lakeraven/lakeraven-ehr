@@ -143,6 +143,37 @@ module Lakeraven
         assert_empty fake.calls
       end
 
+      # Round 2 (#1338 gate review): RpmsRpc::PatientGoal answers [] without
+      # calling RPMS for a dfn that is not canonical (/\A[1-9]\d*\z/), while
+      # the route and the session context treat "03" as patient 3. The gateway
+      # asks for the canonical dfn, and refuses one that names no patient.
+      test "a non-canonical dfn with leading zeros asks the provider for the canonical dfn" do
+        fake = FakePatientGoal.new([ walk_row ])
+
+        goals = GoalGateway.for_patient("03", via: fake)
+
+        assert_equal [ "3" ], fake.calls.map(&:to_s)
+        assert_equal [ "3" ], goals.map(&:patient_dfn)
+        assert_equal({ reference: "Patient/3" }, goals.first.to_fhir[:subject])
+      end
+
+      [ "0", "abc" ].each do |dfn|
+        test "dfn #{dfn.inspect} names no patient: UnreadableGoals, and the provider is never asked" do
+          fake = FakePatientGoal.new([ walk_row ])
+
+          assert_raises(GoalGateway::UnreadableGoals) { GoalGateway.for_patient(dfn, via: fake) }
+          assert_empty fake.calls
+        end
+      end
+
+      [ nil, { status: "A" }, "1^WALK" ].each do |reply|
+        test "a non-Array provider reply (#{reply.class}) raises UnreadableGoals, never reads as no goals" do
+          assert_raises(GoalGateway::UnreadableGoals) do
+            GoalGateway.for_patient(DFN, via: FakePatientGoal.new(reply))
+          end
+        end
+      end
+
       test "each goal serializes as a FHIR Goal with lifecycleStatus, subject and target due date" do
         walk, tobacco = GoalGateway.for_patient(DFN, via: FakePatientGoal.new([ walk_row, tobacco_row ]))
 
