@@ -36,7 +36,14 @@ module Lakeraven
       # linking one must carry its marker (see OPEN_DECISIONS) and never say `Built`. An issue
       # not listed here must not be cited.
       OPEN_ISSUES = [ 134, 175, 176, 225, 229, 405, 503, 531, 534, 560, 708, 906, 915, 961,
-                      1218, 1273, 1274, 1275, 1336, 1344 ].freeze
+                      1218, 1262, 1263, 1264, 1265, 1266, 1267, 1268, 1273, 1274, 1275, 1336,
+                      1344 ].freeze
+
+      # Immunization registry build issues (all verified OPEN; builds, not decisions).
+      IMMUNIZATION_ISSUES = (1262..1268).to_a.freeze
+
+      HOW_TO_USE = "## How to use this playbook"
+      OPEN_OWNER_DECISIONS = "### Open owner decisions"
 
       # Open issues that are a decision or a confirmation, not something to build. A block
       # linking one must say `Open decision` (it need not say `Not built yet`). A block linking
@@ -215,6 +222,50 @@ module Lakeraven
         body = section(phase).join("\n").downcase
         missing = phrases.reject { |p| body.include?(p) }
         assert_empty missing, "phase #{phase_label(phase)}: section is missing #{missing.inspect}"
+      end
+
+      # Lines of the `## How to use this playbook` section, up to the phase 1 heading.
+      def how_to_use_lines
+        start = lines.index(HOW_TO_USE)
+        stop = lines.index(PHASES[1]) || lines.length
+        start ? lines[(start + 1)...stop] : []
+      end
+
+      # Lines of `### Open owner decisions` inside How to use, up to the next #/##/### heading.
+      def open_owner_decisions
+        sec = how_to_use_lines
+        start = sec.index(OPEN_OWNER_DECISIONS)
+        return [] unless start
+
+        stop = ((start + 1)...sec.length).find { |i| sec[i].match?(/\A\#{1,3} /) } || sec.length
+        sec[(start + 1)...stop]
+      end
+
+      # List items in Open owner decisions that say `Open decision`.
+      def owner_decision_items
+        blocks(open_owner_decisions).select { |b| b.kind == :item && b.text.include?(OPEN_DECISION) }
+      end
+
+      def go_no_go_items
+        _, body = subsection(6, "### Go/no-go criteria")
+        blocks(body).select { |b| b.kind == :item }
+      end
+
+      def block_matching?(source, *patterns)
+        blocks(source).any? { |b| patterns.all? { |p| b.text.match?(p) } }
+      end
+
+      # The phase 3 cutover subsection (heading starting `### Cutover`).
+      def cutover_lines
+        heading = section(3).find { |l| l.start_with?("### Cutover") }
+        heading ? subsection(3, heading).last : []
+      end
+
+      # Relative Markdown link targets: not http(s), not a bare #anchor, fragment stripped.
+      def relative_link_targets
+        text.scan(/\]\(([^)\s]+)\)/).flatten
+            .reject { |t| t.match?(%r{\Ahttps?://}i) || t.start_with?("#") || t.start_with?("mailto:") }
+            .map { |t| t.sub(/#.*\z/, "") }.uniq
       end
 
       # --- 1. existence ----------------------------------------------------
@@ -704,6 +755,284 @@ module Lakeraven
         firsts = section(5).select { |l| l.start_with?("| ") }.map { |l| l.split("|")[1].to_s.strip.downcase }
         missing = TRAINING_ROLES.reject { |r| firsts.any? { |c| c.start_with?(r.downcase) } }
         assert_empty missing, "phase #{phase_label(5)}: training table is missing rows for #{missing.inspect}"
+      end
+
+      # --- 7c. round 5 contract additions --------------------------------------
+
+      # 1. Records charted between G and a rollback.
+      test "rollback criteria keep Lakeraven EHR read-only for lookups with no new charting after a rollback" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        ok = block_matching?(body, /Lakeraven EHR/, /read-only/i, /lookups?/i, /no new charting/i)
+        assert ok, "phase #{phase_label(6)}: rollback read-only rule: a rollback criteria block must say Lakeraven " \
+                   "EHR stays `read-only` for `lookups` with `no new charting` after a rollback"
+      end
+
+      test "rollback criteria reach what was charted since G through read-only Lakeraven EHR" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        ok = block_matching?(body, /read-only/i, /since G\b/)
+        assert ok, "phase #{phase_label(6)}: rollback read-only rule: a block saying `read-only` must say clinicians " \
+                   "reach what was charted `since G`"
+      end
+
+      test "rollback criteria require the Lakeraven team to confirm read-only access in writing before go-live" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        ok = block_matching?(body, /read-only/i, /Lakeraven team/, /in writing/i, /before go-live/i)
+        assert ok, "phase #{phase_label(6)}: rollback written confirmation: a block saying `read-only` must say the " \
+                   "`Lakeraven team` confirms it `in writing` `before go-live`"
+      end
+
+      test "rollback criteria name the IT contact and the Lakeraven team if read-only Lakeraven EHR cannot be reached" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        ok = block_matching?(body, /read-only/i, /cannot be reached/i, /IT contact/, /Lakeraven team/)
+        assert ok, "phase #{phase_label(6)}: rollback contact rule: a block saying `read-only` must say who to contact " \
+                   "(the `IT contact` and the `Lakeraven team`) if it `cannot be reached`"
+      end
+
+      test "go/no-go criteria make a missing written confirmation of read-only access after rollback a no-go" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? do |b|
+          b.text.match?(/read-only|lookups/i) && b.text.match?(/rollback/i) && b.text.include?("no-go") &&
+            b.text.match?(/in writing|written/i)
+        end
+        assert ok, "phase #{phase_label(6)}: go/no-go read-only rule: an item must mention `read-only` (or `lookups`), " \
+                   "`rollback`, written confirmation and `no-go`"
+      end
+
+      # 2. Evening copy when Lakeraven EHR is unreachable.
+      test "downtime drill uses the previous night's copy when the evening copy cannot be made" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Downtime drill")
+        ok = block_matching?(body, /previous night/i, /cannot be made|can(?:not|'t) be (?:printed|copied)/i)
+        assert ok, "phase #{phase_label(6)}: evening copy fallback: the downtime drill must say to use the " \
+                   "`previous night`'s copy when the evening copy `cannot be made`"
+      end
+
+      test "downtime drill treats missing data as unknown and confirms allergies with the patient" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Downtime drill")
+        ok = block_matching?(body, /\bunknown\b/i, /allerg/i, /confirm/i, /patient/i)
+        assert ok, "phase #{phase_label(6)}: missing data rule: a downtime drill block must say anything missing is " \
+                   "`unknown` and allergies are asked and `confirm`ed with the patient, never assumed to be none"
+      end
+
+      # 3. Printed PHI handling.
+      test "downtime drill keeps the nightly paper copies locked and shreds them" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Downtime drill")
+        joined = body.join("\n").downcase
+        missing = [ "locked", "shred" ].reject { |p| joined.include?(p) }
+        assert_empty missing, "phase #{phase_label(6)}: printed PHI handling: the downtime drill must say where the " \
+                              "nightly paper copies are kept and how they are disposed of; missing #{missing.inspect}"
+      end
+
+      # 4. E-prescribing mode check.
+      test "interfaces and fallbacks require a production check of the not-configured e-prescribing mode" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Interfaces and fallbacks")
+        ok = block_matching?(body, /production/i, /not-configured/i, /mock/i, /synthetic patient/i, /not sent/i,
+                             /transmitted/i)
+        assert ok, "phase #{phase_label(6)}: e-prescribing mode check: an interfaces block must say the `production` " \
+                   "server runs the `not-configured` mode, not the `mock` adapter, and a signed test order on a " \
+                   "`synthetic patient` shows `not sent` (`transmitted` is a no-go)"
+      end
+
+      test "go/no-go criteria make a transmitted e-prescribing test order a no-go" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? do |b|
+          b.text.match?(/transmitted/i) && b.text.match?(/not-configured|not sent/i) && b.text.include?("no-go")
+        end
+        assert ok, "phase #{phase_label(6)}: e-prescribing mode check: a go/no-go item must say a test order showing " \
+                   "`transmitted` is a `no-go` (the server must run the `not-configured` mode, order `not sent`)"
+      end
+
+      test "7 days before checklist checks the e-prescribing mode shows not sent" do
+        assert_playbook_exists
+        ok = window_items(6, "#### 7 days before").any? do |l|
+          l.match?(/not-configured/i) && l.match?(/not sent/i) && l.match?(/mock/i)
+        end
+        assert ok, "phase #{phase_label(6)}: e-prescribing mode check: a `#### 7 days before` item must check the " \
+                   "`not-configured` mode (not the `mock` adapter) with a test order showing `not sent`"
+      end
+
+      # 5. Immunization registry as a fifth interface.
+      test "interfaces and fallbacks list the immunization registry Not built yet, linking #1262 through #1268" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Interfaces and fallbacks")
+        registry = blocks(body).select { |b| b.text.match?(/immunization registry/i) }
+        refute_empty registry, "phase #{phase_label(6)}: interfaces must list an `immunization registry` interface"
+        ok = registry.any? { |b| not_built?(b) && IMMUNIZATION_ISSUES.all? { |n| b.text.match?(issue_link(n)) } }
+        assert ok, "phase #{phase_label(6)}: the immunization registry interface block must say `Not built yet` and " \
+                   "link #{IMMUNIZATION_ISSUES.map { |n| "##{n}" }.join(', ')}"
+      end
+
+      test "playbook no longer says four interfaces" do
+        assert_playbook_exists
+        stale = lines.grep(/four interfaces/i)
+        assert_empty stale, "playbook: interface count: there are five interfaces, so `four interfaces` must not " \
+                            "appear: #{stale.inspect}"
+      end
+
+      test "7 days before checklist covers the immunization registry with a live test or a drilled fallback" do
+        assert_playbook_exists
+        ok = window_items(6, "#### 7 days before").any? do |l|
+          l.match?(/immunization registry/i) && l.match?(/live test/i) && l.match?(/drilled/i) &&
+            l.include?(NOT_BUILT) && IMMUNIZATION_ISSUES.any? { |n| l.match?(issue_link(n)) }
+        end
+        assert ok, "phase #{phase_label(6)}: a `#### 7 days before` item must cover the `immunization registry` with a " \
+                   "`live test` or a `drilled` fallback, link one of #1262..#1268 and say `Not built yet`"
+      end
+
+      # 6. Open owner decisions.
+      test "how to use has an Open owner decisions level-3 subsection before phase 1" do
+        assert_playbook_exists
+        assert_includes how_to_use_lines, OPEN_OWNER_DECISIONS,
+                        "playbook: `#{OPEN_OWNER_DECISIONS}` must sit under `#{HOW_TO_USE}`, before `#{PHASES[1]}`"
+        h2 = lines.grep(/\A## Open owner decisions/i)
+        assert_empty h2, "playbook: open owner decisions must not be a level-2 heading: #{h2.inspect}"
+      end
+
+      test "open owner decisions name exactly three Open decision items" do
+        assert_playbook_exists
+        assert_equal 3, owner_decision_items.size,
+                     "playbook: `#{OPEN_OWNER_DECISIONS}` must hold exactly three list items saying " \
+                     "`#{OPEN_DECISION}`, found #{owner_decision_items.map(&:text).inspect}"
+      end
+
+      test "open owner decisions cover 42 CFR Part 2 with #906, #560 and #534 and both markers" do
+        assert_playbook_exists
+        item = owner_decision_items.find { |b| b.text.match?(/part 2/i) }
+        assert item, "playbook: open owner decisions must have a `#{OPEN_DECISION}` item for 42 CFR Part 2 handling"
+        missing = [ 906, 560, 534 ].reject { |n| item.text.match?(issue_link(n)) }
+        assert_empty missing, "playbook: the Part 2 open decision must link #906, #560 and #534; missing #{missing.inspect}"
+        assert_includes item.text, NOT_BUILT, "playbook: the Part 2 open decision must also say `#{NOT_BUILT}`"
+      end
+
+      test "open owner decisions cover the scope of the state e-prescribing mandate" do
+        assert_playbook_exists
+        ok = owner_decision_items.any? do |b|
+          b.text.match?(/state/i) && b.text.match?(/mandate/i) && b.text.match?(/e-prescrib|electronic prescrib/i)
+        end
+        assert ok, "playbook: open owner decisions must have a `#{OPEN_DECISION}` item for the scope of the state " \
+                   "e-prescribing mandate"
+      end
+
+      test "open owner decisions cover the immunization registry interface" do
+        assert_playbook_exists
+        ok = owner_decision_items.any? { |b| b.text.match?(/immunization registry/i) }
+        assert ok, "playbook: open owner decisions must have a `#{OPEN_DECISION}` item for the immunization registry"
+      end
+
+      test "every open owner decision defaults to do not go live" do
+        assert_playbook_exists
+        items = owner_decision_items
+        refute_empty items, "playbook: `#{OPEN_OWNER_DECISIONS}` has no `#{OPEN_DECISION}` items"
+        open = items.reject { |b| b.text.match?(/do not go live/i) }.map(&:text)
+        assert_empty open, "playbook: every open owner decision must default to `do not go live` with that " \
+                           "capability until decided: #{open.inspect}"
+      end
+
+      # 7. State mandate for all prescriptions.
+      test "interfaces and fallbacks say a state may mandate e-prescribing for all prescriptions" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Interfaces and fallbacks")
+        ok = block_matching?(body, /all prescriptions/i, /waiver/i, /no-go/)
+        assert ok, "phase #{phase_label(6)}: state mandate scope: an interfaces block must say a state may require " \
+                   "e-prescribing for `all prescriptions` and a paper fallback without a `waiver` is a `no-go`"
+      end
+
+      test "go/no-go criteria make a paper fallback the all-prescriptions mandate forbids a no-go" do
+        assert_playbook_exists
+        ok = go_no_go_items.any? { |b| b.text.match?(/all prescriptions/i) && b.text.include?("no-go") }
+        assert ok, "phase #{phase_label(6)}: state mandate scope: a go/no-go item must mention `all prescriptions` " \
+                   "and say `no-go`"
+      end
+
+      # 8. Part 2 daily routing.
+      test "compliance keeps Part 2 services off Lakeraven EHR's schedule and chart" do
+        assert_playbook_exists
+        ok = block_matching?(section(4), /part 2/i, /not\s+(?:be\s+)?scheduled\s+or\s+charted/i, /separate/i,
+                             /record system/i)
+        assert ok, "phase #{phase_label(4)}: Part 2 routing: a block must say Part 2 program services are " \
+                   "`not scheduled or charted` in Lakeraven EHR but on the `separate` Part 2 `record system`"
+      end
+
+      # 9. Outside Part 2 material in migrated documents.
+      test "migrate screens migrated documents for outside Part 2 material with a redisclosure notice" do
+        assert_playbook_exists
+        ok = block_matching?(section(3), /screen/i, /document/i, /outside/i, /redisclosure/i)
+        assert ok, "phase #{phase_label(3)}: outside Part 2 material: a block must say the clinical lead `screen`s " \
+                   "migrated `document`s for `outside` material carrying a `redisclosure` notice"
+      end
+
+      test "migrate checklist covers screening documents for outside Part 2 material" do
+        assert_playbook_exists
+        ok = checklist_items(3).any? { |l| l.match?(/screen/i) && l.match?(/document/i) && l.match?(/redisclosure|part 2/i) }
+        assert ok, "phase #{phase_label(3)}: a checklist item must cover `screen`ing migrated `document`s for outside " \
+                   "Part 2 material"
+      end
+
+      # 10. Training span.
+      test "plan states training spans G-8 to G-1 week, 7 weeks" do
+        assert_playbook_exists
+        ok = block_matching?(section(1), /G-8 to G-1 week/i, /\b7 weeks\b/i)
+        assert ok, "phase #{phase_label(1)}: training span: a block must say training as a whole runs " \
+                   "`G-8 to G-1 week` (`7 weeks`)"
+      end
+
+      # 11. CHAP training row.
+      test "training table has a community health aides row" do
+        assert_playbook_exists
+        row = section(5).find { |l| l.start_with?("| Community health aides") }
+        assert row, "phase #{phase_label(5)}: training table needs a row starting `| Community health aides`"
+        assert_match(/CHAP/, row, "phase #{phase_label(5)}: the community health aides row must say CHAP clinics only")
+      end
+
+      # 12. Prior vendor return or destroy.
+      test "exit requires written confirmation that the prior vendor returned or destroyed the clinic's PHI" do
+        assert_playbook_exists
+        ok = block_matching?(section(2), /returned or destroyed|return or destroy/i, /PHI/, /in writing|written/i)
+        assert ok, "phase #{phase_label(2)}: prior vendor PHI: a block must require written confirmation that the " \
+                   "prior vendor `returned or destroyed` the clinic's `PHI`"
+      end
+
+      test "exit or first 90 days checklist covers the prior vendor's return or destruction of PHI" do
+        assert_playbook_exists
+        items = (checklist_items(2) + checklist_items(7)).select { |l| l.match?(/return(?:ed)? or destroy(?:ed)?/i) }
+        ok = items.any? { |l| l.include?("switching clinics only") }
+        assert ok, "phase #{phase_label(2)} or #{phase_label(7)}: a checklist item must cover the prior vendor's " \
+                   "`returned or destroyed` PHI and say `switching clinics only`"
+      end
+
+      # 13. Payer enrollment for a new clinic.
+      test "plan or readiness checklist requires a new clinic to be enrolled with its payers" do
+        assert_playbook_exists
+        ok = (checklist_items(1) + checklist_items(6)).any? do |l|
+          l.match?(/new clinic/i) && l.match?(/payer/i) && l.match?(/enroll/i)
+        end
+        assert ok, "phase #{phase_label(1)} or #{phase_label(6)}: a checklist item must require a `new clinic` to be " \
+                   "`enroll`ed with its `payer`s before G (or claims held until enrollment)"
+      end
+
+      # 14. Final load window end.
+      test "migrate cutover finishes the final load by the go/no-go meeting at G-24 hours" do
+        assert_playbook_exists
+        body = cutover_lines
+        refute_empty body, "phase #{phase_label(3)}: missing a `### Cutover` subsection"
+        ok = block_matching?(body, /final load/i, /G-24 hours/)
+        assert ok, "phase #{phase_label(3)}: final load window: the cutover text must say the final load finishes by " \
+                   "the go/no-go meeting at `G-24 hours`"
+      end
+
+      # 15. Relative links resolve.
+      test "every relative Markdown link resolves to an existing file under docs/" do
+        assert_playbook_exists
+        docs = PLAYBOOK.dirname
+        broken = relative_link_targets.reject { |t| docs.join(t).exist? }
+        assert_empty broken, "playbook: relative links must resolve relative to docs/: #{broken.inspect}"
       end
 
       # --- 8. content anchors -------------------------------------------------
