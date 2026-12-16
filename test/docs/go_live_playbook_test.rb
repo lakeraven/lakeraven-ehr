@@ -33,9 +33,17 @@ module Lakeraven
       }.freeze
 
       # Every lakeraven-ehr issue the playbook may cite. All are verified OPEN, so a block
-      # linking one must say `Not built yet`. An issue not listed here must not be cited.
+      # linking one must carry its marker (see OPEN_DECISIONS) and never say `Built`. An issue
+      # not listed here must not be cited.
       OPEN_ISSUES = [ 134, 175, 176, 225, 229, 405, 503, 531, 534, 560, 708, 906, 915, 961,
                       1218, 1273, 1274, 1275, 1336, 1344 ].freeze
+
+      # Open issues that are a decision or a confirmation, not something to build. A block
+      # linking one must say `Open decision` (it need not say `Not built yet`). A block linking
+      # any other open issue must say `Not built yet`. A block linking both carries both.
+      OPEN_DECISIONS = [ 961, 1218, 534 ].freeze
+      OPEN_DECISION = "Open decision"
+      NOT_BUILT = "Not built yet"
 
       ISSUE_NUMBER = %r{https://github\.com/lakeraven/lakeraven-ehr/issues/(\d+)}
 
@@ -154,6 +162,41 @@ module Lakeraven
 
       def not_built?(block)
         block.text.include?("Not built yet")
+      end
+
+      # Open issues linked from the text, split into decisions and capabilities.
+      def linked_open_issues(text)
+        linked = OPEN_ISSUES.select { |n| text.match?(issue_link(n)) }
+        [ linked & OPEN_DECISIONS, linked - OPEN_DECISIONS ]
+      end
+
+      # Markers the text is missing for the open issues it links, as `marker (for #n, ...)`.
+      def missing_markers(text)
+        decisions, capabilities = linked_open_issues(text)
+        missing = []
+        if decisions.any? && !text.include?(OPEN_DECISION)
+          missing << "`#{OPEN_DECISION}` (for #{decisions.map { |n| "##{n}" }.join(', ')})"
+        end
+        if capabilities.any? && !text.include?(NOT_BUILT)
+          missing << "`#{NOT_BUILT}` (for #{capabilities.map { |n| "##{n}" }.join(', ')})"
+        end
+        missing
+      end
+
+      # Items of a #### window in a phase checklist, up to the next #### heading.
+      def window_items(phase, heading)
+        list = checklist(phase)
+        idx = list.index(heading)
+        return [] unless idx
+
+        stop = ((idx + 1)...list.length).find { |i| list[i].start_with?("#### ") } || list.length
+        list[(idx + 1)...stop].grep(CHECKLIST_ITEM)
+      end
+
+      # Table rows of the back-planned timeline (everything before the phase 1 heading).
+      def timeline_rows
+        stop = lines.index(PHASES[1]) || lines.length
+        lines[0...stop].select { |l| l.start_with?("|") }
       end
 
       def blocks_linking(source, numbers)
@@ -277,11 +320,17 @@ module Lakeraven
 
       # --- 6. product-dependent items -----------------------------------------
 
-      test "every checklist item linking a lakeraven-ehr issue states Built or Not built yet" do
+      test "every checklist item linking a lakeraven-ehr issue states its marker: Open decision, Not built yet or Built" do
         assert_playbook_exists
         linked = lines.grep(TASK_ITEM).select { |l| l.match?(ISSUE_LINK) }
         refute_empty linked, "expected checklist items linking lakeraven-ehr issues by full URL"
-        missing = linked.reject { |l| l.include?("Not built yet") || l.match?(/\bBuilt\b/) }
+        open, other = linked.partition { |l| linked_open_issues(l).flatten.any? }
+        wrong = open.filter_map { |l| (m = missing_markers(l)).any? && "#{l} -- missing #{m.join(' and ')}" }
+        assert_empty wrong,
+                     "checklist items linking an open issue must say `#{OPEN_DECISION}` for a decision " \
+                     "(#{OPEN_DECISIONS.map { |n| "##{n}" }.join(', ')}) and `#{NOT_BUILT}` for any other " \
+                     "open issue; `Built` alone does not pass: #{wrong.inspect}"
+        missing = other.reject { |l| l.include?(NOT_BUILT) || l.match?(/\bBuilt\b/) }
         assert_empty missing, "issue-linked items must say `Built` or `Not built yet`: #{missing.inspect}"
       end
 
@@ -311,14 +360,17 @@ module Lakeraven
         assert_empty unknown, "playbook cites issues not in the verified OPEN_ISSUES list: #{unknown.inspect}"
       end
 
-      test "every block linking an open issue says Not built yet and never Built" do
+      test "every block linking an open issue carries its marker (Open decision or Not built yet) and never Built" do
         assert_playbook_exists
         linked = blocks_linking(lines, OPEN_ISSUES)
         refute_empty linked, "expected blocks linking open lakeraven-ehr issues"
-        missing = linked.reject { |b| not_built?(b) }.map(&:text)
-        assert_empty missing, "blocks linking an open issue must say `Not built yet`: #{missing.inspect}"
+        wrong = linked.filter_map { |b| (m = missing_markers(b.text)).any? && "#{b.text} -- missing #{m.join(' and ')}" }
+        assert_empty wrong,
+                     "blocks linking an open decision (#{OPEN_DECISIONS.map { |n| "##{n}" }.join(', ')}) must say " \
+                     "`#{OPEN_DECISION}`; blocks linking any other open issue must say `#{NOT_BUILT}`; " \
+                     "a block linking both must say both: #{wrong.inspect}"
         built = linked.select { |b| b.text.match?(/\bBuilt\b/) }.map(&:text)
-        assert_empty built, "blocks linking an open issue must not say `Built`: #{built.inspect}"
+        assert_empty built, "blocks linking an open issue (decision or not) must not say `Built`: #{built.inspect}"
       end
 
       # --- 6b. interfaces are product-dependent ---------------------------------
@@ -339,6 +391,31 @@ module Lakeraven
       test "go-live readiness names a fallback and never verifies an interface against a mock" do
         assert_playbook_exists
         assert_section_includes(6, [ "fallback", "mock" ])
+      end
+
+      test "go-live readiness has a block saying never to verify against a mock" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? { |b| b.text.match?(/never/i) && b.text.match?(/mock/i) }
+        assert ok, "phase #{phase_label(6)}: mock rule: a block must say both `never` and `mock`"
+      end
+
+      test "go-live readiness gives a new clinic its own prescribing fallback" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? { |b| b.text.match?(/prescri/i) && b.text.match?(/new clinic/i) }
+        assert ok, "phase #{phase_label(6)}: new clinic fallbacks: a block about prescribing must mention " \
+                   "`new clinic` (a new clinic has no existing prescribing route)"
+      end
+
+      test "go-live readiness gives a new clinic its own billing fallback" do
+        assert_playbook_exists
+        ok = blocks(section(6)).any? { |b| b.text.match?(/billing|claims/i) && b.text.match?(/new clinic/i) }
+        assert ok, "phase #{phase_label(6)}: new clinic fallbacks: a block about billing or claims must mention " \
+                   "`new clinic` (a new clinic has no existing billing route)"
+      end
+
+      test "playbook covers Schedule II prescribing" do
+        assert_playbook_exists
+        assert_match(/\bschedule ii\b/i, text, "playbook: Schedule II rule: must mention `Schedule II`")
       end
 
       # --- 7. go/no-go ---------------------------------------------------------
@@ -363,6 +440,21 @@ module Lakeraven
         items = blocks(body).select { |b| b.kind == :item && b.text.match?(/migration/i) }
         ok = items.any? { |b| b.text.match?(/switching clinics/i) && b.text.match?(/no-go/i) }
         assert ok, "phase #{phase_label(6)}: a go/no-go item about migration must say `switching clinics` and `no-go`"
+      end
+
+      test "go/no-go criteria make a missing Part 2 sign-off a no-go" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        ok = blocks(body).any? { |b| b.kind == :item && b.text.match?(/part 2/i) && b.text.include?("no-go") }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: an item about Part 2 must say `no-go`"
+      end
+
+      test "go/no-go criteria require every staff member trained" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Go/no-go criteria")
+        ok = blocks(body).any? { |b| b.kind == :item && b.text.match?(/trained/i) && b.text.match?(/every/i) }
+        assert ok, "phase #{phase_label(6)}: go/no-go criteria: an item about training must say `every` " \
+                   "(all staff trained, not only one super-user per role)"
       end
 
       test "go/no-go criteria make a missing second-factor decision a no-go" do
@@ -400,6 +492,30 @@ module Lakeraven
         joined = body.join("\n").downcase
         missing = [ "patient-safety", "at any time" ].reject { |p| joined.include?(p) }
         assert_empty missing, "phase #{phase_label(6)}: rollback criteria are missing #{missing.inspect}"
+      end
+
+      test "rollback criteria name no clock time and no next morning" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        clocks = body.grep(/\b\d{1,2}:\d{2}\b/)
+        assert_empty clocks, "phase #{phase_label(6)}: rollback criteria must not name a clock time: #{clocks.inspect}"
+        mornings = body.grep(/next morning/i)
+        assert_empty mornings, "phase #{phase_label(6)}: rollback criteria must not say `next morning`: #{mornings.inspect}"
+      end
+
+      test "rollback criteria still apply after the overlap ends" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        assert_match(/after the overlap/i, body.join("\n"),
+                     "phase #{phase_label(6)}: rollback criteria must say the rule applies `after the overlap`")
+      end
+
+      test "rollback criteria let either signer call a patient-safety rollback alone" do
+        assert_playbook_exists
+        _, body = subsection(6, "### Rollback criteria")
+        ok = blocks(body).any? { |b| b.text.match?(/patient-safety/i) && b.text.match?(/either/i) }
+        assert ok, "phase #{phase_label(6)}: rollback criteria: a block about the patient-safety trigger must say " \
+                   "`either` (either signer may call it alone)"
       end
 
       test "go-live readiness has rollback criteria before the checklist stating how long a rollback takes" do
@@ -445,10 +561,29 @@ module Lakeraven
 
       test "back-planned timeline has a final load row" do
         assert_playbook_exists
-        stop = lines.index(PHASES[1]) || lines.length
-        rows = lines[0...stop].select { |l| l.start_with?("|") }
-        assert rows.any? { |r| r.match?(/final load/i) },
+        assert timeline_rows.any? { |r| r.match?(/final load/i) },
                "back-planned timeline (before #{PHASES[1]}): needs a row mentioning `final load`"
+      end
+
+      test "back-planned timeline sends the termination notice only after the migration run exists" do
+        assert_playbook_exists
+        early = timeline_rows.select { |r| r.match?(/termination notice/i) }
+                             .reject { |r| r.include?("only after the migration run exists") }
+        assert_empty early,
+                     "back-planned timeline (before #{PHASES[1]}): termination timing: every row mentioning the " \
+                     "termination notice must say `only after the migration run exists`: #{early.inspect}"
+      end
+
+      test "go-live readiness runs the final load 24 hours before, for switching clinics only, not 7 days before" do
+        assert_playbook_exists
+        early = window_items(6, "#### 7 days before").grep(/final load/i)
+        assert_empty early,
+                     "phase #{phase_label(6)}: final-load timing: no `#### 7 days before` item may mention the " \
+                     "final load: #{early.inspect}"
+        late = window_items(6, "#### 24 hours before").grep(/final load/i)
+        assert late.any? { |l| l.include?("switching clinics only") },
+               "phase #{phase_label(6)}: final-load timing: a `#### 24 hours before` item must mention the final " \
+               "load and say `switching clinics only`: #{late.inspect}"
       end
 
       test "compliance covers 42 CFR Part 2, subcontractors and unbuilt SUD labelling" do
