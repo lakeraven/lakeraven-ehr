@@ -11,23 +11,29 @@ module Lakeraven
     # Only a released specimen is a result the chart shows: status :final
     # with a released date. A pending specimen is left out. A broker error
     # propagates, and an answer that is not a list raises: neither is "no
-    # results".
+    # results". A dfn that is not a positive canonical id ("01", "0", "")
+    # raises ArgumentError before RPMS is asked: RpmsRpc::Lab.results would
+    # answer [] for it, which would read as "no results".
     class LabGateway
       # Raised when RpmsRpc::Lab.results answers something other than a list.
       # The message names the class that came back, never its content.
       class UnexpectedAnswer < StandardError; end
 
       # LabSpecimens collected from +from+ through +to+ and released, newest
-      # collected first.
+      # collected first. Each knows its position in that list, so the ids of
+      # its Observations are unique within the page.
       def self.released_results(dfn, from:, to: Date.today, via: default_provider)
-        answer = via.results(dfn.to_s, from: from, to: to)
+        dfn = dfn.to_s
+        raise ArgumentError, "Lab results need a patient's canonical dfn" unless Patient.canonical_dfn(dfn) == dfn
+
+        answer = via.results(dfn, from: from, to: to)
         raise UnexpectedAnswer, "Lab results returned #{answer.class}, not a list" unless answer.is_a?(Array)
 
         answer.select { |row| released?(row) }
-              .map { |row| specimen(row) }
               .each_with_index
-              .sort_by { |specimen, index| [ -instant(specimen.collected_at).to_r, index ] }
-              .map(&:first)
+              .sort_by { |row, index| [ -instant(row[:collected_at]).to_r, index ] }
+              .each_with_index
+              .map { |(row, _), position| specimen(row, position) }
       end
 
       def self.released?(row)
@@ -35,8 +41,10 @@ module Lakeraven
       end
       private_class_method :released?
 
-      def self.specimen(row)
+      def self.specimen(row, position)
         LabSpecimen.new(
+          position: position,
+          specimen_ien: row[:specimen_ien],
           collected_at: row[:collected_at],
           released_at: row[:released_at],
           specimen: row[:specimen],

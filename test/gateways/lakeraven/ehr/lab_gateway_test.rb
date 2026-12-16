@@ -154,6 +154,33 @@ module Lakeraven
           gateway.released_results(3, from: FROM, to: TO, via: FakeLab.new({ area: "CH", tests: [] }))
         end
       end
+      # --- the dfn (#1337 review) ---
+      #
+      # RpmsRpc::Lab.results answers [] for a dfn that is not a positive id,
+      # without asking RPMS, so passing one on would read as "no results".
+
+      [ "01", "0", "000", "", " 3", "3x" ].each do |dfn|
+        test "a dfn that is not a positive canonical id (#{dfn.inspect}) raises and RPMS is not asked" do
+          lab = FakeLab.new([])
+
+          assert_raises(ArgumentError) { LabGateway.released_results(dfn, from: FROM, to: TO, via: lab) }
+          assert_empty lab.calls
+        end
+      end
+
+      test "a nil dfn raises and RPMS is not asked" do
+        lab = FakeLab.new([])
+
+        assert_raises(ArgumentError) { LabGateway.released_results(nil, from: FROM, to: TO, via: lab) }
+        assert_empty lab.calls
+      end
+
+      test "each specimen knows its position in the list answered" do
+        older = specimen(collected_at: Time.new(2026, 10, 1, 8, 0), released_at: Time.new(2026, 10, 1, 14, 0), tests: [ potassium ])
+        newer = specimen(collected_at: Time.new(2026, 11, 2, 8, 0), released_at: Time.new(2026, 11, 2, 15, 0), tests: [ glucose ])
+
+        assert_equal [ 0, 1 ], read([ older, newer ]).map(&:position)
+      end
     end
   end
 end

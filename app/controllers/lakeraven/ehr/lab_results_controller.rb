@@ -10,9 +10,15 @@ module Lakeraven
     # token's patient compartment, and the session's deliberate patient
     # context. The read is audited against the patient.
     #
+    # The patient is the route's dfn read as Patient.canonical_dfn ("01" is
+    # patient 1); a dfn that names no patient ("0", "000") answers 404 and
+    # RPMS is not asked.
+    #
     # The range is the from/to query parameters, each YYYY-MM-DD, by default
-    # the last 90 days. A range that is not two such dates, or whose from is
-    # after its to, answers 422 and RPMS is not asked.
+    # the last 90 days. A range that is not two such dates, whose from is
+    # after its to, whose to is after the site's today, or that spans more
+    # than MAX_RANGE_DAYS (RPMS is asked once per specimen) answers 422 and
+    # RPMS is not asked.
     #
     # Lab results can carry 42 CFR Part 2 content (a drug screen), so the
     # released results go to filter_fhir_for_egress as laboratory
@@ -23,6 +29,8 @@ module Lakeraven
     # Fail closed: a read that failed says so (RpmsReadFailure's fixed text,
     # never the error's message), and a page whose results were all withheld
     # says they could not be shown. Neither says "no released lab results".
+    # A page that shows some of the results it sent, but not all, says some
+    # could not be shown (never how many, nor why).
     class LabResultsController < WebController
       include BrowserSmartAuthentication
       include ClinicianPatientContext
@@ -34,6 +42,7 @@ module Lakeraven
       LAB_RESOURCE = "Observation"
       NOUN = "lab results"
       DEFAULT_DAYS = 90
+      MAX_RANGE_DAYS = 730
       ISO_DATE = /\A\d{4}-\d{2}-\d{2}\z/
 
       # One rendered row: a result read back from a filtered Observation and
@@ -64,6 +73,7 @@ module Lakeraven
 
         @rows = lab_rows(filtered, resources.map { |resource| resource[:id] })
         @state = @rows.empty? ? :withheld : :listed
+        @partial = @rows.any? && @rows.size < resources.size
       end
 
       private
@@ -75,8 +85,14 @@ module Lakeraven
         false
       end
 
+      # The route's dfn as the patient it names. One that names none is
+      # not found, and nothing is read.
       def load_patient
-        @dfn = params[:dfn]
+        @dfn = Patient.canonical_dfn(params[:dfn])
+        return true if @dfn
+
+        render plain: "Patient not found", status: :not_found
+        false
       end
 
       # -- The range ------------------------------------------------------------
@@ -91,10 +107,18 @@ module Lakeraven
         @to = range_date(@to_param, today, "to")
         return false if @range_error
 
-        return true if @from <= @to
+        @range_error = range_limit_error(today)
+        @range_error.nil?
+      end
 
-        @range_error = "The from date (#{@from.iso8601}) must be on or before the to date (#{@to.iso8601})."
-        false
+      def range_limit_error(today)
+        if @from > @to
+          "The from date (#{@from.iso8601}) must be on or before the to date (#{@to.iso8601})."
+        elsif @to > today
+          "The to date (#{@to.iso8601}) may not be after today (#{today.iso8601})."
+        elsif (@to - @from).to_i > MAX_RANGE_DAYS
+          "The range from #{@from.iso8601} to #{@to.iso8601} is more than #{MAX_RANGE_DAYS} days; choose at most #{MAX_RANGE_DAYS} days."
+        end
       end
 
       def range_date(value, default, label)

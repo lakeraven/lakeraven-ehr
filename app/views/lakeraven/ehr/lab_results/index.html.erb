@@ -88,6 +88,12 @@
   </table>
 <% end %>
 
+<% if @partial %>
+  <%= alert_box :notice,
+        "Some lab results in this range could not be shown for this access.",
+        id: "lab-results-partial" %>
+<% end %>
+
 <% if @text_only %>
   <%= alert_box :notice,
         "Some released reports in this range are text only (microbiology, say) and are not shown on this page.",

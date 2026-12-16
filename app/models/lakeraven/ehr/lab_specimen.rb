@@ -13,9 +13,13 @@ module Lakeraven
     # the lab page shows only the Observations that came back through the
     # Part 2 egress seam.
     class LabSpecimen
-      attr_reader :collected_at, :released_at, :specimen, :accession, :area, :report_text, :results
+      attr_reader :collected_at, :released_at, :specimen, :specimen_ien, :accession, :area, :report_text, :results,
+                  :position
 
-      def initialize(collected_at:, released_at:, results:, specimen: nil, accession: nil, area: nil, report_text: [])
+      def initialize(collected_at:, released_at:, results:, specimen: nil, specimen_ien: nil, accession: nil, area: nil,
+                     report_text: [], position: nil)
+        @position = position
+        @specimen_ien = specimen_ien
         @collected_at = collected_at
         @released_at = released_at
         @specimen = specimen
@@ -26,9 +30,11 @@ module Lakeraven
       end
 
       # One R4 laboratory Observation per result. The ids are derived from
-      # the specimen (area, accession, collected) and the result's place in
-      # it, so the same specimen read twice has the same ids and two results
-      # of one test in a specimen still have their own.
+      # the specimen (its position in the gateway's list, area, accession,
+      # collected, specimen type) and the result's place in it, so the same
+      # read twice has the same ids, and ids are unique within a page by
+      # construction: two specimens with no accession collected the same
+      # minute (SERUM and URINE) are still at different positions.
       def to_fhir_resources(dfn)
         results.each_with_index.map do |result, index|
           result.to_fhir_observation(
@@ -43,7 +49,7 @@ module Lakeraven
       # A FHIR id is at most 64 of [A-Za-z0-9.-]; an accession has spaces,
       # and carries no meaning the id needs, so it is digested.
       def id_prefix
-        key = [ area, accession, collected_at&.iso8601 ].join("|")
+        key = [ position, area, accession, collected_at&.iso8601, specimen_ien, specimen ].join("|")
         "lab-#{Digest::SHA256.hexdigest(key)[0, 24]}"
       end
     end

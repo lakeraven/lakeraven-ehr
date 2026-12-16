@@ -423,6 +423,182 @@ module Lakeraven
         assert_response :ok
         assert_select "a[href=?]", LABS, text: "Lab results"
       end
+      # --- the patient's dfn (#1337 review) ---
+
+      test "a non-canonical dfn reads the patient it names, not a false no results" do
+        open_patient_context!("01")
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, "1") do |_dfn, from:, to: Date.today|
+          SPECIMENS.select { |s| s[:collected_at].to_date.between?(from.to_date, to.to_date) }.map(&:dup)
+        end
+
+        get "#{MOUNT}/patients/01/labs"
+
+        assert_response :ok
+        assert_equal [ "1" ], lab_calls.map { |c| c[:args].first.to_s }
+        assert_nil doc.at_css("#lab-results-none")
+        assert row_for("GLUCOSE"), "patient 1's results are listed"
+      end
+
+      [ "0", "000" ].each do |dfn|
+        test "a dfn that names no patient (#{dfn}) is not found and RPMS is not asked" do
+          get "#{MOUNT}/patients/#{dfn}/labs"
+
+          assert_response :not_found
+          assert_empty lab_calls
+          refute_includes response.body, "No released lab results"
+        end
+      end
+
+      # --- the value as RPMS recorded it (#1337 review) ---
+
+      def answer_tests(*tests)
+        answer_results([ self.class.specimen(collected: [ 2026, 11, 2 ], released: [ 2026, 11, 2 ], tests: tests) ])
+      end
+
+      def value_cells(test_name) = row_for(test_name).css("td").map { |td| td.text.strip }
+
+      test "a value is shown as RPMS recorded it, with its units" do
+        answer_tests(
+          { test_ien: 173, name: "CREATININE", value: "1.50", flag: nil, units: "mg/dL", range: "0.6-1.3", loinc: nil },
+          { test_ien: 300, name: "TROPONIN", value: "0.00001", flag: nil, units: "ng/mL", range: nil, loinc: nil },
+          { test_ien: 301, name: "TRIGLYCERIDE", value: ">500", flag: "H", units: "mg/dL", range: "<150", loinc: nil },
+          { test_ien: 302, name: "HCG", value: "POS", flag: nil, units: "mIU/mL", range: "NEG", loinc: nil }
+        )
+
+        get LABS
+
+        assert_response :ok
+        { "CREATININE" => %w[1.50 mg/dL], "TROPONIN" => %w[0.00001 ng/mL],
+          "TRIGLYCERIDE" => %w[>500 mg/dL], "HCG" => %w[POS mIU/mL] }.each do |name, (value, units)|
+          cells = value_cells(name)
+          assert_includes cells, value, "#{name} shows #{value}: #{cells.inspect}"
+          assert_includes cells, units, "#{name} shows #{units}: #{cells.inspect}"
+        end
+        refute_includes response.body, "1.0e-05"
+      end
+
+      test "a quantity the filter returns without its text is shown without an exponent" do
+        rewrite = lambda do |payload|
+          bundle = payload.deep_dup.deep_stringify_keys
+          glucose = bundle_observations(bundle).find { |o| o.dig("code", "text") == "GLUCOSE" }
+          glucose["valueQuantity"] = { "value" => 0.00001, "unit" => "mg/dL" } if glucose
+          bundle
+        end
+
+        with_egress_filter(on_lab_bundle(rewrite)) { get LABS }
+
+        assert_response :ok
+        assert_includes value_cells("GLUCOSE"), "0.00001"
+        refute_includes response.body, "1.0e-05"
+      end
+
+      # --- no result silently lost (#1337 review) ---
+
+      test "two specimens with no accession collected the same minute are both shown" do
+        serum = self.class.specimen(collected: [ 2026, 11, 2 ], released: [ 2026, 11, 2 ], tests: [ GLUCOSE ]).merge(accession: nil)
+        urine = self.class.specimen(collected: [ 2026, 11, 2 ], released: [ 2026, 11, 2 ], tests: [ GLUCOSE.merge(value: "15") ])
+                          .merge(accession: nil, specimen_ien: 71, specimen: "URINE")
+        answer_results([ serum, urine ])
+
+        get LABS
+
+        assert_response :ok
+        rows = result_rows
+        assert_equal 2, rows.size, "both results are shown"
+        assert_includes rows.map(&:text).join, "SERUM"
+        assert_includes rows.map(&:text).join, "URINE"
+        assert_nil doc.at_css("#lab-results-partial")
+      end
+
+      test "a filter that drops one of three results says some could not be shown and lists the others" do
+        with_egress_filter(->(payload) { dropping(payload, "CREATININE") }) { get LABS }
+
+        assert_response :ok
+        partial = doc.at_css("#lab-results-partial")
+        assert partial, "expected #lab-results-partial"
+        assert_includes partial.text, "could not be shown"
+        refute_match(/\d/, partial.text.gsub(/\d{4}-\d{2}-\d{2}/, ""), "no count")
+        assert row_for("GLUCOSE")
+        assert row_for("POTASSIUM")
+        assert_nil row_for("CREATININE")
+        assert_nil doc.at_css("#lab-results-withheld")
+      end
+
+      test "an Observation the page cannot read is counted as not shown" do
+        rewrite = lambda do |payload|
+          bundle = payload.deep_dup.deep_stringify_keys
+          glucose = bundle_observations(bundle).find { |o| o.dig("code", "text") == "GLUCOSE" }
+          glucose["effectiveDateTime"] = "not a date" if glucose
+          bundle
+        end
+
+        with_egress_filter(on_lab_bundle(rewrite)) { get LABS }
+
+        assert_response :ok
+        assert doc.at_css("#lab-results-partial"), "expected #lab-results-partial"
+        assert_nil row_for("GLUCOSE")
+        assert row_for("POTASSIUM")
+      end
+
+      test "a page showing every result it sent has no partial notice" do
+        get LABS
+
+        assert_response :ok
+        assert_nil doc.at_css("#lab-results-partial")
+      end
+
+      # --- the range is bounded (#1337 review) ---
+
+      test "a to after the site's today answers 422 naming today, and RPMS is not asked" do
+        get LABS, params: { from: "2026-11-01", to: "2026-12-02" }
+
+        assert_response :unprocessable_entity
+        assert_includes doc.at_css("#lab-results-range-invalid").text, "may not be after today (2026-12-01)"
+        assert_empty lab_calls
+      end
+
+      test "a far-future to answers 422 and RPMS is not asked" do
+        get LABS, params: { from: "2026-11-01", to: "9999-12-31" }
+
+        assert_response :unprocessable_entity
+        assert_empty lab_calls
+      end
+
+      test "a range over 730 days answers 422 naming the limit, and RPMS is not asked" do
+        get LABS, params: { from: "2024-11-30", to: "2026-12-01" }
+
+        assert_response :unprocessable_entity
+        assert_includes doc.at_css("#lab-results-range-invalid").text, "730 days"
+        assert_empty lab_calls
+      end
+
+      test "a from far in the past answers 422 and RPMS is not asked" do
+        get LABS, params: { from: "1900-01-01" }
+
+        assert_response :unprocessable_entity
+        assert_empty lab_calls
+      end
+
+      test "a range of exactly 730 days is read" do
+        get LABS, params: { from: "2024-12-01", to: "2026-12-01" }
+
+        assert_response :ok
+        assert_equal 1, lab_calls.size
+      end
+
+      test "the range is passed to RPMS as Dates" do
+        get LABS, params: { from: "2026-10-01", to: "2026-10-31" }
+
+        call = lab_calls.first
+        assert call[:kwargs][:from].instance_of?(Date), "from is a #{call[:kwargs][:from].class}"
+        assert call[:kwargs][:to].instance_of?(Date), "to is a #{call[:kwargs][:to].class}"
+      end
+
+      test "the default range is passed to RPMS as Dates" do
+        get LABS
+
+        assert lab_calls.first[:kwargs][:to].instance_of?(Date), "to is a #{lab_calls.first[:kwargs][:to].class}"
+      end
     end
   end
 end

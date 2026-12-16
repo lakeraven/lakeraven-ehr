@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "bigdecimal"
+
 module Lakeraven
   module EHR
     # One test result of a released lab specimen (#1337), as RPMS's LAB DATA
@@ -14,6 +16,15 @@ module Lakeraven
     # As FHIR it is one R4 laboratory Observation (to_fhir_observation), and
     # from_fhir_observation reads one back, so a page can render exactly
     # what came back through the Part 2 egress seam.
+    #
+    # A plain number is a valueQuantity whose value is a JSON number, and
+    # the exact text RPMS recorded ("1.50", "0.00001") rides on that value
+    # as the standard rendered-value extension; read back, the value is
+    # that text, else the number written out without an exponent. Any
+    # other value (a word, or a comparator value such as ">500") is a
+    # valueString as RPMS gave it, and units RPMS gave with it are kept on
+    # the Observation's lab-result-units extension so the page still shows
+    # them.
     class LabResult
       FLAG_LABELS = { "H" => "High", "L" => "Low", "H*" => "Critical high", "L*" => "Critical low" }.freeze
 
@@ -24,6 +35,8 @@ module Lakeraven
       CATEGORY_SYSTEM = "http://terminology.hl7.org/CodeSystem/observation-category"
       INTERPRETATION_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation"
       LOINC_SYSTEM = "http://loinc.org"
+      RENDERED_VALUE_URL = "http://hl7.org/fhir/StructureDefinition/rendered-value"
+      UNITS_EXTENSION_URL = "https://lakeraven.dev/fhir/StructureDefinition/lab-result-units"
 
       # A plain number, as RPMS writes one: "182", "4.1", "-2", ".5". A value
       # with a comparator (">500") or a word ("POS") is not one.
@@ -68,6 +81,7 @@ module Lakeraven
           issued: released_at&.iso8601,
           specimen: (specimen.present? ? { display: specimen } : nil),
           **fhir_value,
+          extension: fhir_units_extension,
           interpretation: fhir_interpretation,
           referenceRange: (reference_range.present? ? [ { text: reference_range } ] : nil)
         }.compact
@@ -83,9 +97,19 @@ module Lakeraven
 
       def fhir_value
         return {} if value.blank?
-        return { valueString: value } unless value.to_s.match?(NUMBER)
+        return { valueString: value.to_s } unless numeric?
 
-        { valueQuantity: { value: number(value.to_s), unit: units.presence }.compact }
+        rendered = { extension: [ { url: RENDERED_VALUE_URL, valueString: value.to_s } ] }
+        { valueQuantity: { value: number(value.to_s), _value: rendered, unit: units.presence }.compact }
+      end
+
+      def numeric? = value.to_s.match?(NUMBER)
+
+      # Units RPMS gave with a value that is not a quantity.
+      def fhir_units_extension
+        return nil if value.blank? || numeric? || units.blank?
+
+        [ { url: UNITS_EXTENSION_URL, valueString: units } ]
       end
 
       def number(text)
@@ -116,7 +140,7 @@ module Lakeraven
           LabResult.new(
             name: string(value_at(value_at(@resource, "code"), "text")),
             value: observed_value(quantity),
-            units: string(value_at(quantity, "unit")),
+            units: quantity.is_a?(Hash) ? string(value_at(quantity, "unit")) : units_extension,
             reference_range: string(value_at(first(value_at(@resource, "referenceRange")), "text")),
             flag: flag,
             loinc: loinc
@@ -125,11 +149,27 @@ module Lakeraven
 
         private
 
+        # The text RPMS recorded when the value carries it, else the number
+        # written out in full (never "1.0e-05"), after its comparator.
         def observed_value(quantity)
           number = value_at(quantity, "value")
-          return number.to_s if number.is_a?(Numeric)
+          return string(value_at(@resource, "valueString")) unless number.is_a?(Numeric)
 
-          string(value_at(@resource, "valueString"))
+          rendered = extension_string(value_at(quantity, "_value"), RENDERED_VALUE_URL)
+          rendered || "#{string(value_at(quantity, 'comparator'))}#{plain(number)}"
+        end
+
+        def plain(number)
+          return number.to_s unless number.is_a?(Float) && number.finite?
+
+          BigDecimal(number.to_s).to_s("F")
+        end
+
+        def units_extension = extension_string(@resource, UNITS_EXTENSION_URL)
+
+        def extension_string(element, url)
+          extension = Array(value_at(element, "extension")).find { |e| value_at(e, "url") == url }
+          string(value_at(extension, "valueString"))
         end
 
         def flag

@@ -177,6 +177,91 @@ module Lakeraven
 
         assert_equal first, second
       end
+      # --- the value as RPMS recorded it (#1337 review) ---
+
+      RENDERED_VALUE = "http://hl7.org/fhir/StructureDefinition/rendered-value"
+      UNITS_EXTENSION = "https://lakeraven.dev/fhir/StructureDefinition/lab-result-units"
+
+      def rendered_value(obs)
+        Array(obs.dig("valueQuantity", "_value", "extension")).find { |e| e["url"] == RENDERED_VALUE }&.dig("valueString")
+      end
+
+      def read_back(**test) = LabResult.from_fhir_observation(observation(**test))
+
+      test "a decimal value carries the exact text RPMS recorded as the rendered-value extension" do
+        obs = observation(name: "CREATININE", value: "1.50", units: "mg/dL")
+
+        assert_in_delta 1.5, obs.dig("valueQuantity", "value"), 1e-9
+        assert_equal "1.50", rendered_value(obs)
+        assert_equal "mg/dL", obs.dig("valueQuantity", "unit")
+      end
+
+      test "a very small value is a JSON number and carries its text" do
+        obs = observation(name: "TROPONIN", value: "0.00001", units: "ng/mL")
+
+        assert_kind_of Numeric, obs.dig("valueQuantity", "value")
+        assert_in_delta 0.00001, obs.dig("valueQuantity", "value"), 1e-12
+        assert_equal "0.00001", rendered_value(obs)
+      end
+
+      test "a value read back is the text RPMS recorded" do
+        assert_equal "1.50", read_back(name: "CREATININE", value: "1.50").value
+        assert_equal "0.00001", read_back(name: "TROPONIN", value: "0.00001").value
+        assert_equal "182", read_back(name: "GLUCOSE", value: "182").value
+      end
+
+      test "a quantity with no rendered text reads back without an exponent" do
+        obs = { "resourceType" => "Observation", "code" => { "text" => "TROPONIN" },
+                "valueQuantity" => { "value" => 0.00001, "unit" => "ng/mL" } }
+
+        result = LabResult.from_fhir_observation(obs)
+
+        assert_equal "0.00001", result.value
+        assert_equal "ng/mL", result.units
+      end
+
+      test "a comparator value keeps its units through the round trip" do
+        obs = observation(name: "TRIGLYCERIDE", value: ">500", units: "mg/dL")
+        result = LabResult.from_fhir_observation(obs)
+
+        assert_equal ">500", result.value
+        assert_equal "mg/dL", result.units
+      end
+
+      test "a word value keeps the units RPMS gave on the lab-result-units extension" do
+        obs = observation(name: "HCG", value: "POS", units: "mIU/mL", loinc: nil)
+
+        assert_equal "POS", obs["valueString"]
+        assert_equal [ { "url" => UNITS_EXTENSION, "valueString" => "mIU/mL" } ], obs["extension"]
+        result = LabResult.from_fhir_observation(obs)
+        assert_equal "POS", result.value
+        assert_equal "mIU/mL", result.units
+      end
+
+      test "a word value with no units has no units extension" do
+        refute observation(name: "UDS OPIATES", value: "NEG", units: nil).key?("extension")
+      end
+
+      # --- ids unique by construction (#1337 review) ---
+
+      test "two specimens with no accession collected the same minute have their own ids" do
+        serum = specimen_row(tests: [ lab_test(name: "GLUCOSE") ], accession: nil)
+        urine = specimen_row(tests: [ lab_test(name: "GLUCOSE") ], accession: nil).merge(specimen_ien: 71, specimen: "URINE")
+
+        ids = specimens(serum, urine).flat_map { |s| s.to_fhir_resources(DFN).map { |r| r.deep_stringify_keys["id"] } }
+
+        assert_equal 2, ids.size
+        assert_equal ids.uniq, ids, "ids are unique within the page"
+      end
+
+      test "two identical specimen rows in one answer still have their own ids" do
+        row = specimen_row(tests: [ lab_test(name: "GLUCOSE") ], accession: nil)
+
+        ids = specimens(row, row.dup).flat_map { |s| s.to_fhir_resources(DFN).map { |r| r.deep_stringify_keys["id"] } }
+
+        assert_equal 2, ids.uniq.size
+        assert ids.all? { |id| id.match?(/\A[A-Za-z0-9.-]{1,64}\z/) }, "FHIR ids: #{ids.inspect}"
+      end
     end
   end
 end
