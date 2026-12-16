@@ -1,0 +1,49 @@
+<% page_title "Goals" %>
+
+<%= page_header "Goals", [ "This patient's goals, as recorded in RPMS." ] %>
+
+<% date_format = "%b %-d, %Y" %>
+<% if @unreadable %>
+  <%= alert_box :error,
+        "RPMS's goals for this patient could not be read, so none are shown.",
+        "Check the patient's goals in RPMS before relying on this page.",
+        id: "patient-goals-unreadable" %>
+<% elsif @goals.empty? %>
+  <%= empty_state "No goals are recorded in RPMS for this patient.", id: "patient-goals-none" %>
+<% else %>
+  <table
+    id="patient-goals"
+    class="data-table"
+  >
+    <caption class="sr-only">
+      <%= pluralize(@goals.size, "goal") %>.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Goal</th>
+        <th scope="col">Status</th>
+        <th scope="col">Started</th>
+        <th scope="col">Follow-up</th>
+        <th scope="col">Reviews</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @goals.each do |goal| %>
+        <tr>
+          <th scope="row"><%= goal.description %></th>
+          <td><%= goal.status_name.to_s.humanize %></td>
+          <td><%= goal.start_date ? goal.start_date.strftime(date_format) : "—" %></td>
+          <td><%= goal.target_date ? goal.target_date.strftime(date_format) : "—" %></td>
+          <td>
+            <% goal.reviews.each do |review| %>
+              <div>
+                <%= review[:date] ? review[:date].strftime(date_format) : "—" %>
+                <% if review[:note].present? %>: <%= review[:note] %><% end %>
+              </div>
+            <% end %>
+          </td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

@@ -1,0 +1,46 @@
+# frozen_string_literal: true
+
+require "rpms_rpc/api/patient_goal"
+
+module Lakeraven
+  module EHR
+    # A patient's RPMS goals as Goal records (#1338). RpmsRpc::PatientGoal lists
+    # deleted goals too, so those are left out. Only the status codes with an
+    # evidenced meaning are mapped (A active, ME met); any other code, or a
+    # goal with no name, raises UnreadableGoals rather than guessing.
+    class GoalGateway
+      class UnreadableGoals < StandardError; end
+
+      DELETED = "D"
+      LIFECYCLE = {
+        "A" => { lifecycle_status: "active" },
+        "ME" => { lifecycle_status: "completed", achievement_status: "achieved" }
+      }.freeze
+
+      def self.for_patient(dfn, via: default_provider)
+        CapabilityGuard.ensure!(:pcc_screens)
+
+        Array(via.for_patient(dfn.to_s)).reject { |row| row[:status] == DELETED }.map { |row| build(dfn, row) }
+      end
+
+      def self.build(dfn, row)
+        mapping = LIFECYCLE[row[:status]]
+        raise UnreadableGoals, "goal status has no mapping" unless mapping
+        raise UnreadableGoals, "goal has no name" if row[:name].to_s.strip.empty?
+
+        Goal.new(
+          mapping.merge(
+            ien: row[:ien].to_s, patient_dfn: dfn.to_s, description: row[:name],
+            start_date: row[:start_date], target_date: row[:follow_up_date],
+            status_name: row[:status_name], reviews: row[:reviews]
+          )
+        )
+      end
+      private_class_method :build
+
+      def self.default_provider
+        ::RpmsRpc::PatientGoal
+      end
+    end
+  end
+end
