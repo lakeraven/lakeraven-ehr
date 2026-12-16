@@ -77,7 +77,7 @@ module Lakeraven
       end
 
       test "the goals route is patient_goals, digits only" do
-        assert_equal "/patients/#{DFN}/goals", Engine.routes.url_helpers.patient_goals_path(dfn: DFN)
+        assert_equal GOALS, Engine.routes.url_helpers.patient_goals_path(dfn: DFN)
         assert_equal({ controller: "lakeraven/ehr/goals", action: "index", dfn: DFN },
                      Engine.routes.recognize_path("/patients/#{DFN}/goals", method: :get))
         assert_raises(ActionController::RoutingError) do
