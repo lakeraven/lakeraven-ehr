@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+require "rpms_rpc/api/lab"
+
+module Lakeraven
+  module EHR
+    # A patient's released lab results (#1337), from RpmsRpc::Lab.results
+    # (ORWLRR INTERIMG stepped older, one specimen per call, the Labs tab's
+    # Most Recent view).
+    #
+    # Only a released specimen is a result the chart shows: status :final
+    # with a released date. A pending specimen is left out. A broker error
+    # propagates, and an answer that is not a list raises: neither is "no
+    # results".
+    class LabGateway
+      # Raised when RpmsRpc::Lab.results answers something other than a list.
+      # The message names the class that came back, never its content.
+      class UnexpectedAnswer < StandardError; end
+
+      # LabSpecimens collected from +from+ through +to+ and released, newest
+      # collected first.
+      def self.released_results(dfn, from:, to: Date.today, via: default_provider)
+        answer = via.results(dfn.to_s, from: from, to: to)
+        raise UnexpectedAnswer, "Lab results returned #{answer.class}, not a list" unless answer.is_a?(Array)
+
+        answer.select { |row| released?(row) }
+              .map { |row| specimen(row) }
+              .each_with_index
+              .sort_by { |specimen, index| [ -instant(specimen.collected_at).to_r, index ] }
+              .map(&:first)
+      end
+
+      def self.released?(row)
+        row.is_a?(Hash) && row[:status] == :final && row[:released_at].present?
+      end
+      private_class_method :released?
+
+      def self.specimen(row)
+        LabSpecimen.new(
+          collected_at: row[:collected_at],
+          released_at: row[:released_at],
+          specimen: row[:specimen],
+          accession: row[:accession],
+          area: row[:area],
+          report_text: row[:text],
+          results: Array(row[:tests]).map { |test| result(test) }
+        )
+      end
+      private_class_method :specimen
+
+      def self.result(test)
+        LabResult.new(
+          name: test[:name], value: test[:value], units: test[:units],
+          reference_range: test[:range], flag: test[:flag], loinc: test[:loinc]
+        )
+      end
+      private_class_method :result
+
+      # A Date collected_at (no time recorded) orders as the start of its day.
+      # RPMS always gives one (RpmsRpc::Lab.results raises otherwise).
+      def self.instant(value)
+        value.to_time
+      end
+      private_class_method :instant
+
+      def self.default_provider
+        ::RpmsRpc::Lab
+      end
+    end
+  end
+end

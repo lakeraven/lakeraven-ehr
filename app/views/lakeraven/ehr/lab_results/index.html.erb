@@ -1,0 +1,95 @@
+<% page_title "Lab results" %>
+
+<%= page_header "Lab results",
+      [ "This patient's released lab results, read from RPMS, newest collected first.",
+        "Results RPMS has not released are not listed." ] %>
+
+<%= form_with url: patient_lab_results_path(@dfn),
+      method: :get,
+      local: true,
+      id: "lab-results-range",
+      class: "card flex flex-wrap items-end gap-4" do %>
+  <%= form_field :from, "Collected from",
+        hint: "The last #{Lakeraven::EHR::LabResultsController::DEFAULT_DAYS} days unless you choose other dates.",
+        error: @range_error do |aria| %>
+    <%= date_field_tag :from,
+          @from&.iso8601 || @from_param.to_s,
+          id: "from",
+          aria: aria %>
+  <% end %>
+  <%= form_field :to, "Collected to" do |aria| %>
+    <%= date_field_tag :to,
+          @to&.iso8601 || @to_param.to_s,
+          id: "to",
+          aria: aria %>
+  <% end %>
+  <%= submit_tag "Show lab results",
+        name: nil,
+        class: "button-secondary" %>
+<% end %>
+
+<% case @state %>
+<% when :invalid %>
+  <%= alert_box :error,
+        @range_error,
+        "No lab results were read for these dates.",
+        id: "lab-results-range-invalid" %>
+<% when :failed %>
+  <%= alert_box :error,
+        @failure.html_message,
+        "This does not mean the patient has no lab results.",
+        id: "lab-results-unavailable" %>
+<% when :none %>
+  <%= empty_state "No released lab results were found from #{@from.iso8601} to #{@to.iso8601}.",
+        id: "lab-results-none" %>
+<% when :withheld %>
+  <%= alert_box :notice,
+        "Lab results from #{@from.iso8601} to #{@to.iso8601} could not be shown for this access.",
+        id: "lab-results-withheld" %>
+<% when :listed %>
+  <table
+    id="lab-results"
+    class="data-table"
+  >
+    <caption class="sr-only">
+      Released lab results collected from <%= @from.iso8601 %> to <%= @to.iso8601 %>, newest first.
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Collected</th>
+        <th scope="col">Test</th>
+        <th scope="col">Result</th>
+        <th scope="col">Units</th>
+        <th scope="col">Reference range</th>
+        <th scope="col">Flag</th>
+      </tr>
+    </thead>
+    <tbody>
+      <% @rows.each do |row| %>
+        <% result = row.result %>
+        <tr
+          data-test="<%= result.name %>"
+          data-specimen-collected="<%= row.collected_on.iso8601 %>"
+        >
+          <td>
+            <%= row.collected_on.iso8601 %>
+            <% if row.specimen %>
+              <span class="block text-sm text-slate-600"><%= row.specimen %></span>
+            <% end %>
+          </td>
+          <th scope="row"><%= result.name %></th>
+          <td><%= result.value %></td>
+          <td><%= result.units %></td>
+          <td><%= result.reference_range %></td>
+          <td data-flag><% if result.abnormal? %><strong><%= result.flag_label %></strong><% end %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<% if @text_only %>
+  <%= alert_box :notice,
+        "Some released reports in this range are text only (microbiology, say) and are not shown on this page.",
+        id: "lab-results-text-only" %>
+<% end %>

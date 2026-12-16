@@ -1,0 +1,165 @@
+# frozen_string_literal: true
+
+module Lakeraven
+  module EHR
+    # One test result of a released lab specimen (#1337), as RPMS's LAB DATA
+    # gave it through RpmsRpc::Lab.results: the test name, the value, units
+    # and reference range as text, RPMS's own abnormal flag, and the LOINC
+    # when the test has one. What RPMS did not give stays nil.
+    #
+    # The flag is RPMS's: H and L, and H* and L* for a critical value. The
+    # label names those; any other flag is shown as it came, and is still
+    # abnormal (a flag RPMS set is never hidden, and none is invented).
+    #
+    # As FHIR it is one R4 laboratory Observation (to_fhir_observation), and
+    # from_fhir_observation reads one back, so a page can render exactly
+    # what came back through the Part 2 egress seam.
+    class LabResult
+      FLAG_LABELS = { "H" => "High", "L" => "Low", "H*" => "Critical high", "L*" => "Critical low" }.freeze
+
+      # RPMS flag -> v3 ObservationInterpretation code.
+      INTERPRETATION_CODES = { "H" => "H", "L" => "L", "H*" => "HH", "L*" => "LL" }.freeze
+      INTERPRETATION_DISPLAYS = { "H" => "High", "L" => "Low", "HH" => "Critical high", "LL" => "Critical low" }.freeze
+
+      CATEGORY_SYSTEM = "http://terminology.hl7.org/CodeSystem/observation-category"
+      INTERPRETATION_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation"
+      LOINC_SYSTEM = "http://loinc.org"
+
+      # A plain number, as RPMS writes one: "182", "4.1", "-2", ".5". A value
+      # with a comparator (">500") or a word ("POS") is not one.
+      NUMBER = /\A-?(?:\d+(?:\.\d+)?|\.\d+)\z/
+
+      attr_reader :name, :value, :units, :reference_range, :flag, :loinc
+
+      def initialize(name:, value: nil, units: nil, reference_range: nil, flag: nil, loinc: nil)
+        @name = name
+        @value = value
+        @units = units
+        @reference_range = reference_range
+        @flag = flag
+        @loinc = loinc
+      end
+
+      # The Observation read back out of a (filtered) FHIR payload, string or
+      # symbol keys. Only what the Observation carries is read.
+      def self.from_fhir_observation(resource)
+        FhirReader.new(resource).lab_result
+      end
+
+      def flag_label
+        return nil if flag.blank?
+
+        FLAG_LABELS.fetch(flag, flag)
+      end
+
+      def abnormal? = flag.present?
+
+      # One R4 laboratory Observation. id is the caller's (unique within the
+      # page); collected_at and released_at are the specimen's.
+      def to_fhir_observation(id:, dfn:, collected_at:, released_at:, specimen: nil)
+        {
+          resourceType: "Observation",
+          id: id,
+          status: "final",
+          category: [ { coding: [ { system: CATEGORY_SYSTEM, code: "laboratory", display: "Laboratory" } ] } ],
+          code: fhir_code,
+          subject: { reference: "Patient/#{dfn}" },
+          effectiveDateTime: collected_at&.iso8601,
+          issued: released_at&.iso8601,
+          specimen: (specimen.present? ? { display: specimen } : nil),
+          **fhir_value,
+          interpretation: fhir_interpretation,
+          referenceRange: (reference_range.present? ? [ { text: reference_range } ] : nil)
+        }.compact
+      end
+
+      private
+
+      def fhir_code
+        code = { text: name }
+        code[:coding] = [ { system: LOINC_SYSTEM, code: loinc } ] if loinc.present?
+        code
+      end
+
+      def fhir_value
+        return {} if value.blank?
+        return { valueString: value } unless value.to_s.match?(NUMBER)
+
+        { valueQuantity: { value: number(value.to_s), unit: units.presence }.compact }
+      end
+
+      def number(text)
+        text.include?(".") ? Float(text.sub(/\A(-?)\./, '\10.')) : Integer(text, 10)
+      end
+
+      def fhir_interpretation
+        return nil if flag.blank?
+
+        code = INTERPRETATION_CODES[flag]
+        return [ { text: flag } ] unless code
+
+        [ { coding: [ { system: INTERPRETATION_SYSTEM, code: code, display: INTERPRETATION_DISPLAYS[code] } ] } ]
+      end
+
+      # Reads a LabResult back from an Observation, whichever key type it
+      # carries. A flag is RPMS's again: a known interpretation code maps
+      # back to its RPMS flag, an interpretation given as text is that text.
+      class FhirReader
+        RPMS_FLAGS = INTERPRETATION_CODES.invert.freeze
+
+        def initialize(resource)
+          @resource = resource
+        end
+
+        def lab_result
+          quantity = value_at(@resource, "valueQuantity")
+          LabResult.new(
+            name: string(value_at(value_at(@resource, "code"), "text")),
+            value: observed_value(quantity),
+            units: string(value_at(quantity, "unit")),
+            reference_range: string(value_at(first(value_at(@resource, "referenceRange")), "text")),
+            flag: flag,
+            loinc: loinc
+          )
+        end
+
+        private
+
+        def observed_value(quantity)
+          number = value_at(quantity, "value")
+          return number.to_s if number.is_a?(Numeric)
+
+          string(value_at(@resource, "valueString"))
+        end
+
+        def flag
+          interpretation = first(value_at(@resource, "interpretation"))
+          codes = Array(value_at(interpretation, "coding")).filter_map do |coding|
+            value_at(coding, "code") if value_at(coding, "system") == INTERPRETATION_SYSTEM
+          end
+          known = codes.filter_map { |code| RPMS_FLAGS[code] }.first
+          known || string(value_at(interpretation, "text")) || codes.first.presence
+        end
+
+        def loinc
+          coding = Array(value_at(value_at(@resource, "code"), "coding")).find do |c|
+            value_at(c, "system") == LOINC_SYSTEM
+          end
+          string(value_at(coding, "code"))
+        end
+
+        def first(value) = value.is_a?(Array) ? value.first : value
+
+        def string(value) = value.is_a?(String) && !value.empty? ? value : nil
+
+        def value_at(object, key)
+          return nil unless object.is_a?(Hash)
+          return object[key] if object.key?(key)
+
+          object[key.to_sym]
+        end
+      end
+      private_constant :FhirReader
+    end
+  end
+end
