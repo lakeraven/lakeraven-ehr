@@ -14,6 +14,13 @@ module Lakeraven
     # results". A dfn that is not a positive canonical id ("01", "0", "")
     # raises ArgumentError before RPMS is asked: RpmsRpc::Lab.results would
     # answer [] for it, which would read as "no results".
+    #
+    # The real read is audited per RPC: RpmsRpc.client (the request's
+    # per-user connection when RpmsSessions.with_user scoped one, else the
+    # configured client) is wrapped in AuditedBroker for the call, so each
+    # RPC it executes leaves a RemoteProcedure audit row. It fails closed:
+    # an RPC that cannot be recorded raises AuditedBroker::UnrecordedAccessError
+    # and its answer is not returned.
     class LabGateway
       # Raised when RpmsRpc::Lab.results answers something other than a list.
       # The message names the class that came back, never its content.
@@ -22,11 +29,14 @@ module Lakeraven
       # LabSpecimens collected from +from+ through +to+ and released, newest
       # collected first. Each knows its position in that list, so the ids of
       # its Observations are unique within the page.
-      def self.released_results(dfn, from:, to: Date.today, via: default_provider)
+      #
+      # +via+ is a provider answering +results+ (a test's fake); without one
+      # the read runs on RpmsRpc::Lab through an audited client.
+      def self.released_results(dfn, from:, to: Date.today, via: nil)
         dfn = dfn.to_s
         raise ArgumentError, "Lab results need a patient's canonical dfn" unless Patient.canonical_dfn(dfn) == dfn
 
-        answer = via.results(dfn, from: from, to: to)
+        answer = via ? via.results(dfn, from: from, to: to) : audited_results(dfn, from: from, to: to)
         raise UnexpectedAnswer, "Lab results returned #{answer.class}, not a list" unless answer.is_a?(Array)
 
         answer.select { |row| released?(row) }
@@ -71,9 +81,14 @@ module Lakeraven
       end
       private_class_method :instant
 
-      def self.default_provider
-        ::RpmsRpc::Lab
+      # RpmsRpc::Lab.results on RpmsRpc.client wrapped in AuditedBroker
+      # (idempotent, so a client already wrapped is not wrapped twice).
+      def self.audited_results(dfn, from:, to:)
+        ::RpmsRpc.with_client(AuditedBroker.wrap(::RpmsRpc.client)) do
+          ::RpmsRpc::Lab.results(dfn, from: from, to: to)
+        end
       end
+      private_class_method :audited_results
     end
   end
 end
