@@ -52,6 +52,13 @@ the owner's written answer clears it. Until then, each decision below is a `no-g
   state registry while [lakeraven-ehr#1262](https://github.com/lakeraven/lakeraven-ehr/issues/1262) to [lakeraven-ehr#1268](https://github.com/lakeraven/lakeraven-ehr/issues/1268) are `Not built yet`? Do not go live with
   immunization administration until it is decided and the reporting route is drilled.
   Default: no-go.
+- **Sign-in after a rollback.** `Owner decision`. After a rollback, no one signs in to Lakeraven
+  EHR, not for lookups and not for anything else. Removing security keys cannot block in-clinic
+  consent creation (it comes with the chart option lookups need) or RPMS notification delete
+  and forward (it needs only patient read). Rollback inside the product
+  ([lakeraven-ehr#134](https://github.com/lakeraven/lakeraven-ehr/issues/134), `Not built yet`)
+  is the dependency for allowing lookups. Default: no sign-in. The owner may relax the default
+  only once #134 has landed. Until then the nightly paper copies are the only lookup source.
 
 ### Back-planned timeline
 
@@ -575,7 +582,7 @@ day's day sheet (appointments) plus each booked patient's allergy, medication an
 so paper care has clinical data if Lakeraven EHR cannot be reached. No print or "list entries
 since G" feature in Lakeraven EHR is verified. Use the browser's print of the schedule and chart
 screens, or copy by hand, and drill the evening routine before G. Drill the interface fallbacks
-in the same session. Drill the rollback read-only method (see Rollback criteria), including ending open
+in the same session. Drill the rollback write block (see Rollback criteria), including ending open
 sessions and revoking tokens, on a training account in the same session.
 
 If Lakeraven EHR cannot be reached in the evening and the copy cannot be made, keep the
@@ -639,11 +646,12 @@ capability at all, and patients are told.
   route for a switching clinic, a defined one for a new clinic) is confirmed in writing before the
   meeting. Public-health reporting not confirmed is a no-go. The signers' exception does not apply
   to it.
-- Rollback read-only access: Lakeraven EHR has no system-wide read-only mode. The Lakeraven team
-  has confirmed in writing the method for read-only lookups after a rollback: removing charting,
-  ordering and note-writing security keys, ending every open session, revoking every issued access
-  token, and blocking each write path on the write-block list. It also names who does it. No
-  written confirmation is a no-go.
+- Rollback write block: the Lakeraven team has confirmed in writing the write block for a
+  rollback: removing charting, ordering and note-writing security keys, ending every open session,
+  revoking every issued access token, and blocking each write path on the write-block list. There
+  are no read-only lookups after a rollback until
+  [lakeraven-ehr#134](https://github.com/lakeraven/lakeraven-ehr/issues/134) (`Not built yet`).
+  The team also names who does it. No written confirmation is a no-go.
 - The second factor decision is recorded. An unrecorded decision is a no-go. If the decision
   requires a second factor that is not in place, that is a no-go.
 - The downtime drill was run and the clinic can work on paper.
@@ -687,46 +695,50 @@ Agree these terms at the go/no-go meeting and write them down:
   (or a named deputy for either) may call rollback alone. Name both deputies at the meeting, so a
   call can be made when both signers are away. Paper forms are at every station. For any other trigger, the two decide
   together.
-- **Records charted since go-live.** Lakeraven EHR has no system-wide read-only mode, and no
-  issue tracks one. After a rollback, the aim is Lakeraven EHR read-only for lookups, with
-  no new charting, so clinicians can reach what was charted since G. The IT contact and the Lakeraven
-  team get there by removing every user's charting, ordering and note-writing security keys,
-  leaving only what lookups need, within the 4-hour move to paper. Then a test login per role
-  group confirms that a note, an allergy and a visit entry cannot be saved. Until that test
-  passes, staff are told not to chart in Lakeraven EHR. The super-users check daily for any
-  entry made after the rollback and copy it to the paper record. Finding nothing after the
-  rollback means `cannot confirm`, not that nothing was written. The check passes only on a
-  positive count: the Lakeraven team takes a count of entries made after the rollback from the
-  source (RPMS) and from Lakeraven EHR's own database, and it is reconciled against what the
-  super-users found and copied to paper. A positive count is a count actually taken and reported,
-  zero included, not the absence of findings. PHQ-9 and GAD-7 screenings, in-clinic signed consents
-  and C-CDA import reconciliation sessions are stored in Lakeraven EHR's own database, not in RPMS,
-  so a count of RPMS alone cannot see them. A count that cannot be taken or does not reconcile is
-  `cannot confirm`, is escalated to the IT contact and the Lakeraven team the same day, and the
-  data is treated as unknown. Accounts are not disabled and
+- **Records charted since go-live.** After a rollback there is no new charting, and no one signs in
+  to Lakeraven EHR, not for lookups and not for anything else, until
+  [lakeraven-ehr#134](https://github.com/lakeraven/lakeraven-ehr/issues/134) (`Not built yet`)
+  provides a write block that covers consent creation and notification delete and forward. The
+  nightly paper copies are the only lookup source. Clinicians reach what was charted since G
+  through the nightly paper copies. A nightly copy that is missing or cannot be read is escalated
+  to the IT contact and the Lakeraven team the same day, and the data is treated as unknown. Each
+  day the Lakeraven team reports the entries made after the rollback (from RPMS and Lakeraven
+  EHR's own database), and the super-users copy each reported entry to the paper record without
+  signing in.
+  Finding nothing after the rollback means `cannot confirm`, not that nothing was written. The
+  check passes only on a positive count: the Lakeraven team takes a count of entries made after
+  the rollback from the source (RPMS) and from Lakeraven EHR's own database, and the super-users
+  compare it against the paper record. They do not sign in. A positive count is a count actually
+  taken and reported, zero included, not the absence of findings. PHQ-9 and GAD-7 screenings,
+  in-clinic signed consents and C-CDA import reconciliation sessions are stored in Lakeraven EHR's
+  own database, not in RPMS, so a count of RPMS alone cannot see them. A count that cannot be
+  taken or does not reconcile is `cannot confirm`, is escalated to the IT contact and the
+  Lakeraven team the same day, and the data is treated as unknown. Accounts are not disabled and
   the clinic's Lakeraven agreement is not ended, because export on exit is not built yet
-  ([lakeraven-ehr#503](https://github.com/lakeraven/lakeraven-ehr/issues/503), [lakeraven-ehr#229](https://github.com/lakeraven/lakeraven-ehr/issues/229), `Not built yet`). The Lakeraven team
-  confirms this method in writing before go-live, and names who does it. If read-only Lakeraven EHR cannot be reached, staff
-  call the IT contact, who calls the Lakeraven team. Until it is back, the nightly paper copies
-  (above) are the record and missing data is treated as unknown. Anything charted on the day of
-  the rollback is re-written on paper by the clinician who charted it. Nothing is carried back
-  electronically.
-- **Write block.** Read-only needs every write path closed, not only charting. The Lakeraven team
-  blocks and confirms each one: charting (notes, problems, allergies, vitals, immunizations),
+  ([lakeraven-ehr#503](https://github.com/lakeraven/lakeraven-ehr/issues/503), [lakeraven-ehr#229](https://github.com/lakeraven/lakeraven-ehr/issues/229), `Not built yet`). The last good
+  paper copy plus the paper entries since is the record. Anything
+  charted on the day of the rollback is re-written on paper by the clinician who charted it.
+  Nothing is carried back electronically.
+- **Write block.** The write block closes every write path, not only charting, because it stops
+  writes from open sessions and API clients. The Lakeraven team blocks and confirms each one:
+  charting (notes, problems, allergies, vitals, immunizations),
   orders, scheduling, registration and demographics, consents, C-CDA import, screenings (granted
   by the behavioral-health keys, not the charting keys), chief complaints, allergy reviews,
   referrals, RPMS notifications (delete and forward), measure import, and SMART apps or
-  API clients (including backend-services clients) holding write scopes. In-clinic consent create
-  comes with the same chart option lookups need, so removing keys cannot block it. Consents are
-  blocked only by ending sessions and keeping users out, and the team must plan for that. The
-  Lakeraven team checks this list against the app's full list of write routes. A path not on this
-  list is not assumed blocked. Security keys are copied
+  API clients (including backend-services clients) holding write scopes. Removing keys cannot
+  block in-clinic consent creation or RPMS notification delete and forward: consent create comes
+  with the same chart option lookups need, and notification delete and forward needs only patient
+  read. That is why no one signs in. The Lakeraven team checks this list against the app's full list of
+  write routes. A path not on this list is not assumed blocked. Security keys are copied
   into a browser session at sign-on, and a session lasts up to 12 hours. Removing keys does not
   stop a session already open. So the team ends every open session, and revokes every issued
   access token, before the write block is confirmed. A write path the team cannot confirm blocked
-  means no rollback sign-off, and staff keep charting on paper. Until rollback sign-off, nobody
-  signs in to or uses Lakeraven EHR, not even for lookups. The nightly paper copies are the
-  record, and missing data is unknown.
+  means no rollback sign-off, and staff keep charting on paper. Until rollback sign-off, nobody uses
+  Lakeraven EHR, not even for lookups. After rollback sign-off, no one
+  signs in to Lakeraven EHR at all. The nightly paper copies are the record, and missing data is
+  unknown. The Lakeraven team confirms the rollback write block in writing before go-live, and
+  names who does it. A test login per role group is a go-live check (the drill and the
+  pre-go-live confirmation), not part of a rollback.
 - **Copies after a rollback.** After a rollback the nightly copies stop being refreshed from
   Lakeraven EHR. On a rollback, the IT contact pauses the nightly copies from Lakeraven EHR, or
   re-points them to the prior system where write access was secured. The staff who make the evening copies
@@ -751,7 +763,7 @@ Agree these terms at the go/no-go meeting and write them down:
 - [ ] Immunization registry: live test passed on a real connection, or the clinic's written reporting route in place and drilled: [lakeraven-ehr#1262](https://github.com/lakeraven/lakeraven-ehr/issues/1262) to [lakeraven-ehr#1268](https://github.com/lakeraven/lakeraven-ehr/issues/1268) (`Not built yet`).
 - [ ] Clearinghouse (`Not built yet`, no issue): the billing route in place and drilled (a switching clinic's current route confirmed not to run through the prior EHR; a new clinic's own route).
 - [ ] Patient portal: [lakeraven-ehr#225](https://github.com/lakeraven/lakeraven-ehr/issues/225) (`Not built yet`); confirmed not offered to patients.
-- [ ] Downtime drill run on paper downtime forms, including the evening print-or-copy routine for the day sheet and each booked patient's allergy, medication and problem lists, and the rollback read-only method (security keys removed, open sessions ended, issued tokens revoked, test login per role group) on a training account; read-only snapshot not built yet: [lakeraven-ehr#915](https://github.com/lakeraven/lakeraven-ehr/issues/915) (`Not built yet`).
+- [ ] Downtime drill run on paper downtime forms, including the evening print-or-copy routine for the day sheet and each booked patient's allergy, medication and problem lists, and the rollback write block (security keys removed, open sessions ended, issued tokens revoked, test login per role group) on a training account; read-only snapshot not built yet: [lakeraven-ehr#915](https://github.com/lakeraven/lakeraven-ehr/issues/915) (`Not built yet`).
 - [ ] Rollback criteria drafted on paper downtime procedures, with write access to the prior system recorded as secured or not (switching clinics only); rollback inside the product is not built yet: [lakeraven-ehr#134](https://github.com/lakeraven/lakeraven-ehr/issues/134) (`Not built yet`).
 - [ ] Public-health reporting route confirmed in writing: the current reportable-condition route for a switching clinic, a defined one for a new clinic; not confirmed is a no-go.
 - [ ] Appointment volume for go-live week reduced by 25 to 40 percent and patients told.
@@ -767,7 +779,7 @@ Agree these terms at the go/no-go meeting and write them down:
 - [ ] Printed day sheet and paper downtime forms in place at each station, including paper prescriptions and lab requisitions.
 - [ ] Go/no-go meeting held; decision and signers recorded (project owner and clinical lead).
 - [ ] Each of the three open owner decisions (Part 2 handling, state mandate scope, immunization registry route) recorded in writing by the owner (with counsel where named) before the go/no-go meeting. An unanswered one is a no-go. A clinic's own reading of the state mandate does not replace the owner's decision.
-- [ ] The Lakeraven team's written confirmation of the rollback read-only method (security keys removed, open sessions ended, issued tokens revoked, each write path on the write-block list blocked, test login per role group) and who does it is on file.
+- [ ] The Lakeraven team's written confirmation of the rollback write block (security keys removed, open sessions ended, issued tokens revoked, each write path on the write-block list blocked, test login per role group) and who does it is on file. There are no read-only lookups after a rollback.
 - [ ] Rollback criteria agreed and signed, including the default to rollback, the patient-safety trigger (either signer or a named deputy may call it alone), both deputies named, the G to G+90 days window and the 4 hour move to paper.
 - [ ] Support contacts and the issue log shared with every staff member.
 
