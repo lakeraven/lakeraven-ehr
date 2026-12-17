@@ -207,13 +207,22 @@ module Lakeraven
           AuditEvent.where(entity_type: "RemoteProcedure", entity_identifier: "ORWLRR INTERIMG")
         end
 
+        # Minitest 6 has no minitest/mock, so the audit store fails by swapping
+        # AuditEvent.create_detached! and putting the original back in ensure.
+        # Removing the stub alone would delete the real `def self.create_detached!`
+        # for the rest of the process, and later audited tests would error.
         def with_broken_audit
+          singleton = AuditEvent.singleton_class
+          original = singleton.instance_method(:create_detached!)
           AuditEvent.define_singleton_method(:create_detached!) do |*, **|
             raise ActiveRecord::StatementInvalid, "audit store unavailable"
           end
           yield
         ensure
-          AuditEvent.singleton_class.send(:remove_method, :create_detached!)
+          if original
+            singleton.send(:remove_method, :create_detached!)
+            singleton.send(:define_method, :create_detached!, original)
+          end
         end
 
         test "the real read leaves a RemoteProcedure audit row for ORWLRR INTERIMG" do
