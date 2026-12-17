@@ -760,36 +760,53 @@ module Lakeraven
       # --- 7c. round 5 contract additions --------------------------------------
 
       # 1. Records charted between G and a rollback.
-      test "rollback criteria keep Lakeraven EHR read-only for lookups with no new charting after a rollback" do
+      # Amended for the owner's no-sign-in decision: after a rollback there is no new charting and no sign-in,
+      # not read-only lookups.
+      test "rollback criteria allow no new charting and no sign-in to Lakeraven EHR after a rollback" do
         assert_playbook_exists
-        _, body = subsection(6, "### Rollback criteria")
-        ok = block_matching?(body, /Lakeraven EHR/, /read-only/i, /lookups?/i, /no new charting/i)
-        assert ok, "phase #{phase_label(6)}: rollback read-only rule: a rollback criteria block must say Lakeraven " \
-                   "EHR stays `read-only` for `lookups` with `no new charting` after a rollback"
+        ok = block_matching?(rollback_body, /Lakeraven EHR/, /no new charting/i, /no one signs in|nobody signs in/i)
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria block " \
+                   "must say that after a rollback there is `no new charting` and `no one signs in` to Lakeraven EHR"
+        lookups = blocks(rollback_body).select { |b| b.text.match?(/read-only for lookups/i) }.map(&:text)
+        assert_empty lookups, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: rollback " \
+                              "criteria must not aim for Lakeraven EHR `read-only for lookups` until " \
+                              "lakeraven-ehr#134 provides the write block: #{lookups.inspect}"
       end
 
-      test "rollback criteria reach what was charted since G through read-only Lakeraven EHR" do
+      # Amended for the owner's no-sign-in decision: what was charted since G is reached through the nightly
+      # paper copies, not read-only Lakeraven EHR.
+      test "rollback criteria reach what was charted since G through the nightly paper copies" do
         assert_playbook_exists
-        _, body = subsection(6, "### Rollback criteria")
-        ok = block_matching?(body, /read-only/i, /since G\b/)
-        assert ok, "phase #{phase_label(6)}: rollback read-only rule: a block saying `read-only` must say clinicians " \
-                   "reach what was charted `since G`"
+        ok = blocks(rollback_body).any? do |b|
+          sentences(b.text).any? { |s| s.match?(/since G\b/) && s.match?(/nightly/i) && !s.match?(/read-only/i) }
+        end
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria " \
+                   "sentence must say clinicians reach what was charted `since G` through the `nightly` paper " \
+                   "copies, not through `read-only` Lakeraven EHR"
       end
 
-      test "rollback criteria require the Lakeraven team to confirm read-only access in writing before go-live" do
+      # Amended for the owner's no-sign-in decision: the written pre-go-live confirmation covers the rollback
+      # write block, not read-only access.
+      test "rollback criteria require the Lakeraven team to confirm the rollback write block in writing before go-live" do
         assert_playbook_exists
-        _, body = subsection(6, "### Rollback criteria")
-        ok = block_matching?(body, /read-only/i, /Lakeraven team/, /in writing/i, /before go-live/i)
-        assert ok, "phase #{phase_label(6)}: rollback written confirmation: a block saying `read-only` must say the " \
-                   "`Lakeraven team` confirms it `in writing` `before go-live`"
+        ok = block_matching?(rollback_body, /write block/i, /Lakeraven team/, /in writing/i, /before go-live/i)
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria block " \
+                   "must say the `Lakeraven team` confirms the rollback `write block` `in writing` `before go-live`"
       end
 
-      test "rollback criteria name the IT contact and the Lakeraven team if read-only Lakeraven EHR cannot be reached" do
+      # Amended for the owner's no-sign-in decision: nobody signs in after a rollback, so the contact rule now
+      # covers a nightly copy that is missing or cannot be read.
+      test "rollback criteria escalate a missing or unreadable nightly copy to the IT contact and the Lakeraven team" do
         assert_playbook_exists
-        _, body = subsection(6, "### Rollback criteria")
-        ok = block_matching?(body, /read-only/i, /cannot be reached/i, /IT contact/, /Lakeraven team/)
-        assert ok, "phase #{phase_label(6)}: rollback contact rule: a block saying `read-only` must say who to contact " \
-                   "(the `IT contact` and the `Lakeraven team`) if it `cannot be reached`"
+        ok = blocks(rollback_body).any? do |b|
+          b.text.match?(/unknown/i) && sentences(b.text).any? do |s|
+            s.match?(/nightly/i) && s.match?(/missing|cannot be read|unreadable/i) && s.match?(/IT contact/) &&
+              s.match?(/Lakeraven team/)
+          end
+        end
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria block " \
+                   "must say, in one sentence, that a `nightly` copy that is `missing` or `cannot be read` is " \
+                   "escalated to the `IT contact` and the `Lakeraven team`, and that the data is treated as `unknown`"
       end
 
       test "go/no-go criteria make a missing written confirmation of read-only access after rollback a no-go" do
@@ -1299,6 +1316,108 @@ module Lakeraven
         ok = items.any? { |b| b.text.match?(/exception/i) }
         assert ok, "phase #{phase_label(6)}: public-health reporting: the go/no-go `public-health` item must say " \
                    "the signers' `exception` does not apply to it"
+      end
+
+      # --- 7h. owner decision: no sign-in after a rollback ---
+
+      SIGN_IN_NONE = /no one signs in|nobody signs in/i
+
+      # The list item in Open owner decisions about sign-in after a rollback.
+      def no_sign_in_decision
+        blocks(open_owner_decisions).find do |b|
+          b.kind == :item && b.text.match?(/sign(?:s|ed)?[- ]in/i) && b.text.match?(/rollback/i)
+        end
+      end
+
+      # 1. The decision is recorded, decided, defaults to no sign-in and depends on #134.
+      test "open owner decisions record no sign-in after a rollback as a decided owner decision until #134 lands" do
+        assert_playbook_exists
+        item = no_sign_in_decision
+        assert item, "playbook: owner decision, no sign-in after a rollback: `#{OPEN_OWNER_DECISIONS}` must have a " \
+                     "list item about sign-in after a rollback"
+        refute_includes item.text, OPEN_DECISION,
+                        "playbook: owner decision, no sign-in after a rollback: the item is decided by the owner and " \
+                        "must not say `#{OPEN_DECISION}` (mark it, for example, `Owner decision`)"
+        assert_match(/no sign-in/i, item.text,
+                     "playbook: owner decision, no sign-in after a rollback: the item's default must be `no sign-in`")
+        assert_match issue_link(134), item.text,
+                     "playbook: owner decision, no sign-in after a rollback: the item must link lakeraven-ehr#134 " \
+                     "(rollback inside the product) as the dependency for allowing lookups"
+        ok = sentences(item.text).any? { |s| s.match?(/relax/i) && s.match?(/landed|lands/i) }
+        assert ok, "playbook: owner decision, no sign-in after a rollback: the item must say the owner may `relax` " \
+                   "the default only once #134 has `landed`"
+      end
+
+      # 2. The decision names the two write paths removing keys cannot block.
+      test "the no-sign-in owner decision names consent creation and notification delete and forward" do
+        assert_playbook_exists
+        item = no_sign_in_decision
+        assert item, "playbook: owner decision, no sign-in after a rollback: `#{OPEN_OWNER_DECISIONS}` must have a " \
+                     "list item about sign-in after a rollback"
+        missing = { "consent creation" => /consent/i, "notification" => /notification/i, "delete" => /delete/i,
+                    "forward" => /forward/i }.reject { |_, p| item.text.match?(p) }.keys
+        assert_empty missing, "playbook: owner decision, no sign-in after a rollback: the item must name both write " \
+                              "paths removing keys cannot block (in-clinic consent creation, and RPMS notification " \
+                              "delete and forward); missing #{missing.inspect}"
+      end
+
+      # 3. Rollback criteria: no one signs in, nightly copies are the only lookup source, #134 linked.
+      test "rollback criteria say no one signs in after a rollback and the nightly paper copies are the only lookup source" do
+        assert_playbook_exists
+        ok = block_matching?(rollback_body, SIGN_IN_NONE, /nightly/i, /only lookup source/i, issue_link(134))
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria block " \
+                   "must say that after a rollback `no one signs in` to Lakeraven EHR, that the `nightly` paper " \
+                   "copies are the `only lookup source`, and link lakeraven-ehr#134 as what would allow lookups"
+      end
+
+      # 4. No test login or "told not to chart" during the rollback.
+      test "rollback criteria neither tell staff not to chart nor run a test login during the rollback" do
+        assert_playbook_exists
+        told = blocks(rollback_body).select { |b| b.text.match?(/told not to chart/i) }.map(&:text)
+        assert_empty told, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: rollback criteria " \
+                           "must not say staff are `told not to chart` in Lakeraven EHR (nobody signs in at all): " \
+                           "#{told.inspect}"
+        logins = blocks(rollback_body).flat_map { |b| sentences(b.text) }
+                                      .select { |s| s.match?(/test login/i) && !s.match?(/go-live check/i) }
+        assert_empty logins, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a `test login` " \
+                             "belongs to the `go-live checks`, not the rollback; every rollback criteria sentence " \
+                             "mentioning a `test login` must say it is a `go-live check`: #{logins.inspect}"
+      end
+
+      # 5. The test login per role group is part of go-live checks.
+      test "rollback criteria say the test login per role group is part of go-live checks, not the rollback" do
+        assert_playbook_exists
+        ok = blocks(rollback_body).any? do |b|
+          sentences(b.text).any? { |s| s.match?(/test login/i) && s.match?(/go-live check/i) }
+        end
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria " \
+                   "sentence must say the `test login` per role group is part of the `go-live checks` (the drill " \
+                   "and pre-go-live confirmation), not the rollback"
+      end
+
+      # 6. After rollback sign-off no one signs in at all.
+      test "rollback criteria say no one signs in after rollback sign-off either" do
+        assert_playbook_exists
+        ok = blocks(rollback_body).any? do |b|
+          sentences(b.text).any? { |s| s.match?(/after (?:the )?rollback sign-off/i) && s.match?(SIGN_IN_NONE) }
+        end
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria " \
+                   "sentence must say that `after rollback sign-off` `no one signs in` to Lakeraven EHR at all " \
+                   "(not only until sign-off)"
+      end
+
+      # 7. Removing keys cannot block consent creation or notification delete and forward.
+      test "rollback write block says removing keys cannot block consent creation or notification delete and forward" do
+        assert_playbook_exists
+        ok = blocks(rollback_body).any? do |b|
+          sentences(b.text).any? do |s|
+            s.match?(/removing (?:security )?keys/i) && s.match?(/consent/i) && s.match?(/notification/i) &&
+              s.match?(/delete/i) && s.match?(/forward/i) && s.match?(/cannot block|can(?:not|'t) be blocked/i)
+          end
+        end
+        assert ok, "phase #{phase_label(6)}: owner decision, no sign-in after a rollback: a rollback criteria " \
+                   "sentence must say `removing keys` `cannot block` both `consent` creation and `notification` " \
+                   "`delete` and `forward`, so any sign-in after a rollback reopens writes"
       end
     end
   end
