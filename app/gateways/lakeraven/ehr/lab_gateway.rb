@@ -15,10 +15,11 @@ module Lakeraven
     # raises ArgumentError before RPMS is asked: RpmsRpc::Lab.results would
     # answer [] for it, which would read as "no results".
     #
-    # The real read is audited per RPC: RpmsRpc.client (the request's
-    # per-user connection when RpmsSessions.with_user scoped one, else the
-    # configured client) is wrapped in AuditedBroker for the call, so each
-    # RPC it executes leaves a RemoteProcedure audit row. It fails closed:
+    # The real read is audited per RPC: it runs on RpcSupport.broker, the
+    # BackendRegistry's client (for rpms, the request's per-user connection
+    # when RpmsSessions.with_user scoped one, else the configured client)
+    # wrapped in AuditedBroker, so each RPC it executes leaves a
+    # RemoteProcedure audit row. It fails closed:
     # an RPC that cannot be recorded raises AuditedBroker::UnrecordedAccessError
     # and its answer is not returned.
     class LabGateway
@@ -81,10 +82,12 @@ module Lakeraven
       end
       private_class_method :instant
 
-      # RpmsRpc::Lab.results on RpmsRpc.client wrapped in AuditedBroker
-      # (idempotent, so a client already wrapped is not wrapped twice).
+      # RpmsRpc::Lab.results scoped to RpcSupport.broker: the BackendRegistry
+      # client wrapped in AuditedBroker (idempotent, so a client already
+      # wrapped is not wrapped twice). Gateways never reach the rpms-rpc
+      # client directly (#646).
       def self.audited_results(dfn, from:, to:)
-        ::RpmsRpc.with_client(AuditedBroker.wrap(::RpmsRpc.client)) do
+        ::RpmsRpc.with_client(RpcSupport.broker) do
           ::RpmsRpc::Lab.results(dfn, from: from, to: to)
         end
       end
