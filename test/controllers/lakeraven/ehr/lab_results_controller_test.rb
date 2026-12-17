@@ -439,6 +439,67 @@ module Lakeraven
         assert row_for("GLUCOSE"), "patient 1's results are listed"
       end
 
+      # The session binds the patient as typed ("01"), and the patient
+      # context guard compares the raw route dfn to it. A link or form
+      # built from the canonical dfn ("1") then leads to a 403. The page's
+      # own links must keep the dfn the context was opened with, while RPMS
+      # and the audit row still see the canonical one.
+
+      def open_zero_padded_context!
+        open_patient_context!("01")
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, "1") do |_dfn, from:, to: Date.today|
+          SPECIMENS.select { |s| s[:collected_at].to_date.between?(from.to_date, to.to_date) }.map(&:dup)
+        end
+      end
+
+      test "with context opened as 01, the range form posts back to /patients/01/labs and following it answers 200" do
+        open_zero_padded_context!
+
+        get "#{MOUNT}/patients/01/labs"
+
+        assert_response :ok
+        form = doc.at_css("form#lab-results-range")
+        assert form, "the range form is rendered"
+        assert_equal "#{MOUNT}/patients/01/labs", form["action"],
+                     "the range form leaves the patient context the session opened"
+
+        get form["action"], params: { from: "2026-10-01", to: "2026-10-31" }
+
+        assert_response :ok
+        assert_equal [ "1", "1" ], lab_calls.map { |c| c[:args].first.to_s }
+      end
+
+      test "with context opened as 01, the chart links lab results to /patients/01/labs and following it answers 200" do
+        open_zero_padded_context!
+
+        get "#{MOUNT}/patients/01"
+
+        assert_response :ok
+        link = doc.css("a").find { |a| a.text.strip == "Lab results" }
+        assert link, "the chart links to lab results"
+        assert_equal "#{MOUNT}/patients/01/labs", link["href"],
+                     "the chart's lab link leaves the patient context the session opened"
+
+        get link["href"]
+
+        assert_response :ok
+        assert_equal [ "1" ], lab_calls.map { |c| c[:args].first.to_s }
+      end
+
+      test "with context opened as 01, RPMS is asked for 1 and the Patient audit row names 1" do
+        open_zero_padded_context!
+        AuditEvent.delete_all
+
+        get "#{MOUNT}/patients/01/labs"
+
+        assert_response :ok
+        assert_equal [ "1" ], lab_calls.map { |c| c[:args].first.to_s }
+        assert AuditEvent.where(entity_type: "Patient", entity_identifier: "1").exists?,
+               "the Patient audit row names the canonical dfn"
+        refute AuditEvent.where(entity_type: "Patient", entity_identifier: "01").exists?,
+               "no Patient audit row names the dfn as typed"
+      end
+
       [ "0", "000" ].each do |dfn|
         test "a dfn that names no patient (#{dfn}) is not found and RPMS is not asked" do
           get "#{MOUNT}/patients/#{dfn}/labs"

@@ -181,6 +181,92 @@ module Lakeraven
 
         assert_equal [ 0, 1 ], read([ older, newer ]).map(&:position)
       end
+
+      # --- the read is audited (#1337 review) ---
+      #
+      # With no via:, the read goes out to RPMS (ORWLRR INTERIMG, one call
+      # per specimen) and must pass through AuditedBroker: it leaves a
+      # RemoteProcedure row, and a read that cannot be written down does not
+      # return. The FakeBroker answers "" (no specimen), so RpmsRpc::Lab.results
+      # stops after the first call and answers [].
+
+      class AuditedReadTest < ActiveSupport::TestCase
+        include BrokerStubbing
+
+        FROM = LabGatewayTest::FROM
+        TO = LabGatewayTest::TO
+
+        setup do
+          AuditEvent.delete_all
+          AuditContext.reset
+        end
+
+        teardown { AuditContext.reset }
+
+        def interimg_events
+          AuditEvent.where(entity_type: "RemoteProcedure", entity_identifier: "ORWLRR INTERIMG")
+        end
+
+        def with_broken_audit
+          AuditEvent.define_singleton_method(:create_detached!) do |*, **|
+            raise ActiveRecord::StatementInvalid, "audit store unavailable"
+          end
+          yield
+        ensure
+          AuditEvent.singleton_class.send(:remove_method, :create_detached!)
+        end
+
+        test "the real read leaves a RemoteProcedure audit row for ORWLRR INTERIMG" do
+          fake = FakeBroker.new.on("ORWLRR INTERIMG", "")
+
+          answer = use_broker(fake) { LabGateway.released_results(3, from: FROM, to: TO) }
+
+          assert_equal [], answer
+          assert_not_empty fake.calls_for("ORWLRR INTERIMG"), "the fake broker was not asked"
+          event = interimg_events.order(:id).last
+          refute_nil event, "ORWLRR INTERIMG was executed against RPMS without an audit row"
+          assert_equal "0", event.outcome
+          assert_equal "E", event.action
+        end
+
+        test "a read whose audit cannot be written does not return a result" do
+          fake = FakeBroker.new.on("ORWLRR INTERIMG", "")
+
+          with_broken_audit do
+            use_broker(fake) do
+              assert_raises(AuditedBroker::UnrecordedAccessError) do
+                LabGateway.released_results(3, from: FROM, to: TO)
+              end
+            end
+          end
+        end
+
+        test "the read through a fiber-scoped client (a user's session) is audited too" do
+          configured = FakeBroker.new.on("ORWLRR INTERIMG", "")
+          scoped = FakeBroker.new.on("ORWLRR INTERIMG", "")
+
+          use_broker(configured) do
+            RpmsRpc.with_client(scoped) { LabGateway.released_results(3, from: FROM, to: TO) }
+          end
+
+          assert_not_empty scoped.calls_for("ORWLRR INTERIMG"), "the scoped client was not used"
+          assert_empty configured.calls, "the configured client was used instead of the scoped one"
+          event = interimg_events.order(:id).last
+          refute_nil event, "the read through the scoped client left no audit row"
+          assert_equal "0", event.outcome
+        end
+
+        test "an injected via: is called and no broker is touched" do
+          fake = FakeBroker.new.on("ORWLRR INTERIMG", "")
+          lab = LabGatewayTest::FakeLab.new([])
+
+          use_broker(fake) { LabGateway.released_results(3, from: FROM, to: TO, via: lab) }
+
+          assert_equal [ { dfn: "3", from: FROM, to: TO } ], lab.calls
+          assert_empty fake.calls
+          assert_equal 0, interimg_events.count
+        end
+      end
     end
   end
 end
