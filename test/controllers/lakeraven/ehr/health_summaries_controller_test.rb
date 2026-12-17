@@ -417,6 +417,28 @@ module Lakeraven
         assert_empty summary_calls
       end
 
+      # RpmsUserScope#rpms_identity_missing: a signed-in session whose RPMS
+      # call finds no connection of its own cannot be used. It is ended (token
+      # revoked, session cleared) and the user signs in again; it is never
+      # kept behind a 503.
+      [ :summary_types, :for_patient ].each do |call|
+        test "#{call} raises NotConfiguredError in a signed-in session: the session ends and the user signs in again" do
+          RpmsStandIn.answer(RpmsRpc::HealthSummary, call) { |*, **| raise RpmsRpc::NotConfiguredError, BROKER_SECRET }
+
+          get SUMMARY
+
+          assert_response :redirect
+          assert_match %r{/login\z}, response.location
+          refute_includes response.body, BROKER_SECRET
+          assert @clinician_token.reload.revoked?, "the session's token must be revoked"
+
+          RpmsStandIn.answer(RpmsRpc::HealthSummary, call, with: call == :summary_types ? TYPES.map(&:dup) : summary_for("ADULT REGULAR"))
+          get SUMMARY
+          refute_equal 200, response.status, "the ended session must not read a summary"
+          assert_nil page.at_css("#health-summary")
+        end
+      end
+
       test "RPMS refuses the summary to this user: 403, could not be read, not permitted, no sections" do
         answer_summary { |*, **| raise RpmsRpc::Client::RpcRefusedError, BROKER_SECRET }
 

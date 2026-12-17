@@ -23,6 +23,10 @@ module Lakeraven
       include FeatureUnavailableRendering
       include RpmsUnavailableRendering
 
+      # Handlers match last-registered first; re-register so NotConfiguredError
+      # ends the session rather than falling to the generic RpmsRpc::Error 503.
+      rescue_from ::RpmsRpc::NotConfiguredError, with: :rpms_identity_missing
+
       rate_limit only: :show
 
       DOCUMENT_REFERENCE_RESOURCE = "DocumentReference"
