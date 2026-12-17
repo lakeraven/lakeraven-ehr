@@ -21,6 +21,13 @@ module Lakeraven
       class Unreadable < StandardError; end
       class UnknownSummaryType < StandardError; end
 
+      # How a complete report ends. RpmsRpc::HealthSummary describes the
+      # layout HSX^ORWRPBHS prints: each page opens with HEADER^APCHS0, and
+      # "the report closes with \"*** END *\"" (the closing confidentiality
+      # line, "*** END  CONFIDENTIAL PATIENT INFORMATION ..."). Text whose last
+      # non-blank line does not start with this was cut off before its end.
+      REPORT_END_PREFIX = "*** END "
+
       # The site's health summary type names, in the order RPMS lists them.
       def self.summary_types(via: default_provider)
         CapabilityGuard.ensure!(:pcc_screens)
@@ -76,9 +83,27 @@ module Lakeraven
         sections = reply[:sections]
         raise Unreadable, "health summary has no sections" unless sections.is_a?(Array) && sections.any?
 
+        check_report_text(reply[:raw_content])
+
         { type: resolved, sections: sections.map { |section| build_section(section) } }
       end
       private_class_method :build
+
+      # The report text must be whole: its last non-blank line is the END
+      # line, and no line carries RPMS's generation-fault text (which
+      # HSX^ORWRPBHS prints after any partial output, and the broker client
+      # only recognises at the very start). The text itself is never put in
+      # the exception or returned to callers.
+      def self.check_report_text(raw)
+        raise Unreadable, "health summary reply has no report text" unless present_string?(raw)
+
+        lines = raw.split(/\r?\n/)
+        raise Unreadable, "health summary report faulted" if lines.any? { |line| line.include?(::RpmsRpc::HealthSummary::REPORT_FAULT) }
+
+        last = lines.reverse_each.find { |line| !line.strip.empty? }
+        raise Unreadable, "health summary report is incomplete" unless last.start_with?(REPORT_END_PREFIX)
+      end
+      private_class_method :check_report_text
 
       def self.build_section(section)
         raise Unreadable, "health summary section is not a section" unless section.is_a?(Hash)

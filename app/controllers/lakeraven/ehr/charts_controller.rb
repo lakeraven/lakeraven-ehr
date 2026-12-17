@@ -145,7 +145,12 @@ module Lakeraven
       # The chart links to the patient's health summary for a credential that
       # may read DocumentReference: the check HealthSummariesController makes
       # (#1339).
-      def health_summary_allowed? = can_read?(HealthSummariesController::DOCUMENT_REFERENCE_RESOURCE)
+      # The link needs DocumentReference read and a backend with PCC screens
+      # (the health summary page refuses without either).
+      def health_summary_allowed?
+        BackendRegistry.current.provides?(:pcc_screens) &&
+          can_read?(HealthSummariesController::DOCUMENT_REFERENCE_RESOURCE)
+      end
       helper_method :health_summary_allowed?
 
       # The chart renders in the engine layout, like every other page with a
