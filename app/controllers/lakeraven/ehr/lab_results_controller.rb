@@ -86,10 +86,15 @@ module Lakeraven
       end
 
       # The route's dfn as the patient it names. One that names none is
-      # not found, and nothing is read.
+      # not found, and nothing is read. @route_dfn is the dfn as typed: the
+      # session's patient context is bound to it, so links back to this page
+      # keep it, while RPMS reads and the audit use the canonical @dfn.
       def load_patient
         @dfn = Patient.canonical_dfn(params[:dfn])
-        return true if @dfn
+        if @dfn
+          @route_dfn = params[:dfn]
+          return true
+        end
 
         render plain: "Patient not found", status: :not_found
         false

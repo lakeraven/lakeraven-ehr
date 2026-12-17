@@ -4,7 +4,7 @@
       [ "This patient's released lab results, read from RPMS, newest collected first.",
         "Results RPMS has not released are not listed." ] %>
 
-<%= form_with url: patient_lab_results_path(@dfn),
+<%= form_with url: patient_lab_results_path(@route_dfn),
       method: :get,
       local: true,
       id: "lab-results-range",
