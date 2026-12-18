@@ -58,7 +58,7 @@ module Lakeraven
       end
 
       def allergy_status(patient)
-        return AllergyListStatus.not_loaded unless @can_read.call("AllergyIntolerance")
+        return AllergyListStatus.withheld unless @can_read.call("AllergyIntolerance")
 
         dfn = canonical_allergy_dfn(patient)
         return AllergyListStatus.not_loaded unless dfn

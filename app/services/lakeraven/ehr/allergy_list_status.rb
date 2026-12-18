@@ -2,12 +2,16 @@
 
 module Lakeraven
   module EHR
-    # "None recorded" is a clinical finding. It is allowed only when ORQQAL
-    # assessed NKA, nothing was dropped, the merged list is empty, and
+    # "No known allergies" is a clinical finding. It is allowed only when
+    # ORQQAL assessed NKA, nothing was dropped, the merged list is empty, and
     # the egress filter passed that empty list through whole. A raise, a
-    # missing scope, a nil filter, a filter that dropped entries, an
-    # unassessed patient, or an indeterminate reply is "not loaded". So is
-    # a conflicting reply (#672): the names it has show as incomplete.
+    # nil filter, an unassessed patient, or an indeterminate reply is "not
+    # loaded" ("Allergies could not be loaded"). So is a conflicting reply
+    # (#672): the names it has show as incomplete.
+    #
+    # "Withheld" is a list RPMS or the egress filter kept back: no read scope,
+    # an RPMS refusal, or a filter that dropped every entry. It never says
+    # why, so it does not reveal a sensitive record, and it is never empty.
     #
     # Not-loaded does not hide a name that did load. A dropped row or a
     # filter that withheld entries keeps the state not-loaded — never
@@ -19,6 +23,7 @@ module Lakeraven
       LOADED = "loaded"
       NONE_RECORDED = "none-recorded"
       NOT_LOADED = "not-loaded"
+      WITHHELD = "withheld"
       UNNAMED_ALLERGY = "Unnamed allergy"
       INCOMPLETE_LIST = "list incomplete, other entries not loaded"
 
@@ -28,8 +33,15 @@ module Lakeraven
         new(state: NOT_LOADED, names: names)
       end
 
+      def self.withheld
+        new(state: WITHHELD, names: [])
+      end
+
       def self.from_counts(source_status:, source_count:, filtered_names:,
-                           verified_absence: false, dropped_count: 0, conflict: false)
+                           verified_absence: false, dropped_count: 0, conflict: false, withheld: false)
+        return self.withheld if withheld || filter_withheld?(source_status, source_count, filtered_names,
+                                                             dropped_count, conflict)
+
         if !conflict && complete_reading?(source_status, source_count, filtered_names, dropped_count)
           return recorded(source_count, filtered_names) if verified_absence || source_count.positive?
 
@@ -71,19 +83,30 @@ module Lakeraven
         state == NONE_RECORDED
       end
 
+      def withheld?
+        state == WITHHELD
+      end
+
+      # An unknown list (withheld, or not loaded with no names) shows in the
+      # warning style. A partial list keeps its known names red.
+      def warning?
+        withheld? || (state == NOT_LOADED && names.empty?)
+      end
+
       def text
         return names.join(", ") if loaded?
-        return "None recorded" if none_recorded?
+        return "No known allergies" if none_recorded?
+        return "Allergy list withheld" if withheld?
         return "#{names.join(", ")} — #{INCOMPLETE_LIST}" if names.any?
 
-        "Not loaded"
+        "Allergies could not be loaded"
       end
 
       # A dash is an unknown total. Known names still count: the badge
       # would otherwise read as empty beside a list that has entries.
       def count_label
         return "0" if none_recorded?
-        return "—" if names.empty?
+        return "—" if withheld? || names.empty?
 
         names.length.to_s
       end
@@ -103,6 +126,14 @@ module Lakeraven
         # empty one. Only an Array is names that passed egress.
         def passed_names(filtered_names)
           filtered_names.is_a?(Array) ? filtered_names : []
+        end
+
+        # The filter handed back a countable list with fewer entries than the
+        # source had and kept every name from view. Names that passed keep the
+        # incomplete-list path instead.
+        def filter_withheld?(source_status, source_count, filtered_names, dropped_count, conflict)
+          source_status == :ok && !conflict && dropped_count.to_i.zero? &&
+            filtered_names.is_a?(Array) && filtered_names.empty? && filtered_names.length < source_count
         end
 
         def complete_reading?(source_status, source_count, filtered_names, dropped_count)
