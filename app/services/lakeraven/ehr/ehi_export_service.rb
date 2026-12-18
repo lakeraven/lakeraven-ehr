@@ -103,8 +103,9 @@ module Lakeraven
         rows = Condition.for_patient(@patient_dfn)
         return rows unless rows.respond_to?(:map)
 
-        # icd_status is internal to the chart; it is not part of the export.
-        rows.map { |row| row.is_a?(Hash) ? row.except(:icd_status) : row }
+        # Export through the model, as the FHIR Condition search does, so an
+        # unreadable code exports the data-absent-reason, not a bare nil.
+        rows.map { |row| row.is_a?(Hash) ? Condition.from_rpms_row(row, patient_dfn: @patient_dfn) : row }
       end
 
       def fetch_allergy_intolerances

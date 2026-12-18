@@ -73,7 +73,7 @@ module Lakeraven
         text = raw.to_s.strip.delete_suffix(".")
         return [ :blank ] if text.empty?
 
-        Icd10CmSubstanceUseRange::ICD10_CODE.match?(text) ? [ :code, text ] : [ :unusable ]
+        icd10_cm_code?(text) ? [ :code, text ] : [ :unusable ]
       end
       private_class_method :integrated_value
 
@@ -96,9 +96,18 @@ module Lakeraven
       # is not flagged as an inactive ICD code.
       def self.usable_own_code(row)
         own = row[:icd_code].to_s.strip
-        own if row[:inactive_icd] != true && Icd10CmSubstanceUseRange::ICD10_CODE.match?(own)
+        own if row[:inactive_icd] != true && icd10_cm_code?(own)
       end
       private_class_method :usable_own_code
+
+      # ICD-10-CM shaped, and not an ICD-9-CM V code ("V15.82", "V58.67"):
+      # every billable ICD-10-CM V code has four characters after the dot.
+      ICD9_V_CODE = /\AV\d{2}(?:\.\d{1,2})?\z/
+
+      def self.icd10_cm_code?(text)
+        Icd10CmSubstanceUseRange::ICD10_CODE.match?(text) && !ICD9_V_CODE.match?(text)
+      end
+      private_class_method :icd10_cm_code?
 
       # The diagnoses recorded on the patient's visits (V POV).
       def self.visit_diagnoses(dfn)

@@ -118,6 +118,27 @@ module Lakeraven
         assert_equal "I10", row[:icd_code]
         assert_equal :coded, row[:icd_status]
       end
+
+      test "an ICD-9-CM V code from the integrated read is unreadable" do
+        row = first_row([ orqqpl_row(4) ], [ irow(4, "V15.82") ])
+
+        assert_equal :unreadable, row[:icd_status]
+        assert_nil row[:icd_code]
+      end
+
+      test "an ICD-9-CM V code as ORQQPL's own code is not usable" do
+        row = first_row([ orqqpl_row(4, icd_code: "V58.67", inactive_icd: false) ]) { |*, **| raise RpmsRpc::Client::RpcError, MARKER }
+
+        assert_equal :unreadable, row[:icd_status]
+        assert_nil row[:icd_code]
+      end
+
+      test "an ICD-10-CM V code from the integrated read is coded" do
+        row = first_row([ orqqpl_row(4) ], [ irow(4, "V95.40XA") ])
+
+        assert_equal :coded, row[:icd_status]
+        assert_equal "V95.40XA", row[:icd_code]
+      end
     end
   end
 end
