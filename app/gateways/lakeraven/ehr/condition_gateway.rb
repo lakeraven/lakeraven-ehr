@@ -85,13 +85,15 @@ module Lakeraven
           if found&.first == :code then [ found.last, :coded ]
           elsif found&.first == :unusable then [ nil, :unreadable ]
           elsif (own = usable_own_code(row)) then [ own, :coded ]
-          elsif found then [ nil, :not_coded ]
+          elsif found && row[:icd_code].to_s.strip.empty? then [ nil, :not_coded ]
           else [ nil, :unreadable ]
           end
         row.merge(icd_code: code, icd_status: status)
       end
       private_class_method :with_icd_code
 
+      # A blank integrated code with a non-blank ORQQPL code we cannot use
+      # (ICD-9, unshaped, inactive) is :unreadable: RPMS holds something.
       # ORQQPL's own code counts only when it is ICD-10-CM shaped and the row
       # is not flagged as an inactive ICD code.
       def self.usable_own_code(row)

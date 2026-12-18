@@ -100,12 +100,10 @@ module Lakeraven
       def fetch_conditions
         return [] unless Condition.respond_to?(:for_patient)
 
-        rows = Condition.for_patient(@patient_dfn)
-        return rows unless rows.respond_to?(:map)
-
-        # Export through the model, as the FHIR Condition search does, so an
-        # unreadable code exports the data-absent-reason, not a bare nil.
-        rows.map { |row| row.is_a?(Hash) ? Condition.from_rpms_row(row, patient_dfn: @patient_dfn) : row }
+        # Raw gateway rows, as on main (not FHIR). They carry icd_status
+        # (:coded / :not_coded / :unreadable), the only field that tells a
+        # code that could not be read from a problem with no code.
+        Condition.for_patient(@patient_dfn)
       end
 
       def fetch_allergy_intolerances

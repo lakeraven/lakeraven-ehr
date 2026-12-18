@@ -72,22 +72,35 @@ module Lakeraven
         assert_equal "I10", row[:icd_code]
       end
 
-      test "a blank integrated code with an inactive ORQQPL own code is not coded" do
+      test "a blank integrated code with an inactive ORQQPL own code is unreadable" do
         row = first_row([ orqqpl_row(4, icd_code: "203.1", inactive_icd: true) ], [ irow(4, "") ])
 
-        assert_equal :not_coded, row[:icd_status]
+        assert_equal :unreadable, row[:icd_status]
         assert_nil row[:icd_code]
       end
 
-      test "an ORQQPL own code that is not shaped is not used" do
+      test "an ORQQPL own code that is not shaped is not used and the row is unreadable" do
         row = first_row([ orqqpl_row(4, icd_code: "203.1", inactive_icd: false) ], [ irow(4, "") ])
 
-        assert_equal :not_coded, row[:icd_status]
+        assert_equal :unreadable, row[:icd_status]
         assert_nil row[:icd_code]
       end
 
       test "an inactive ORQQPL own code is not used even when shaped" do
         row = first_row([ orqqpl_row(4, icd_code: "E11.9", inactive_icd: true) ], [ irow(4, "") ])
+
+        assert_equal :unreadable, row[:icd_status]
+      end
+
+      test "an own V code with a blank integrated code is unreadable" do
+        row = first_row([ orqqpl_row(4, icd_code: "V15.82", inactive_icd: false) ], [ irow(4, "") ])
+
+        assert_equal :unreadable, row[:icd_status]
+        assert_nil row[:icd_code]
+      end
+
+      test "a blank own code and a blank integrated code is not coded" do
+        row = first_row([ orqqpl_row(4) ], [ irow(4, "") ])
 
         assert_equal :not_coded, row[:icd_status]
       end
