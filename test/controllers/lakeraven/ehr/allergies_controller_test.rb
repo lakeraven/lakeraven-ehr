@@ -495,14 +495,16 @@ module Lakeraven
         assert_allergies_state!("loaded")
       end
 
-      test "after successful NKA chart reload shows none recorded in the banner" do
+      test "after successful NKA chart reload shows no known allergies in the banner" do
         post_nka
         assert_redirected_to CHART
         seed_nka_allergy_assessment!(DFN)
 
         follow_chart_redirect!
         assert_response :ok
-        assert_allergies_state!("none-recorded", text_fragment: "None recorded")
+        assert_allergies_state!("none-recorded", text_fragment: "No known allergies")
+        assert_includes allergies_field_status_text, "No known allergies"
+        refute_includes allergies_field_node.text, "None recorded"
       end
 
       # -- Spec amendment: audit after committed RPC (#644 review) ---------------

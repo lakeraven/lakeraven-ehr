@@ -218,12 +218,84 @@ module PatientBannerTestHelper
     answer_allergy_assessment!(dfn, assessed: true, nka: true)
   end
 
+  # #1304: the pinned rpms-rpc answers the same unassessed shape for a real
+  # "^No Allergy Assessment" marker, an empty reply, a mangled marker and
+  # "^No allergies found.", so the engine cannot prove "never assessed" yet.
+  # Until it can, an unassessed or indeterminate answer is a read that could
+  # not be loaded: never "No allergy assessment recorded", never "No known
+  # allergies".
   def assert_allergies_unassessed_or_indeterminate!
     field = allergies_field_node
     assert field, "Expected allergies field inside #patient-banner"
     assert_equal "not-loaded", field["data-allergies-state"]
     refute_includes field.text, "None recorded"
     refute_includes field.text, "No Known Allergies"
+    assert_allergies_could_not_be_loaded!
+  end
+
+  ALLERGY_WARNING_CLASS = "patient-banner__allergies--warning"
+  ALLERGY_NONE_CLASS = "patient-banner__allergies--none"
+
+  # The allergy field's text without the chart's recording actions: a user
+  # holding allergy.record sees a "No known allergies" button there, which is
+  # an action, not what the banner says about the list.
+  def allergies_field_status_text
+    field = allergies_field_node
+    assert field, "Expected allergies field inside #patient-banner"
+    copy = field.dup
+    copy.css(".patient-banner__allergy-actions").each(&:remove)
+    copy.text
+  end
+
+  def allergies_field_classes
+    field = allergies_field_node
+    assert field, "Expected allergies field inside #patient-banner"
+    field["class"].to_s.split
+  end
+
+  # #1304 read failed: "Allergies could not be loaded", in the warning style.
+  # Never a reassurance, never "no assessment".
+  def assert_allergies_could_not_be_loaded!
+    field = allergies_field_node
+    assert field, "Expected allergies field inside #patient-banner"
+    assert_equal "not-loaded", field["data-allergies-state"]
+    assert_includes field.text, "Allergies could not be loaded"
+    refute_includes field.text, "Not loaded"
+    refute_match(/no known allergies/i, allergies_field_status_text)
+    refute_includes field.text, "No allergy assessment recorded"
+    refute_includes field.text, "None recorded"
+    assert_includes allergies_field_classes, ALLERGY_WARNING_CLASS,
+                    "a list that could not be loaded is shown in the warning style"
+    refute_includes allergies_field_classes, ALLERGY_NONE_CLASS
+  end
+
+  # #1304 withheld: RPMS (or this session's scope, or the egress filter)
+  # withheld the list. Says so, without saying why, and never as empty.
+  def assert_allergies_withheld!
+    field = allergies_field_node
+    assert field, "Expected allergies field inside #patient-banner"
+    assert_equal "withheld", field["data-allergies-state"]
+    assert_includes field.text, "Allergy list withheld"
+    refute_match(/no known allergies/i, allergies_field_status_text)
+    refute_includes field.text, "No allergy assessment recorded"
+    refute_includes field.text, "None recorded"
+    refute_includes field.text, "Not loaded"
+    refute_match(/sensitive|restricted|part 2|permission/i, field.text,
+                 "the withheld text must not say why, so it does not reveal a sensitive record")
+    assert_includes allergies_field_classes, ALLERGY_WARNING_CLASS
+    refute_includes allergies_field_classes, ALLERGY_NONE_CLASS
+  end
+
+  # #1304 NKA stays explicit: "No known allergies", in the green style.
+  def assert_allergies_no_known_allergies!
+    field = allergies_field_node
+    assert field, "Expected allergies field inside #patient-banner"
+    assert_equal "none-recorded", field["data-allergies-state"]
+    assert_includes allergies_field_status_text, "No known allergies"
+    refute_includes field.text, "None recorded"
+    refute_includes field.text, "No allergy assessment recorded"
+    assert_includes allergies_field_classes, ALLERGY_NONE_CLASS
+    refute_includes allergies_field_classes, ALLERGY_WARNING_CLASS
   end
 
   def scopes_without_patient_read
@@ -357,11 +429,12 @@ module PatientBannerTestHelper
     klass.define_singleton_method(:merged_allergy_intolerances_for_patient, original)
   end
 
-  def with_allergy_source_raising
+  # error: what the allergy read raises; a StandardError by default.
+  def with_allergy_source_raising(error = StandardError.new("allergy source unavailable"))
     klass = Lakeraven::EHR::SupplementalClinicalResources
     original = klass.method(:merged_allergy_intolerances_for_patient)
     klass.define_singleton_method(:merged_allergy_intolerances_for_patient) do |_dfn|
-      raise StandardError, "allergy source unavailable"
+      raise error
     end
     yield
   ensure

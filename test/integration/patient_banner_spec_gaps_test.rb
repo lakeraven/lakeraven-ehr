@@ -152,6 +152,7 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
         refute_includes body, "Shellfish"
         assert_patient_banner!
         assert_allergies_state!("not-loaded")
+        assert_allergies_could_not_be_loaded!
       end
     end
   end
@@ -229,6 +230,7 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
       refute_includes banner.text, "Penicillin"
       refute_includes banner.text, "Shellfish"
       assert_allergies_state!("not-loaded")
+      assert_allergies_could_not_be_loaded!
     end
   end
 
@@ -272,6 +274,7 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_banner_patient_details_unavailable!
       assert_allergies_state!("not-loaded")
+      assert_allergies_could_not_be_loaded!
     end
   end
 
@@ -287,6 +290,7 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_banner_patient_details_unavailable!
       assert_allergies_state!("not-loaded")
+      assert_allergies_could_not_be_loaded!
     end
   end
 
@@ -312,7 +316,7 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "nil supplemental allergy provider with NKA shows none recorded on dashboard and chart" do
+  test "nil supplemental allergy provider with NKA shows no known allergies on dashboard and chart" do
     with_demo_clinical_seeds do
       sign_in_clinician!
       open_patient_context!(1)
@@ -321,12 +325,14 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
       with_supplemental_providers(allergy_intolerances: ->(_dfn) { nil }) do
         get "#{MOUNT}/dashboard"
         assert_response :ok
-        assert_allergies_state!("none-recorded", text_fragment: "None recorded")
+        assert_allergies_state!("none-recorded", text_fragment: "No known allergies")
+        assert_allergies_no_known_allergies!
 
         setup_chart_bearer!
         get "#{MOUNT}/patients/1", headers: @chart_headers
         assert_response :ok
-        assert_allergies_state!("none-recorded", text_fragment: "None recorded")
+        assert_allergies_state!("none-recorded", text_fragment: "No known allergies")
+        assert_allergies_no_known_allergies!
         refute_includes response.body, "No Known Allergies"
       end
     end
