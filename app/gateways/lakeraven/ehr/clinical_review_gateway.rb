@@ -23,6 +23,8 @@ module Lakeraven
     # VISITLST does not list visits with no clinic location (PCC data entry's
     # event visits, APCDAALG), so a review filed on one is not seen here; a
     # patient-wide read (GET^BGOVUPD's AE mode) would need an rpms-rpc API.
+    # So nil (none of the listed visits has a review) is not "not reviewed":
+    # the chart shows nil as "could not be read".
     #
     # "Last" is the review on the newest visit that has one (BGOVUPD GET with a
     # visit IEN reads that visit's AD index), so a review filed later on an
@@ -94,18 +96,27 @@ module Lakeraven
       end
       private_class_method :allergy_review?
 
+      # Who and when: PCC data entry (ALR1^APCDAALG) files the reviewer in
+      # ENCOUNTER PROVIDER (1204) and the review date in EVENT DATE (1201),
+      # while 1.02/1.01 are the clerk and the keying date. VueCentric's BGOVUPD
+      # SET sets 1204 = 1.02 = the signed-on user, so either source reads true.
       def self.review_summary(visit, visit_ien, row)
-        entered_at = row[:entered_at].to_s
-        entered_by = row[:entered_by].to_s
+        who = first_present(row[:encounter_provider], row[:entered_by])
+        at = first_present(row[:event_at], row[:entered_at])
         visit_date = row[:visit_date].to_s
-        if entered_at.strip.empty? || entered_by.strip.empty? || visit_date.strip.empty?
+        if who.nil? || at.nil? || visit_date.strip.empty?
           raise UnusableAnswer, "allergy review row lacked its date, reviewer or visit date"
         end
 
-        { visit_ien: visit_ien, visit_date: row[:visit_date], reviewed_at: entered_at,
-          reviewed_by: entered_by, location: visit[:location] }
+        { visit_ien: visit_ien, visit_date: row[:visit_date], reviewed_at: at,
+          reviewed_by: who, location: visit[:location] }
       end
       private_class_method :review_summary
+
+      def self.first_present(*values)
+        values.map(&:to_s).find { |value| !value.strip.empty? }
+      end
+      private_class_method :first_present
     end
   end
 end

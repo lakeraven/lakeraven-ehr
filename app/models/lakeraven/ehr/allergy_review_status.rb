@@ -3,14 +3,17 @@
 module Lakeraven
   module EHR
     # What the chart says about the allergy list's last review (#1302):
-    # reviewed (with the gateway's review Hash), not reviewed, or unreadable
-    # (the read failed, which is neither of the others).
+    # reviewed (with the gateway's review Hash), or unreadable. Fails closed:
+    # no review found is unknown, never "not reviewed", because VISITLST does
+    # not list every visit (e.g. PCC event visits with no hospital location, on
+    # which RPMS can file ALLERGY LIST REVIEWED). Until a patient-wide review
+    # read exists, no review in the listed visits says nothing about the rest.
     class AllergyReviewStatus
-      STATES = %w[reviewed not-reviewed unreadable].freeze
+      STATES = %w[reviewed unreadable].freeze
 
       attr_reader :state
 
-      def self.from(review) = review ? new("reviewed", review) : new("not-reviewed")
+      def self.from(review) = review ? new("reviewed", review) : unreadable
       def self.unreadable = new("unreadable")
 
       def initialize(state, review = nil)
@@ -22,8 +25,6 @@ module Lakeraven
       def text
         case state
         when "reviewed" then reviewed_text
-        # VISITLST does not list visits with no clinic location (PCC data entry's event visits, APCDAALG), on which RPMS can file ALLERGY LIST REVIEWED, so the claim names what was read.
-        when "not-reviewed" then "Allergy list not reviewed on the patient's clinic visits"
         else "Review status could not be read"
         end
       end
