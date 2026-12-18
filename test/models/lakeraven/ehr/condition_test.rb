@@ -346,6 +346,52 @@ module Lakeraven
 
       # -- from_fhir_attributes --------------------------------------------------
 
+      # -- ICD-10 code read status (#1305) ------------------------------------
+      #
+      # The gateway marks each problem-list row :coded, :not_coded or
+      # :unreadable (the code read failed). An unreadable code is not "not
+      # coded": absence of data never verifies.
+
+      test "from_rpms_row marks a row whose code could not be read" do
+        condition = Condition.from_rpms_row(wire_problem_row(icd_code: nil, icd_status: :unreadable), patient_dfn: "1")
+
+        assert_nil condition.code
+        assert_equal true, condition.code_unreadable
+      end
+
+      test "from_rpms_row does not mark a coded row unreadable" do
+        condition = Condition.from_rpms_row(wire_problem_row(icd_code: "J44.9", icd_status: :coded), patient_dfn: "1")
+
+        assert_equal "J44.9", condition.code
+        assert_equal false, condition.code_unreadable
+      end
+
+      test "from_rpms_row does not mark a not-coded row unreadable" do
+        condition = Condition.from_rpms_row(wire_problem_row(icd_code: nil, icd_status: :not_coded), patient_dfn: "1")
+
+        assert_nil condition.code
+        assert_equal false, condition.code_unreadable
+      end
+
+      test "to_fhir puts a data-absent-reason on code when the code could not be read" do
+        condition = Condition.from_rpms_row(wire_problem_row(icd_code: nil, icd_status: :unreadable), patient_dfn: "1")
+
+        code = condition.to_fhir[:code]
+
+        assert_nil code[:coding], "no coding is invented for an unreadable code"
+        assert_equal "Chronic obstructive pulmonary disease", code[:text]
+        assert_equal [ { url: Condition::DATA_ABSENT_REASON, valueCode: "unknown" } ], code[:extension]
+      end
+
+      test "to_fhir puts no data-absent-reason on code for a not-coded or coded problem" do
+        [ wire_problem_row(icd_code: nil, icd_status: :not_coded),
+          wire_problem_row(icd_code: "J44.9", icd_status: :coded) ].each do |row|
+          code = Condition.from_rpms_row(row, patient_dfn: "1").to_fhir[:code]
+
+          assert_nil code[:extension], "#{row[:icd_status]} carries no data-absent-reason"
+        end
+      end
+
       test "from_fhir_attributes extracts attributes" do
         fhir_resource = OpenStruct.new(
           code: OpenStruct.new(
