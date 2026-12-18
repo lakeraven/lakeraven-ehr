@@ -216,6 +216,29 @@ class ChartVisitChiefComplaintsTest < ActionDispatch::IntegrationTest
     assert_empty for_visit_iens
   end
 
+  [ [ "[nil]", [ nil ] ], [ "[false]", [ false ] ], [ "[nil, false]", [ nil, false ] ] ].each do |label, rows|
+    test "a visits answer of only falsy rows (#{label}) is could not be read, never no visits" do
+      with_visits(rows)
+      answer_for_visit(4, [ entry("Cough for three days") ])
+      get_chart
+      assert_response :ok
+      assert_select SECTION, text: /Visits could not be read\./
+      assert_select SECTION, { text: /No visits recorded\./, count: 0 }
+      assert_select "#{SECTION} tr[id^='chart-visit-']", count: 0
+      assert_empty for_visit_iens
+    end
+  end
+
+  [ [ "[nil]", [ nil ] ], [ "[false]", [ false ] ] ].each do |label, returned|
+    test "a chief complaint answer of only a falsy entry (#{label}) is could not be read, never none" do
+      answer_for_visit(4, returned)
+      get_chart
+      assert_response :ok
+      assert_select ROW, text: /#{UNREAD}/
+      assert_select ROW, { text: /#{NONE}/, count: 0 }
+    end
+  end
+
   test "usable visit rows alongside unusable ones are still listed, and only those" do
     with_visits([ visit(0, Time.zone.local(2026, 12, 2, 8, 0)), "garbage",
                   visit("5", Time.zone.local(2026, 12, 1, 8, 0)),
