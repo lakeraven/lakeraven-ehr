@@ -181,17 +181,119 @@ class PatientBannerAllergiesTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "part2 egress filter dropping allergies shows the list withheld on chart" do
+  # Amendment (#1304 gate): entries missing after the egress filter are
+  # absence of data, not a refusal. Calling it withheld would single out
+  # patients whose every allergy is protected.
+  test "part2 egress filter dropping allergies shows could not be loaded on chart, not withheld" do
     with_demo_clinical_seeds do
       setup_chart_bearer!
       with_egress_bundle_after_filter(->(payload) { strip_allergy_intolerances_from_bundle(payload) }) do
         get "#{MOUNT}/patients/1", headers: @chart_headers
         assert_response :ok
-        assert_allergies_state!("withheld", text_fragment: "Allergy list withheld")
-        assert_allergies_withheld!
+        assert_allergies_state!("not-loaded", text_fragment: "Allergies could not be loaded")
+        assert_allergies_could_not_be_loaded!
+        refute_includes allergies_field_node.text, "Allergy list withheld"
         refute_includes response.body, "None recorded"
         refute_includes response.body, "No Known Allergies"
       end
+    end
+  end
+
+  # #1304: an RPC the server does not offer is a read that could not be
+  # loaded, not a list RPMS withheld.
+  test "allergy read raising RpcNotAvailableError shows could not be loaded on dashboard and chart, not withheld" do
+    with_demo_clinical_seeds do
+      sign_in_clinician!
+      open_patient_context!(1)
+
+      with_allergy_source_raising(RpmsRpc::Client::RpcNotAvailableError.new("synthetic rpc missing")) do
+        get "#{MOUNT}/dashboard"
+        assert_response :ok
+        assert_allergies_could_not_be_loaded!
+        refute_includes allergies_field_node.text, "Allergy list withheld"
+        refute_includes response.body, "synthetic rpc missing"
+
+        setup_chart_bearer!
+        get "#{MOUNT}/patients/1", headers: @chart_headers
+        assert_response :ok
+        assert_allergies_could_not_be_loaded!
+        refute_includes allergies_field_node.text, "Allergy list withheld"
+        refute_includes response.body, "synthetic rpc missing"
+      end
+    end
+  end
+
+  # #1304: a withheld list has an unknown total. The chart's count badge is a
+  # dash, never "(0)", which would read as an empty list.
+  test "refused allergy read shows the chart allergy count as a dash, never zero" do
+    with_demo_clinical_seeds do
+      setup_chart_bearer!
+      with_allergy_source_raising(RpmsRpc::Client::RpcRefusedError.new("synthetic refusal")) do
+        get "#{MOUNT}/patients/1", headers: @chart_headers
+        assert_response :ok
+        assert_allergies_withheld!
+        assert_chart_allergy_count_badge!("(—)")
+      end
+    end
+  end
+
+  test "chart without allergy read scope shows the allergy count as a dash, never zero" do
+    with_demo_clinical_seeds do
+      narrow = CHART_SCOPES.gsub("system/*.read", "system/Patient.read system/Condition.read")
+      setup_chart_bearer!(scopes: narrow)
+      get "#{MOUNT}/patients/1", headers: @chart_headers
+      assert_response :ok
+      assert_allergies_withheld!
+      assert_chart_allergy_count_badge!("(—)")
+    end
+  end
+
+  # #1304: NKA is allowed only when the egress filter handed back a countable
+  # allergy bundle. A Bundle without entry, or an OperationOutcome, proves
+  # nothing passed whole.
+  [
+    [ "a Bundle with no entry", { resourceType: "Bundle" } ],
+    [ "an OperationOutcome", { resourceType: "OperationOutcome", issue: [] } ]
+  ].each do |label, answer|
+    test "NKA reading whose egress filter answered #{label} shows could not be loaded on dashboard, never no known allergies" do
+      with_demo_clinical_seeds do
+        sign_in_clinician!
+        open_patient_context!(3)
+        seed_nka_allergy_assessment!("3")
+
+        with_egress_bundle_after_filter(->(payload) { allergy_bundle?(payload) ? answer : payload }) do
+          get "#{MOUNT}/dashboard"
+          assert_response :ok
+          assert_allergies_could_not_be_loaded!
+          refute_includes allergies_field_node.text, "No known allergies"
+          refute_includes allergies_field_classes, ALLERGY_NONE_CLASS
+        end
+      end
+    end
+  end
+
+  private
+
+  def assert_chart_allergy_count_badge!(expected)
+    heading = Nokogiri::HTML(response.body).at_css("#chart-allergies-heading")
+    assert heading, "Expected the chart's allergy section heading"
+    badge = heading.at_css("span")
+    assert badge, "Expected the chart's allergy count badge"
+    assert_equal expected, badge.text.strip
+    refute_equal "(0)", badge.text.strip
+  end
+
+  # The banner's allergy bundle: a Bundle whose entries are all
+  # AllergyIntolerance (an NKA bundle has none). The Patient and the
+  # chart's whole bundle pass through untouched.
+  def allergy_bundle?(payload)
+    return false unless payload.is_a?(Hash)
+    return false unless (payload[:resourceType] || payload["resourceType"]) == "Bundle"
+
+    entries = payload[:entry] || payload["entry"]
+    entries.is_a?(Array) && entries.all? do |entry|
+      resource = entry[:resource] || entry["resource"]
+      (resource[:resourceType] || resource["resourceType"]) == "AllergyIntolerance"
     end
   end
 end

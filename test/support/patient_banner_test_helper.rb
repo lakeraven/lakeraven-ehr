@@ -237,8 +237,8 @@ module PatientBannerTestHelper
   ALLERGY_NONE_CLASS = "patient-banner__allergies--none"
 
   # The allergy field's text without the chart's recording actions: a user
-  # holding allergy.record sees a "No known allergies" button there, which is
-  # an action, not what the banner says about the list.
+  # holding allergy.record sees a "Record no known allergies" button there,
+  # which is an action, not what the banner says about the list.
   def allergies_field_status_text
     field = allergies_field_node
     assert field, "Expected allergies field inside #patient-banner"
@@ -269,8 +269,10 @@ module PatientBannerTestHelper
     refute_includes allergies_field_classes, ALLERGY_NONE_CLASS
   end
 
-  # #1304 withheld: RPMS (or this session's scope, or the egress filter)
-  # withheld the list. Says so, without saying why, and never as empty.
+  # #1304 withheld: RPMS refused the read, or this session may not read
+  # AllergyIntolerance. Nothing else is withheld: entries missing after the
+  # egress filter could not be loaded. Says so, without saying why, and never
+  # as empty.
   def assert_allergies_withheld!
     field = allergies_field_node
     assert field, "Expected allergies field inside #patient-banner"
