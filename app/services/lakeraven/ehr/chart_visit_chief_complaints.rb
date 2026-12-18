@@ -48,13 +48,16 @@ module Lakeraven
 
       def read_visits
         list = EncounterGateway.visits(@dfn)
-        return log_failure(list.class) unless list.is_a?(Array)
+        return log_failure("visits", list.class) unless list.is_a?(Array)
 
-        list.select { |v| v.is_a?(Hash) && v[:visit_ien].is_a?(Integer) && v[:visit_ien].positive? }.first(MAX_VISITS)
+        usable = list.select { |v| v.is_a?(Hash) && v[:visit_ien].is_a?(Integer) && v[:visit_ien].positive? }
+        return log_failure("visits", "no usable rows") if usable.empty? && list.any?
+
+        usable.uniq { |v| v[:visit_ien] }.first(MAX_VISITS)
       rescue *RpmsReadFailure::PASS_THROUGH
         raise
       rescue StandardError => error
-        log_failure(error.class)
+        log_failure("visits", error.class)
       end
 
       def row_for(visit)
@@ -66,18 +69,19 @@ module Lakeraven
       # The texts, or nil when the read failed or answered something else.
       def complaint_texts(visit_ien)
         entries = ChiefComplaintGateway.for_visit(visit_ien)
-        return log_failure(entries.class) unless entries.is_a?(Array) && entries.all? { |e| e.is_a?(Hash) && e[:text].is_a?(String) }
+        usable = entries.is_a?(Array) && entries.all? { |e| e.is_a?(Hash) && e[:text].is_a?(String) && !e[:text].strip.empty? }
+        return log_failure("chief complaint", entries.class) unless usable
 
         entries.map { |e| e[:text] }
       rescue *RpmsReadFailure::PASS_THROUGH
         raise
       rescue StandardError => error
-        log_failure(error.class)
+        log_failure("chief complaint", error.class)
       end
 
       # Logs the class only; answers nil.
-      def log_failure(klass)
-        Rails.logger.error("[chart] chief complaints read failed: #{klass}")
+      def log_failure(what, klass)
+        Rails.logger.error("[chart] #{what} read failed: #{klass}")
         nil
       end
     end
