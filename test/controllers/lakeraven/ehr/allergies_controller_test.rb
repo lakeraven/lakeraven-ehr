@@ -1182,6 +1182,22 @@ module Lakeraven
         assert_audit_named_refusal_outcome!(AuditEvent.recent.first, :duplicate)
       end
 
+      # #1303: the gateway's own observed-only guard is proof nothing was
+      # written, so the page says why and the audit names the refusal.
+      test "POST allergy with a gateway observed_only refusal is a nothing-written refusal" do
+        AuditEvent.delete_all
+        @tracker = TrackingAllergyGateway.new(add_returns: { success: false, error: :observed_only })
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          post_allergy
+        end
+
+        assert_response :unprocessable_entity
+        assert_match(/only to an observed reaction/i, css_select("#allergy-failure").text)
+        refute_match(/outcome unknown/i, response.body)
+        assert_audit_named_refusal_outcome!(AuditEvent.recent.first, :observed_only)
+      end
+
       # -- Spec amendment: decimal Rails index keys (#644 round-3) ------------
 
       test "POST allergy with comment index keys 9 and 010 passes ordered comments to gateway" do
