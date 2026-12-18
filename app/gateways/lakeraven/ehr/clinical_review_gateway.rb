@@ -15,9 +15,20 @@ module Lakeraven
     # newest visit first, stopping at the first visit with an ALLERGY LIST
     # REVIEWED row. An answer that cannot be trusted raises UnusableAnswer
     # (its message carries no RPMS data); broker errors are not rescued here.
+    #
+    # At most MAX_VISITS_READ visits are read: each is one BGOVUPD GET, made on
+    # every chart view. Past that bound with no review found, the status is
+    # unknown (UnusableAnswer), never "not reviewed".
+    #
+    # "Last" is the review on the newest visit that has one (BGOVUPD GET with a
+    # visit IEN reads that visit's AD index), so a review filed later on an
+    # older open visit is not compared: the date shown can understate recency,
+    # never overstate it.
     class ClinicalReviewGateway
       # RPMS answered, but with something the review cannot be read from.
       class UnusableAnswer < StandardError; end
+
+      MAX_VISITS_READ = 50
 
       ACTION_FORM = /\A\d+~(.+)\z/
       private_constant :ACTION_FORM
@@ -29,17 +40,21 @@ module Lakeraven
 
       # { visit_ien:, visit_date:, reviewed_at:, reviewed_by:, location: } for
       # the newest visit that has an ALLERGY LIST REVIEWED row (the last such
-      # row of that visit), or nil when none of the visits has one.
+      # row of that visit), or nil when none of the visits has one. Raises
+      # UnusableAnswer when none of the newest MAX_VISITS_READ has one and
+      # there are more visits than that.
       def self.last_allergy_review(dfn)
         CapabilityGuard.ensure!(:pcc_screens)
         visits = EncounterGateway.visits(dfn)
         raise UnusableAnswer, "visit list was not a list" unless visits.is_a?(Array)
 
-        visits.each do |visit|
+        visits.first(MAX_VISITS_READ).each do |visit|
           visit_ien = visit_ien_of(visit)
           review = allergy_review_row(::RpmsRpc::ClinicalReview.for_visit(dfn, visit_ien))
           return review_summary(visit, visit_ien, review) if review
         end
+        raise UnusableAnswer, "no review in the newest visits read; older visits not read" if visits.size > MAX_VISITS_READ
+
         nil
       end
 
