@@ -792,9 +792,10 @@ module Lakeraven
       # The allergy list's last review, for the HTML chart only (never the
       # bundle). A failed read is "unreadable", never "not reviewed"; the log
       # names the exception class only, as the message can carry PHI. It does
-      # not touch @section_failures or the banner.
+      # not touch @section_failures or the banner. The line shows the visit's
+      # date and location (Encounter data), so both resources must be readable.
       def load_allergy_review
-        return unless readable?("AllergyIntolerance")
+        return unless readable?("AllergyIntolerance") && readable?("Encounter")
 
         AllergyReviewStatus.from(ClinicalReviewGateway.last_allergy_review(@patient.dfn.to_s))
       rescue *RpmsReadFailure::PASS_THROUGH

@@ -22,7 +22,8 @@ module Lakeraven
       def text
         case state
         when "reviewed" then reviewed_text
-        when "not-reviewed" then "Allergy list not reviewed"
+        # VISITLST does not list visits with no clinic location (PCC data entry's event visits, APCDAALG), on which RPMS can file ALLERGY LIST REVIEWED, so the claim names what was read.
+        when "not-reviewed" then "Allergy list not reviewed on the patient's clinic visits"
         else "Review status could not be read"
         end
       end

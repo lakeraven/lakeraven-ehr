@@ -20,6 +20,10 @@ module Lakeraven
     # every chart view. Past that bound with no review found, the status is
     # unknown (UnusableAnswer), never "not reviewed".
     #
+    # VISITLST does not list visits with no clinic location (PCC data entry's
+    # event visits, APCDAALG), so a review filed on one is not seen here; a
+    # patient-wide read (GET^BGOVUPD's AE mode) would need an rpms-rpc API.
+    #
     # "Last" is the review on the newest visit that has one (BGOVUPD GET with a
     # visit IEN reads that visit's AD index), so a review filed later on an
     # older open visit is not compared: the date shown can understate recency,
@@ -93,7 +97,10 @@ module Lakeraven
       def self.review_summary(visit, visit_ien, row)
         entered_at = row[:entered_at].to_s
         entered_by = row[:entered_by].to_s
-        raise UnusableAnswer, "allergy review row lacked its date or reviewer" if entered_at.strip.empty? || entered_by.strip.empty?
+        visit_date = row[:visit_date].to_s
+        if entered_at.strip.empty? || entered_by.strip.empty? || visit_date.strip.empty?
+          raise UnusableAnswer, "allergy review row lacked its date, reviewer or visit date"
+        end
 
         { visit_ien: visit_ien, visit_date: row[:visit_date], reviewed_at: entered_at,
           reviewed_by: entered_by, location: visit[:location] }
