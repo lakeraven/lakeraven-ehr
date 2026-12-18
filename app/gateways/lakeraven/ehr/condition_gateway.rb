@@ -31,9 +31,47 @@ module Lakeraven
         "refused: condition could not be classified against ICD-10-CM F10-F19; " \
         "not written to the shared RPMS problem list".freeze
 
+      # Every problem status, so inactive and personal-history problems match.
+      INTEGRATED_STATUSES = "ASEORIP"
+
+      # ORQQPL LIST answers "Invalid Code (not found in the ICD-9-CM system)"
+      # as the code on RPMS, so the ICD-10 code comes from the integrated read
+      # (BGOPROB GET), matched by IEN. A failed code read leaves the row
+      # :unreadable, never :not_coded: absence of data never verifies.
       def self.for_patient(dfn)
-        RpmsRpc::Problem.for_patient(dfn.to_s)
+        list = RpmsRpc::Problem.for_patient(dfn.to_s)
+        return list unless list.is_a?(Array)
+
+        codes = integrated_codes(dfn)
+        list.map { |row| with_icd_code(row, codes) }
       end
+
+      def self.integrated_codes(dfn)
+        rows = RpmsRpc::Problem.integrated(dfn.to_s, statuses: INTEGRATED_STATUSES)
+        return nil unless rows.is_a?(Array)
+
+        rows.each_with_object({}) do |row, by_ien|
+          by_ien[row[:ien].to_s] = row[:icd_code].to_s.strip.delete_suffix(".").presence if row.is_a?(Hash)
+        end
+      rescue StandardError
+        nil
+      end
+      private_class_method :integrated_codes
+
+      def self.with_icd_code(row, codes)
+        return row unless row.is_a?(Hash)
+
+        own = row[:icd_code].presence
+        key = row[:ien].to_s
+        code, status =
+          if codes&.key?(key)
+            (codes[key] || own) ? [ codes[key] || own, :coded ] : [ nil, :not_coded ]
+          else
+            own ? [ own, :coded ] : [ nil, :unreadable ]
+          end
+        row.merge(icd_code: code, icd_status: status)
+      end
+      private_class_method :with_icd_code
 
       # The diagnoses recorded on the patient's visits (V POV).
       def self.visit_diagnoses(dfn)
