@@ -762,6 +762,7 @@ module Lakeraven
 
         assign_chart_from_bundle(bundle)
         assign_patient_banner
+        @allergy_review = load_allergy_review
         assign_chart_actions
         render :show, layout: "lakeraven/ehr/application"
       end
@@ -786,6 +787,23 @@ module Lakeraven
       def assign_patient_banner
         @allergy_list_status = chart_allergy_status
         @patient_banner = PatientBanner.for_chart(@patient, @allergy_list_status)
+      end
+
+      # The allergy list's last review, for the HTML chart only (never the
+      # bundle). A failed read is "unreadable", never "not reviewed"; the log
+      # names the exception class only, as the message can carry PHI. It does
+      # not touch @section_failures or the banner.
+      def load_allergy_review
+        return unless readable?("AllergyIntolerance")
+
+        AllergyReviewStatus.from(ClinicalReviewGateway.last_allergy_review(@patient.dfn.to_s))
+      rescue *RpmsReadFailure::PASS_THROUGH
+        raise
+      rescue FeatureUnavailable
+        nil
+      rescue StandardError => error
+        Rails.logger.warn("[chart] allergy review read failed: #{error.class}")
+        AllergyReviewStatus.unreadable
       end
 
       def chart_allergy_status
