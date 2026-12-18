@@ -105,6 +105,46 @@ module Lakeraven
         end
       end
 
+      # Synthetic visit rows, newest first, visit_ien 1..count.
+      def synthetic_visits(count)
+        (1..count).map do |ien|
+          { visit_ien: ien, datetime: Time.utc(2026, 12, 1, 9) - (ien * 86_400), location: "SYNTHETIC CLINIC", locked: false }
+        end
+      end
+
+      test "MAX_VISITS_READ is a public Integer constant equal to 50" do
+        assert_kind_of Integer, ClinicalReviewGateway::MAX_VISITS_READ
+        assert_equal 50, ClinicalReviewGateway::MAX_VISITS_READ
+      end
+
+      test "a review on the MAX_VISITS_READ-th visit is answered, and no later visit is read" do
+        max = ClinicalReviewGateway::MAX_VISITS_READ
+        with_rpms(visits: synthetic_visits(max + 10), answers: { max => [ row ] }) do |asked|
+          review = last_review
+          assert_equal max, review[:visit_ien]
+          assert_equal "DEC 01, 2026@09:15", review[:reviewed_at]
+          assert_equal "SYNTHETIC CLINIC", review[:location]
+          assert_equal (1..max).map(&:to_s), asked
+        end
+      end
+
+      test "more than MAX_VISITS_READ visits with no review among them raises UnusableAnswer, never nil" do
+        max = ClinicalReviewGateway::MAX_VISITS_READ
+        with_rpms(visits: synthetic_visits(max + 1), answers: { max + 1 => [ row ] }) do |asked|
+          assert_raises(ClinicalReviewGateway::UnusableAnswer) { last_review }
+          assert_equal max, asked.size
+          assert_equal (1..max).map(&:to_s), asked
+        end
+      end
+
+      test "exactly MAX_VISITS_READ visits with no review answers nil" do
+        max = ClinicalReviewGateway::MAX_VISITS_READ
+        with_rpms(visits: synthetic_visits(max), answers: {}) do |asked|
+          assert_nil last_review
+          assert_equal max, asked.size
+        end
+      end
+
       test "a backend without pcc_screens raises FeatureUnavailable before reading RPMS" do
         Lakeraven::EHR::BackendRegistry.register(:no_pcc_test, client: -> { FakeBroker.new }, capabilities: [])
         Lakeraven::EHR.configuration.backend = :no_pcc_test
