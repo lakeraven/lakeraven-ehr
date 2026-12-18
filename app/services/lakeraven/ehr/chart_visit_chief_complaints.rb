@@ -51,7 +51,7 @@ module Lakeraven
         return log_failure("visits", list.class) unless list.is_a?(Array)
 
         usable = list.select { |v| v.is_a?(Hash) && v[:visit_ien].is_a?(Integer) && v[:visit_ien].positive? }
-        return log_failure("visits", "no usable rows") if usable.empty? && list.any?
+        return log_failure("visits", "no usable rows") if usable.empty? && !list.empty?
 
         usable.uniq { |v| v[:visit_ien] }.first(MAX_VISITS)
       rescue *RpmsReadFailure::PASS_THROUGH
