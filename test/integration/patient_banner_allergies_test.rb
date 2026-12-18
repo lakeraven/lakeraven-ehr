@@ -272,6 +272,48 @@ class PatientBannerAllergiesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # #1304 gate (round 3): the chart's parity with the dashboard. On the chart
+  # page the egress filter sees the whole chart bundle; when its answer for
+  # that bundle is not a countable bundle, nothing proves the NKA reading
+  # passed whole, so the chart must not reassure.
+  [
+    [ "an OperationOutcome", { resourceType: "OperationOutcome", issue: [] } ],
+    [ "a Bundle with no entry", { resourceType: "Bundle" } ],
+    [ "a Bundle whose entry is nil", { resourceType: "Bundle", entry: nil } ]
+  ].each do |label, answer|
+    test "NKA chart whose egress filter answered #{label} for the chart bundle shows could not be loaded, never no known allergies" do
+      with_demo_clinical_seeds do
+        seed_nka_allergy_assessment!("3")
+        setup_chart_bearer!
+
+        with_egress_bundle_after_filter(->(payload) { chart_bundle?(payload) ? answer : payload }) do
+          get "#{MOUNT}/patients/3", headers: @chart_headers
+          assert_response :ok
+          assert_allergies_could_not_be_loaded!
+          refute_includes allergies_field_status_text, "No known allergies"
+          refute_includes allergies_field_classes, ALLERGY_NONE_CLASS
+          assert_chart_allergy_count_badge!("(—)")
+        end
+      end
+    end
+  end
+
+  # Control for the tests above: a filter that hands the chart bundle back
+  # unchanged leaves the NKA reading explicit and green.
+  test "NKA chart whose egress filter passes the chart bundle unchanged shows no known allergies" do
+    with_demo_clinical_seeds do
+      seed_nka_allergy_assessment!("3")
+      setup_chart_bearer!
+
+      with_egress_bundle_after_filter(->(payload) { payload }) do
+        get "#{MOUNT}/patients/3", headers: @chart_headers
+        assert_response :ok
+        assert_allergies_no_known_allergies!
+        assert_includes allergies_field_classes, ALLERGY_NONE_CLASS
+      end
+    end
+  end
+
   private
 
   def assert_chart_allergy_count_badge!(expected)
@@ -294,6 +336,17 @@ class PatientBannerAllergiesTest < ActionDispatch::IntegrationTest
     entries.is_a?(Array) && entries.all? do |entry|
       resource = entry[:resource] || entry["resource"]
       (resource[:resourceType] || resource["resourceType"]) == "AllergyIntolerance"
+    end
+  end
+
+  # The chart page's whole bundle: it carries the Patient resource.
+  def chart_bundle?(payload)
+    return false unless payload.is_a?(Hash)
+
+    entries = payload[:entry] || payload["entry"]
+    entries.is_a?(Array) && entries.any? do |entry|
+      resource = entry[:resource] || entry["resource"]
+      resource.is_a?(Hash) && (resource[:resourceType] || resource["resourceType"]) == "Patient"
     end
   end
 end
