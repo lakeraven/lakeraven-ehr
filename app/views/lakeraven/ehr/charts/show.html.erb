@@ -442,4 +442,52 @@
       <%= empty_state "No encounters or upcoming appointments." %>
     <% end %>
   </section>
+
+  <%# ---- Chief complaints by visit ---- %>
+  <% if @visit_chief_complaints %>
+    <section
+      id="chart-visit-chief-complaints"
+      class="card md:col-span-2"
+      aria-labelledby="chart-visit-chief-complaints-heading"
+    >
+      <h2
+        id="chart-visit-chief-complaints-heading"
+        class="my-0"
+      >Chief complaints by visit</h2>
+      <% if @visit_chief_complaints.message %>
+        <%= empty_state @visit_chief_complaints.message %>
+      <% else %>
+        <table class="data-table">
+          <caption class="sr-only">Chief complaints by visit</caption>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              <th scope="col">Location</th>
+              <th scope="col">Chief complaint</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @visit_chief_complaints.rows.each do |row| %>
+              <tr id="chart-visit-<%= row.visit_ien %>">
+                <td class="tabular-nums"><%= row.datetime.respond_to?(:strftime) ? row.datetime.strftime("%b %-d, %Y") : row.datetime %></td>
+                <td><%= row.location.presence || "Not recorded" %></td>
+                <td>
+                  <% case row.state %>
+                  <% when :none %>
+                    No chief complaint recorded
+                  <% when :unreadable %>
+                    Chief complaint could not be read
+                  <% else %>
+                    <% row.texts.each do |text| %>
+                      <div><%= text %></div>
+                    <% end %>
+                  <% end %>
+                </td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      <% end %>
+    </section>
+  <% end %>
 </div>
