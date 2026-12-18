@@ -177,7 +177,7 @@ module Lakeraven
       end
 
       def build_code
-        return nil unless code || display
+        return nil unless code || display || code_unreadable
 
         result = {}
         if code

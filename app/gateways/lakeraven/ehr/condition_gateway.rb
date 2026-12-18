@@ -46,32 +46,59 @@ module Lakeraven
         list.map { |row| with_icd_code(row, codes) }
       end
 
+      # IEN => [:code, "I10"] | [:blank] | [:unusable]. nil when the read
+      # failed or did not answer a list. A value that is not ICD-10-CM shaped
+      # ("-1", "Invalid Code (...)") is never shown. An IEN listed twice with
+      # answers that differ is unusable.
       def self.integrated_codes(dfn)
         rows = RpmsRpc::Problem.integrated(dfn.to_s, statuses: INTEGRATED_STATUSES)
         return nil unless rows.is_a?(Array)
 
         rows.each_with_object({}) do |row, by_ien|
-          by_ien[row[:ien].to_s] = row[:icd_code].to_s.strip.delete_suffix(".").presence if row.is_a?(Hash)
+          next unless row.is_a?(Hash)
+
+          ien = row[:ien].to_s
+          found = integrated_value(row[:icd_code])
+          by_ien[ien] = by_ien.key?(ien) && by_ien[ien] != found ? [ :unusable ] : found
         end
-      rescue StandardError
+      rescue *RpmsReadFailure::PASS_THROUGH
+        raise
+      rescue StandardError => e
+        RpmsReadFailure.new(e, noun: "problem codes").log(Rails.logger, "[conditions] integrated code read")
         nil
       end
       private_class_method :integrated_codes
 
+      def self.integrated_value(raw)
+        text = raw.to_s.strip.delete_suffix(".")
+        return [ :blank ] if text.empty?
+
+        Icd10CmSubstanceUseRange::ICD10_CODE.match?(text) ? [ :code, text ] : [ :unusable ]
+      end
+      private_class_method :integrated_value
+
       def self.with_icd_code(row, codes)
         return row unless row.is_a?(Hash)
 
-        own = row[:icd_code].presence
-        key = row[:ien].to_s
+        found = codes && codes[row[:ien].to_s]
         code, status =
-          if codes&.key?(key)
-            (codes[key] || own) ? [ codes[key] || own, :coded ] : [ nil, :not_coded ]
-          else
-            own ? [ own, :coded ] : [ nil, :unreadable ]
+          if found&.first == :code then [ found.last, :coded ]
+          elsif found&.first == :unusable then [ nil, :unreadable ]
+          elsif (own = usable_own_code(row)) then [ own, :coded ]
+          elsif found then [ nil, :not_coded ]
+          else [ nil, :unreadable ]
           end
         row.merge(icd_code: code, icd_status: status)
       end
       private_class_method :with_icd_code
+
+      # ORQQPL's own code counts only when it is ICD-10-CM shaped and the row
+      # is not flagged as an inactive ICD code.
+      def self.usable_own_code(row)
+        own = row[:icd_code].to_s.strip
+        own if row[:inactive_icd] != true && Icd10CmSubstanceUseRange::ICD10_CODE.match?(own)
+      end
+      private_class_method :usable_own_code
 
       # The diagnoses recorded on the patient's visits (V POV).
       def self.visit_diagnoses(dfn)

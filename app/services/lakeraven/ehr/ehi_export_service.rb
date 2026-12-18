@@ -100,7 +100,11 @@ module Lakeraven
       def fetch_conditions
         return [] unless Condition.respond_to?(:for_patient)
 
-        Condition.for_patient(@patient_dfn)
+        rows = Condition.for_patient(@patient_dfn)
+        return rows unless rows.respond_to?(:map)
+
+        # icd_status is internal to the chart; it is not part of the export.
+        rows.map { |row| row.is_a?(Hash) ? row.except(:icd_status) : row }
       end
 
       def fetch_allergy_intolerances
