@@ -12,11 +12,21 @@ module Lakeraven
       NEWER = { visit_ien: 4, datetime: Time.utc(2026, 12, 1, 9), location: "SYNTHETIC CLINIC", locked: false }.freeze
       OLDER = { visit_ien: 3, datetime: Time.utc(2026, 11, 1, 9), location: "SYNTHETIC CLINIC B", locked: false }.freeze
 
+      # Defaults are a VueCentric-filed row: ENCOUNTER PROVIDER (1204) is ENTERED
+      # BY (1.02), and EVENT DATE (1201) is empty.
       def row(ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", entered_at: "DEC 01, 2026@09:15",
-              entered_by: "PROVIDER,SYNTHETIC", visit_date: "DEC 01, 2026@09:00")
+              entered_by: "PROVIDER,SYNTHETIC", visit_date: "DEC 01, 2026@09:00", event_at: "",
+              encounter_provider: "PROVIDER,SYNTHETIC")
         { ien: ien, action: action, kind: kind, visit_date: visit_date, entered_at: entered_at,
-          entered_by: entered_by, event_at: "", encounter_provider: "PROVIDER,SYNTHETIC" }
+          entered_by: entered_by, event_at: event_at, encounter_provider: encounter_provider }
       end
+
+      # A row keyed in PCC data entry (ALR1^APCDAALG): the reviewer is ENCOUNTER
+      # PROVIDER and the review date EVENT DATE; ENTERED BY and DATE ENTERED are
+      # the data-entry clerk and the keying date.
+      PCC_KEYED = { ien: 15, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 02, 2026@08:00",
+                    entered_at: "DEC 03, 2026@14:00", entered_by: "CLERK,SYNTHETIC", event_at: "DEC 02, 2026@08:00",
+                    encounter_provider: "PROVIDER,SYNTHETIC" }.freeze
 
       PROBLEM_REVIEW = { ien: 13, action: "7~PROBLEM LIST REVIEWED", kind: "P", visit_date: "DEC 01, 2026@09:00",
                          entered_at: "DEC 01, 2026@09:20", entered_by: "PROVIDER,SYNTHETIC", event_at: "",
@@ -62,10 +72,60 @@ module Lakeraven
       end
 
       test "the last allergy review row of the visit is answered" do
-        later = row(ien: 14, entered_at: "DEC 01, 2026@10:00", entered_by: "NURSE,SYNTHETIC")
+        later = row(ien: 14, entered_at: "DEC 01, 2026@10:00", entered_by: "NURSE,SYNTHETIC",
+                    encounter_provider: "NURSE,SYNTHETIC")
         with_rpms(visits: [ NEWER ], answers: { 4 => [ row, later ] }) do
           assert_equal "NURSE,SYNTHETIC", last_review[:reviewed_by]
           assert_equal "DEC 01, 2026@10:00", last_review[:reviewed_at]
+        end
+      end
+
+      test "a PCC-keyed review answers the encounter provider and the event date, not the clerk" do
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ PCC_KEYED ] }) do
+          review = last_review
+          assert_equal "PROVIDER,SYNTHETIC", review[:reviewed_by]
+          assert_equal "DEC 02, 2026@08:00", review[:reviewed_at]
+          assert_equal({ visit_ien: 4, visit_date: "DEC 02, 2026@08:00", reviewed_at: "DEC 02, 2026@08:00",
+                         reviewed_by: "PROVIDER,SYNTHETIC", location: "SYNTHETIC CLINIC" }, review)
+        end
+      end
+
+      test "blank encounter_provider and event_at fall back to entered_by and entered_at" do
+        filed = row(entered_by: "NURSE,SYNTHETIC", entered_at: "DEC 01, 2026@09:30", encounter_provider: "", event_at: "")
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ filed ] }) do
+          assert_equal "NURSE,SYNTHETIC", last_review[:reviewed_by]
+          assert_equal "DEC 01, 2026@09:30", last_review[:reviewed_at]
+        end
+      end
+
+      test "missing encounter_provider and event_at fall back to entered_by and entered_at" do
+        filed = row(entered_by: "NURSE,SYNTHETIC", entered_at: "DEC 01, 2026@09:30").except(:encounter_provider, :event_at)
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ filed ] }) do
+          assert_equal "NURSE,SYNTHETIC", last_review[:reviewed_by]
+          assert_equal "DEC 01, 2026@09:30", last_review[:reviewed_at]
+        end
+      end
+
+      test "whitespace-only encounter_provider and event_at fall back to entered_by and entered_at" do
+        filed = row(entered_by: "NURSE,SYNTHETIC", entered_at: "DEC 01, 2026@09:30", encounter_provider: "  ",
+                    event_at: " ")
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ filed ] }) do
+          assert_equal "NURSE,SYNTHETIC", last_review[:reviewed_by]
+          assert_equal "DEC 01, 2026@09:30", last_review[:reviewed_at]
+        end
+      end
+
+      test "an encounter provider with a blank entered_by answers the encounter provider" do
+        filed = row(entered_by: " ", encounter_provider: "PROVIDER,SYNTHETIC")
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ filed ] }) do
+          assert_equal "PROVIDER,SYNTHETIC", last_review[:reviewed_by]
+        end
+      end
+
+      test "an event date with a blank entered_at answers the event date" do
+        filed = row(entered_at: "", event_at: "DEC 01, 2026@08:45")
+        with_rpms(visits: [ NEWER ], answers: { 4 => [ filed ] }) do
+          assert_equal "DEC 01, 2026@08:45", last_review[:reviewed_at]
         end
       end
 
@@ -89,6 +149,12 @@ module Lakeraven
         "a blank entered_at" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: " ", entered_by: "PROVIDER,SYNTHETIC" } ] } },
         "a blank visit_date" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: " ", entered_at: "DEC 01, 2026@09:15", entered_by: "PROVIDER,SYNTHETIC" } ] } },
         "a missing visit_date" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", entered_at: "DEC 01, 2026@09:15", entered_by: "PROVIDER,SYNTHETIC" } ] } },
+        "blank encounter_provider and entered_by" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: "DEC 01, 2026@09:15", entered_by: " ", event_at: "DEC 01, 2026@09:10", encounter_provider: "" } ] } },
+        "missing encounter_provider and entered_by" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: "DEC 01, 2026@09:15", event_at: "DEC 01, 2026@09:10" } ] } },
+        "blank event_at and entered_at" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: "", entered_by: "CLERK,SYNTHETIC", event_at: "  ", encounter_provider: "PROVIDER,SYNTHETIC" } ] } },
+        "missing event_at and entered_at" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_by: "CLERK,SYNTHETIC", encounter_provider: "PROVIDER,SYNTHETIC" } ] } },
+        "a blank visit_date on a PCC-keyed row" => { visits: [ NEWER ], answers: { 4 => [ PCC_KEYED.merge(visit_date: "") ] } },
+        "a missing visit_date on a PCC-keyed row" => { visits: [ NEWER ], answers: { 4 => [ PCC_KEYED.except(:visit_date) ] } },
         "a visit row without a positive visit_ien" => { visits: [ NEWER.merge(visit_ien: 0) ], answers: {} }
       }.each do |label, rpms|
         test "#{label} raises UnusableAnswer, never nil" do

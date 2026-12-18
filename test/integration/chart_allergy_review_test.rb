@@ -54,27 +54,63 @@ class ChartAllergyReviewTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "never reviewed shows Allergy list not reviewed" do
+  # Amended scenario 2 (fail closed): VISITLST does not list every visit (PCC
+  # data entry's event visits, on which RPMS can file ALLERGY LIST REVIEWED),
+  # so no review found on the listed visits is unknown, never "not reviewed".
+  test "no review found shows Review status could not be read, never not reviewed" do
     StubHelpers.with_stub(GATEWAY, :last_allergy_review, nil) do
       with_forbidden_writes { get_chart_html }
     end
-    assert_response :ok
-    assert_select ELEMENT, count: 1
-    assert_select "#{ELEMENT}[data-review-state=?]", "not-reviewed", text: /Allergy list not reviewed/
-    refute_includes response.body, "Allergy list last reviewed"
-    refute_includes response.body, "Review status could not be read"
+    assert_unreadable_shown
   end
 
-  # VISITLST does not list visits with no clinic location (e.g. PCC data
-  # entry's event visits), so the not-reviewed state claims only what was read.
-  test "not reviewed names only the patient's clinic visits, exactly" do
-    StubHelpers.with_stub(GATEWAY, :last_allergy_review, nil) do
+  {
+    "a problem list review only" => [ { ien: 13, action: "7~PROBLEM LIST REVIEWED", kind: "P",
+                                        visit_date: "DEC 01, 2026@09:00", entered_at: "DEC 01, 2026@09:20",
+                                        entered_by: "PROVIDER,SYNTHETIC", event_at: "",
+                                        encounter_provider: "PROVIDER,SYNTHETIC" } ],
+    "no rows" => []
+  }.each do |label, rows|
+    test "listed visits with #{label} show Review status could not be read through the real gateway, never not reviewed" do
+      visits = [ { visit_ien: 4, datetime: Time.utc(2026, 12, 1, 9), location: "SYNTHETIC CLINIC", locked: false },
+                 { visit_ien: 3, datetime: Time.utc(2026, 11, 1, 9), location: "SYNTHETIC CLINIC B", locked: false } ]
+      asked = []
+      restore = StubHelpers.install_singleton_method(RpmsRpc::ClinicalReview, :for_visit) do |dfn, visit_ien|
+        asked << [ dfn.to_s, visit_ien.to_s ]
+        rows
+      end
+      StubHelpers.with_stub(Lakeraven::EHR::EncounterGateway, :visits, visits) do
+        with_forbidden_writes { get_chart_html }
+      end
+
+      assert_unreadable_shown
+      assert_equal [ [ PATIENT_DFN, "4" ], [ PATIENT_DFN, "3" ] ], asked
+    ensure
+      restore&.call
+    end
+  end
+
+  # PCC data entry (ALR1^APCDAALG) files the reviewer as ENCOUNTER PROVIDER and
+  # the review date as EVENT DATE; ENTERED BY is the data-entry clerk.
+  test "a PCC-keyed review names the encounter provider and the event date, not the clerk" do
+    visit = { visit_ien: 4, datetime: Time.utc(2026, 12, 2, 8), location: "SYNTHETIC CLINIC", locked: false }
+    review_row = { ien: 15, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 02, 2026@08:00",
+                   entered_at: "DEC 03, 2026@14:00", entered_by: "CLERK,SYNTHETIC", event_at: "DEC 02, 2026@08:00",
+                   encounter_provider: "PROVIDER,SYNTHETIC" }
+    restore = StubHelpers.install_singleton_method(RpmsRpc::ClinicalReview, :for_visit) { |*| [ review_row ] }
+    StubHelpers.with_stub(Lakeraven::EHR::EncounterGateway, :visits, [ visit ]) do
       with_forbidden_writes { get_chart_html }
     end
+
     assert_response :ok
-    assert_select "#{ELEMENT}[data-review-state=?]", "not-reviewed", count: 1 do |elements|
-      assert_equal "Allergy list not reviewed on the patient's clinic visits", elements.first.text.squish
+    assert_select "#{ELEMENT}[data-review-state=?]", "reviewed", count: 1 do |elements|
+      assert_equal "Allergy list last reviewed DEC 02, 2026@08:00 by PROVIDER,SYNTHETIC, " \
+                   "on the visit of DEC 02, 2026@08:00 at SYNTHETIC CLINIC", elements.first.text.squish
     end
+    refute_includes response.body, "CLERK,SYNTHETIC"
+    refute_includes response.body, "DEC 03, 2026@14:00"
+  ensure
+    restore&.call
   end
 
   # Resolved at run time: UnusableAnswer does not exist before the build.
@@ -145,6 +181,16 @@ class ChartAllergyReviewTest < ActionDispatch::IntegrationTest
       end
     end
     refute_includes response.body, "Allergy list not reviewed"
+  end
+
+  def assert_unreadable_shown
+    assert_response :ok
+    assert_select ELEMENT, count: 1
+    assert_select "#{ELEMENT}[data-review-state=?]", "unreadable", count: 1 do |elements|
+      assert_equal "Review status could not be read", elements.first.text.squish
+    end
+    assert_no_match(/not reviewed/i, response.body)
+    refute_includes response.body, "Allergy list last reviewed"
   end
 
   # The chart reads only: it never files a review.
