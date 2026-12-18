@@ -190,6 +190,83 @@ class ChartVisitChiefComplaintsTest < ActionDispatch::IntegrationTest
     assert_empty RpmsStandIn.calls(RpmsRpc::ChiefComplaint, :record)
   end
 
+  # -- Amendment: fail closed on unusable rows, blank text, duplicates, typed errors --
+
+  [ [ "a zero visit_ien", { visit_ien: 0 } ], [ "a nil visit_ien", { visit_ien: nil } ],
+    [ "a String visit_ien", { visit_ien: "4" } ] ].each do |label, override|
+    test "visits rows that are all unusable (#{label}) are could not be read, never no visits" do
+      with_visits([ visit(4, Time.zone.local(2026, 11, 16, 9, 30)).merge(override) ])
+      answer_for_visit(4, [ entry("Cough for three days") ])
+      get_chart
+      assert_response :ok
+      assert_select SECTION, text: /Visits could not be read\./
+      assert_select SECTION, { text: /No visits recorded\./, count: 0 }
+      assert_select "#{SECTION} tr[id^='chart-visit-']", count: 0
+      assert_empty for_visit_iens
+    end
+  end
+
+  test "visits rows that are not Hashes are could not be read, never no visits" do
+    with_visits([ "4^SYNTHETIC CLINIC A", nil ])
+    answer_for_visit(4, [ entry("Cough for three days") ])
+    get_chart
+    assert_response :ok
+    assert_select SECTION, text: /Visits could not be read\./
+    assert_select SECTION, { text: /No visits recorded\./, count: 0 }
+    assert_empty for_visit_iens
+  end
+
+  test "usable visit rows alongside unusable ones are still listed, and only those" do
+    with_visits([ visit(0, Time.zone.local(2026, 12, 2, 8, 0)), "garbage",
+                  visit("5", Time.zone.local(2026, 12, 1, 8, 0)),
+                  visit(4, Time.zone.local(2026, 11, 16, 9, 30)) ])
+    answer_for_visit(4, [ entry("Cough for three days") ])
+    get_chart
+    assert_response :ok
+    assert_select "#{SECTION} tr[id^='chart-visit-']", count: 1
+    assert_select ROW, text: /Cough for three days/
+    assert_select SECTION, { text: /Visits could not be read\.|No visits recorded\./, count: 0 }
+    assert_equal [ "4" ], for_visit_iens
+  end
+
+  [ [ "empty", "" ], [ "whitespace-only", "  \t " ] ].each do |label, blank|
+    test "an entry with #{label} text is could not be read, not blank and not none" do
+      answer_for_visit(4, [ entry(blank) ])
+      get_chart
+      assert_response :ok
+      assert_select ROW, text: /#{UNREAD}/
+      assert_select ROW, { text: /#{NONE}/, count: 0 }
+    end
+  end
+
+  test "one good entry and one blank entry fail closed for that visit" do
+    answer_for_visit(4, [ entry("Cough for three days"), entry(" ", ien: 42) ])
+    get_chart
+    assert_response :ok
+    assert_select ROW, text: /#{UNREAD}/
+    assert_select ROW, { text: /#{NONE}/, count: 0 }
+  end
+
+  test "a duplicated visit row is listed once and read once" do
+    with_visits([ visit(4, Time.zone.local(2026, 11, 16, 9, 30)), visit(4, Time.zone.local(2026, 11, 16, 9, 30)) ])
+    answer_for_visit(4, [ entry("Cough for three days") ])
+    get_chart
+    assert_response :ok
+    assert_select ROW, count: 1
+    assert_equal [ "4" ], for_visit_iens
+  end
+
+  [ RpmsRpc::Client::RpcNotAvailableError, RpmsRpc::Client::RpcRefusedError ].each do |error_class|
+    test "#{error_class.name.demodulize} from for_visit is could not be read, never none" do
+      RpmsStandIn.answer(RpmsRpc::ChiefComplaint, :for_visit, 4) { |*| raise error_class, MARKER }
+      get_chart
+      assert_response :ok
+      assert_select ROW, text: /#{UNREAD}/
+      assert_select ROW, { text: /#{NONE}/, count: 0 }
+      refute_includes response.body, MARKER
+    end
+  end
+
   private
 
   def get_chart = get(CHART, headers: @headers)
