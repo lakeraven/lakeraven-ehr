@@ -16,7 +16,10 @@
 <%# ---- The banner's allergy alert, with the chart's detail. A fetch error or
       a withheld list says so, never "No known allergies". Names that
       passed egress stay in the alert when the list is incomplete;
-      AllergyListStatus#text is that sentence for the alert and the detail. ---- %>
+      AllergyListStatus#text is that sentence for the alert and the detail.
+      The record-NKA button says "Record no known allergies", so the note
+      never carries the status sentence "No known allergies" unless RPMS
+      recorded it. ---- %>
 <% content_for :patient_allergies do %>
   <span class="patient-banner__allergies-label">
     &#9888;&#xFE0E; Allergies<% if @allergy_list_status.loaded? %> (<%= @allergies.length %>)<% end %>
@@ -42,7 +45,7 @@
       <%= link_to "Record an allergy",
             new_patient_allergy_path(@patient.dfn),
             class: "button-secondary no-underline" %>
-      <%= button_to "No known allergies",
+      <%= button_to "Record no known allergies",
             patient_no_known_allergies_path(@patient.dfn),
             method: :post,
             class: "button-secondary" %>

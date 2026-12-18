@@ -9,9 +9,12 @@ module Lakeraven
     # loaded" ("Allergies could not be loaded"). So is a conflicting reply
     # (#672): the names it has show as incomplete.
     #
-    # "Withheld" is a list RPMS or the egress filter kept back: no read scope,
-    # an RPMS refusal, or a filter that dropped every entry. It never says
-    # why, so it does not reveal a sensitive record, and it is never empty.
+    # "Withheld" is a list RPMS or the session kept back: no read scope or an
+    # RPMS refusal. A filter that returned fewer entries than the source is
+    # not withheld (missing entries are absence of data, and marking only
+    # patients whose every entry was filtered would single them out): it is
+    # not-loaded. Withheld never says why, so it does not reveal a sensitive
+    # record, it is never empty, and it never hides a name that passed.
     #
     # Not-loaded does not hide a name that did load. A dropped row or a
     # filter that withheld entries keeps the state not-loaded — never
@@ -39,8 +42,7 @@ module Lakeraven
 
       def self.from_counts(source_status:, source_count:, filtered_names:,
                            verified_absence: false, dropped_count: 0, conflict: false, withheld: false)
-        return self.withheld if withheld || filter_withheld?(source_status, source_count, filtered_names,
-                                                             dropped_count, conflict)
+        return self.withheld if withheld && passed_names(filtered_names).empty?
 
         if !conflict && complete_reading?(source_status, source_count, filtered_names, dropped_count)
           return recorded(source_count, filtered_names) if verified_absence || source_count.positive?
@@ -61,8 +63,9 @@ module Lakeraven
       end
 
       # Names of AllergyIntolerance entries in a filtered bundle, or nil when
-      # the payload is not a bundle we can count. Nil is "not loaded": we
-      # cannot prove the list was passed through whole.
+      # the payload is not a bundle we can count: not a Bundle, no entry
+      # array, or an entry that is not an AllergyIntolerance. Nil is "not
+      # loaded": we cannot prove the list was passed through whole.
       def self.names_in(payload)
         entries = bundle_entries(payload)
         return nil unless entries
@@ -128,14 +131,6 @@ module Lakeraven
           filtered_names.is_a?(Array) ? filtered_names : []
         end
 
-        # The filter handed back a countable list with fewer entries than the
-        # source had and kept every name from view. Names that passed keep the
-        # incomplete-list path instead.
-        def filter_withheld?(source_status, source_count, filtered_names, dropped_count, conflict)
-          source_status == :ok && !conflict && dropped_count.to_i.zero? &&
-            filtered_names.is_a?(Array) && filtered_names.empty? && filtered_names.length < source_count
-        end
-
         def complete_reading?(source_status, source_count, filtered_names, dropped_count)
           dropped_count.to_i.zero? && complete_list?(source_status, source_count, filtered_names)
         end
@@ -160,9 +155,10 @@ module Lakeraven
 
         def bundle_entries(payload)
           return nil unless payload.is_a?(Hash)
+          return nil unless (payload[:resourceType] || payload["resourceType"]) == "Bundle"
 
-          entries = payload[:entry] || payload["entry"] || []
-          entries if entries.is_a?(Array)
+          entries = payload[:entry] || payload["entry"]
+          entries if entries.is_a?(Array) && entries.all? { |entry| allergy_resource?(entry_resource(entry)) }
         end
 
         def allergy_name(entry)
