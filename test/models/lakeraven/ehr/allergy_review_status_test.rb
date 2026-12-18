@@ -20,7 +20,7 @@ module Lakeraven
       end
 
       test "nil is not reviewed and unreadable is its own state" do
-        assert_equal "Allergy list not reviewed", AllergyReviewStatus.from(nil).text
+        assert_equal "Allergy list not reviewed on the patient's clinic visits", AllergyReviewStatus.from(nil).text
         assert_equal "unreadable", AllergyReviewStatus.unreadable.state
       end
     end

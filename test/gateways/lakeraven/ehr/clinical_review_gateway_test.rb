@@ -87,6 +87,8 @@ module Lakeraven
         "an action without <digits>~<text>" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "ALLERGY LIST REVIEWED" } ] } },
         "a blank entered_by" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: "DEC 01, 2026@09:15", entered_by: "" } ] } },
         "a blank entered_at" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: "DEC 01, 2026@09:00", entered_at: " ", entered_by: "PROVIDER,SYNTHETIC" } ] } },
+        "a blank visit_date" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", visit_date: " ", entered_at: "DEC 01, 2026@09:15", entered_by: "PROVIDER,SYNTHETIC" } ] } },
+        "a missing visit_date" => { visits: [ NEWER ], answers: { 4 => [ { ien: 12, action: "5~ALLERGY LIST REVIEWED", kind: "A", entered_at: "DEC 01, 2026@09:15", entered_by: "PROVIDER,SYNTHETIC" } ] } },
         "a visit row without a positive visit_ien" => { visits: [ NEWER.merge(visit_ien: 0) ], answers: {} }
       }.each do |label, rpms|
         test "#{label} raises UnusableAnswer, never nil" do

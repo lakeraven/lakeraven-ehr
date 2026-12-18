@@ -65,6 +65,18 @@ class ChartAllergyReviewTest < ActionDispatch::IntegrationTest
     refute_includes response.body, "Review status could not be read"
   end
 
+  # VISITLST does not list visits with no clinic location (e.g. PCC data
+  # entry's event visits), so the not-reviewed state claims only what was read.
+  test "not reviewed names only the patient's clinic visits, exactly" do
+    StubHelpers.with_stub(GATEWAY, :last_allergy_review, nil) do
+      with_forbidden_writes { get_chart_html }
+    end
+    assert_response :ok
+    assert_select "#{ELEMENT}[data-review-state=?]", "not-reviewed", count: 1 do |elements|
+      assert_equal "Allergy list not reviewed on the patient's clinic visits", elements.first.text.squish
+    end
+  end
+
   # Resolved at run time: UnusableAnswer does not exist before the build.
   {
     "RpmsRpc::Client::ConnectionError" => -> { RpmsRpc::Client::ConnectionError },
@@ -102,6 +114,19 @@ class ChartAllergyReviewTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_select "#chart-allergy-review", count: 0
     refute_includes response.body, "PROVIDER,SYNTHETIC"
+  end
+
+  # The review line shows the visit's date and location (Encounter data).
+  test "no review element and no review read when the access cannot read Encounter" do
+    teardown_smart_auth
+    setup_smart_auth(scopes: "system/Patient.read system/AllergyIntolerance.read")
+    StubHelpers.with_recording_stub(GATEWAY, :last_allergy_review, REVIEW) do |calls|
+      get_chart_html
+      assert_response :ok
+      assert_select "#chart-allergy-review", count: 0
+      refute_includes response.body, "PROVIDER,SYNTHETIC"
+      assert_empty calls, "the review must not be read without Encounter access"
+    end
   end
 
   private
