@@ -83,6 +83,37 @@ module Lakeraven
         assert_includes text, "X-Forwarded-Proto"
       end
 
+      test "the forwarded proto obligation row names X-Forwarded-Scheme beside X-Forwarded-Proto and X-Forwarded-Ssl" do
+        row = doc.lines.find { |line| line.start_with?("| `forwarded_proto_set_by_load_balancer`") }
+
+        assert row, "expected an obligation table row for forwarded_proto_set_by_load_balancer"
+        assert_includes row, "X-Forwarded-Proto"
+        assert_includes row, "X-Forwarded-Ssl"
+        assert_includes row, "X-Forwarded-Scheme"
+      end
+
+      test "the spoofed-header probes include X-Forwarded-Scheme beside the other three" do
+        probes = doc.lines.map(&:strip)
+
+        [
+          "curl -si -H 'X-Forwarded-Proto: https' http://ehr.example.org/lakeraven-ehr/login",
+          "curl -si -H 'X-Forwarded-Ssl: on' http://ehr.example.org/lakeraven-ehr/login",
+          "curl -si -H 'Forwarded: proto=https' http://ehr.example.org/lakeraven-ehr/login",
+          "curl -si -H 'X-Forwarded-Scheme: https' http://ehr.example.org/lakeraven-ehr/login"
+        ].each do |probe|
+          assert_includes probes, probe, "expected the probe line: #{probe}"
+        end
+      end
+
+      test "the evidence template's spoofed-headers line lists X-Forwarded-Scheme" do
+        line = doc.lines.find { |l| l.start_with?("Spoofed headers:") }
+
+        assert line, "expected a Spoofed headers: line in the evidence template"
+        assert_includes line, "X-Forwarded-Proto"
+        assert_includes line, "X-Forwarded-Ssl"
+        assert_includes line, "X-Forwarded-Scheme"
+      end
+
       test "names the SSL middleware order and ambiguity findings" do
         text = doc
         assert_includes text, "ssl_middleware_not_first"

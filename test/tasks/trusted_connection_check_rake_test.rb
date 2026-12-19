@@ -17,12 +17,17 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     Rake::Task[TASK].reenable if Rake::Task.task_defined?(TASK)
   end
 
-  UP_ONLY = { redirect: { exclude: Lakeraven::EHR::TrustedConnection::HEALTH_CHECK_EXCLUDE } }.freeze
+  def up_only
+    { redirect: { exclude: Lakeraven::EHR::TrustedConnection::HEALTH_CHECK_EXCLUDE } }.freeze
+  end
 
   # The test environment boots without force_ssl, so its stack has no
   # ActionDispatch::SSL; ssl_middleware: true stands in for a production boot.
   # The built stack is frozen and shared, so the task sees a stand-in list.
-  def with_app_config(force_ssl:, ssl_options:, assume_ssl: false, ssl_middleware: true, &block)
+  # Like Rails, a truthy assume_ssl puts AssumeSSL immediately before SSL;
+  # assume_ssl_middleware: :after_ssl or :twice places it otherwise.
+  def with_app_config(force_ssl:, ssl_options:, assume_ssl: false, ssl_middleware: true,
+                      assume_ssl_middleware: (assume_ssl ? :before_ssl : :none), &block)
     config = Rails.application.config
     original_force_ssl = config.force_ssl
     original_ssl_options = config.ssl_options
@@ -30,8 +35,15 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     config.force_ssl = force_ssl
     config.ssl_options = ssl_options
     config.assume_ssl = assume_ssl
-    stack = Rails.application.middleware.map(&:klass) - [ ActionDispatch::SSL ]
-    stack += [ ActionDispatch::SSL ] if ssl_middleware
+    stack = Rails.application.middleware.map(&:klass) - [ ActionDispatch::SSL, ActionDispatch::AssumeSSL ]
+    ssl = ssl_middleware ? [ ActionDispatch::SSL ] : []
+    stack +=
+      case assume_ssl_middleware
+      when :before_ssl then [ ActionDispatch::AssumeSSL, *ssl ]
+      when :after_ssl then [ *ssl, ActionDispatch::AssumeSSL ]
+      when :twice then [ ActionDispatch::AssumeSSL, ActionDispatch::AssumeSSL, *ssl ]
+      else ssl
+      end
     with_stub(Rails.application, :middleware, stack, &block)
   ensure
     config.force_ssl = original_force_ssl
@@ -56,7 +68,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
   end
 
   test "a config that refuses cleartext prints ok and returns normally" do
-    with_app_config(force_ssl: true, ssl_options: UP_ONLY) do
+    with_app_config(force_ssl: true, ssl_options: up_only) do
       out, _err = capture_io { invoke_task }
       assert_includes out, "trusted connection: ok"
     end
@@ -134,7 +146,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
   end
 
   test "force_ssl without ActionDispatch::SSL in the running stack aborts with the finding" do
-    with_app_config(force_ssl: true, ssl_options: UP_ONLY, ssl_middleware: false) do
+    with_app_config(force_ssl: true, ssl_options: up_only, ssl_middleware: false) do
       error = nil
       _out, err = capture_io do
         error = assert_raises(SystemExit) { invoke_task }
@@ -145,7 +157,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
   end
 
   test "with assume_ssl the ok output still states the load balancer obligation" do
-    with_app_config(force_ssl: true, ssl_options: UP_ONLY, assume_ssl: true) do
+    with_app_config(force_ssl: true, ssl_options: up_only, assume_ssl: true) do
       out, _err = capture_io { invoke_task }
       assert_includes out, "trusted connection: ok"
       assert load_balancer_obligation_line?(out), "expected the load balancer obligation on stdout\nstdout: #{out}"
@@ -153,7 +165,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
   end
 
   test "without assume_ssl the ok output states the forwarded proto obligation" do
-    with_app_config(force_ssl: true, ssl_options: UP_ONLY, assume_ssl: false) do
+    with_app_config(force_ssl: true, ssl_options: up_only, assume_ssl: false) do
       out, _err = capture_io { invoke_task }
       ok_at = out.index("trusted connection: ok")
       line = out.lines.find { |l| l.include?("forwarded_proto_set_by_load_balancer") }
@@ -163,6 +175,68 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
       assert_operator out.index(line), :>, ok_at, "expected the obligation after ok\nstdout: #{out}"
       assert_includes line, "load balancer"
       assert_includes line, "X-Forwarded-Proto"
+    end
+  end
+
+  def forwarded_proto_line(out)
+    out.lines.find { |line| line.include?("forwarded_proto_set_by_load_balancer") }
+  end
+
+  def obligation_line?(out)
+    out.lines.any? { |line| line.include?("cleartext_refusal_at_load_balancer") || line.include?("forwarded_proto_set_by_load_balancer") }
+  end
+
+  def assert_could_not_determine(out, err, error)
+    refute_nil error, "expected the task to exit"
+    refute error.success?, "expected a non-zero exit"
+    assert_includes err, "could not determine"
+    refute obligation_line?(out), "expected no obligation line on stdout\nstdout: #{out}"
+  end
+
+  test "the forwarded proto line names X-Forwarded-Scheme" do
+    with_app_config(force_ssl: true, ssl_options: up_only, assume_ssl: false) do
+      out, _err = capture_io { invoke_task }
+      line = forwarded_proto_line(out)
+
+      assert line, "expected the forwarded proto obligation on stdout\nstdout: #{out}"
+      assert_includes line, "X-Forwarded-Scheme"
+    end
+  end
+
+  test "with AssumeSSL after SSL the ok output states the forwarded proto obligation" do
+    with_app_config(force_ssl: true, ssl_options: up_only, assume_ssl: true, assume_ssl_middleware: :after_ssl) do
+      out, _err = capture_io { invoke_task }
+
+      assert_includes out, "trusted connection: ok"
+      assert forwarded_proto_line(out), "expected the forwarded proto obligation on stdout\nstdout: #{out}"
+      refute load_balancer_obligation_line?(out), "expected no cleartext refusal obligation\nstdout: #{out}"
+    end
+  end
+
+  test "when delegated could not determine the order the task says so on stderr and exits non-zero" do
+    restore_findings = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :findings, [])
+    restore_delegated = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :delegated, [ :could_not_determine ])
+    error = nil
+    begin
+      out, err = capture_io do
+        error = assert_raises(SystemExit) { invoke_task }
+      end
+    ensure
+      restore_delegated&.call
+      restore_findings&.call
+    end
+
+    assert_could_not_determine(out, err, error)
+  end
+
+  test "a running stack with two AssumeSSL could not be determined and exits non-zero" do
+    with_app_config(force_ssl: true, ssl_options: up_only, assume_ssl: true, assume_ssl_middleware: :twice) do
+      error = nil
+      out, err = capture_io do
+        error = assert_raises(SystemExit) { invoke_task }
+      end
+
+      assert_could_not_determine(out, err, error)
     end
   end
 end

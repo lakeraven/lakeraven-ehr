@@ -359,17 +359,51 @@ module Lakeraven
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: health_check_exclude.dup }))
       end
 
-      # assume_ssl delegates cleartext refusal to the load balancer
+      # delegated obligations follow where AssumeSSL sits relative to SSL
 
-      test "assume_ssl true delegates cleartext refusal to the load balancer" do
-        assert_equal [ :cleartext_refusal_at_load_balancer ],
-          TrustedConnection.delegated(shipped_production_config(assume_ssl: true))
+      DELEGATED_OBLIGATIONS = %i[cleartext_refusal_at_load_balancer forwarded_proto_set_by_load_balancer].freeze
+
+      def delegated_without_raising(config, **options)
+        delegated = nil
+        assert_nothing_raised { delegated = TrustedConnection.delegated(config, **options) }
+        delegated
       end
 
-      test "assume_ssl false or nil delegates setting the forwarded proto to the load balancer" do
+      def assert_undetermined(config, message = nil, **options)
+        delegated = delegated_without_raising(config, **options)
+
+        assert_equal [ :could_not_determine ], delegated, message
+        DELEGATED_OBLIGATIONS.each do |obligation|
+          refute_includes delegated, obligation, message
+        end
+      end
+
+      # A middleware object that cannot be enumerated.
+      def raising_middleware
+        Class.new do
+          include Enumerable
+
+          def each = raise(ArgumentError, "synthetic middleware failure")
+          def to_a = raise(ArgumentError, "synthetic middleware failure")
+        end.new
+      end
+
+      test "assume_ssl true without a middleware stack could not be determined" do
+        assert_undetermined shipped_production_config(assume_ssl: true)
+        assert_undetermined shipped_production_config(assume_ssl: true), middleware: nil
+      end
+
+      test "assume_ssl false or nil without a middleware stack could not be determined" do
+        [ false, nil ].each do |value|
+          assert_undetermined shipped_production_config(assume_ssl: value), "for assume_ssl #{value.inspect}"
+        end
+      end
+
+      test "assume_ssl false or nil with a stack of one SSL and no AssumeSSL delegates setting the forwarded proto" do
         [ false, nil ].each do |value|
           assert_equal [ :forwarded_proto_set_by_load_balancer ],
-            TrustedConnection.delegated(shipped_production_config(assume_ssl: value)), "for assume_ssl #{value.inspect}"
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value), middleware: [ ssl_entry, entry(Rack::Sendfile) ]),
+            "for assume_ssl #{value.inspect}"
         end
       end
 
@@ -380,15 +414,28 @@ module Lakeraven
         assert_includes text, "X-Forwarded-Proto"
       end
 
-      test "a truthy assume_ssl that is not true still delegates, as Rails installs AssumeSSL on any truthy value" do
-        [ "true", 1 ].each do |value|
-          assert_equal [ :cleartext_refusal_at_load_balancer ],
-            TrustedConnection.delegated(shipped_production_config(assume_ssl: value)), "for assume_ssl #{value.inspect}"
+      test "the forwarded proto obligation names X-Forwarded-Scheme beside X-Forwarded-Proto and X-Forwarded-Ssl" do
+        text = TrustedConnection::OBLIGATIONS.fetch(:forwarded_proto_set_by_load_balancer)
+
+        assert_includes text, "X-Forwarded-Proto"
+        assert_includes text, "X-Forwarded-Ssl"
+        assert_includes text, "X-Forwarded-Scheme"
+      end
+
+      test "could_not_determine is not an obligation" do
+        refute TrustedConnection::OBLIGATIONS.key?(:could_not_determine), "expected could_not_determine not to be an OBLIGATIONS entry"
+      end
+
+      test "a truthy assume_ssl with a stack that has no AssumeSSL delegates the forwarded proto: the stack is what runs" do
+        [ true, "true", 1 ].each do |value|
+          assert_equal [ :forwarded_proto_set_by_load_balancer ],
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value), middleware: [ Rack::Head, ActionDispatch::SSL ]),
+            "for assume_ssl #{value.inspect}"
         end
       end
 
-      test "ActionDispatch::AssumeSSL in the middleware delegates even with assume_ssl off" do
-        stack = [ Rack::Head, ActionDispatch::AssumeSSL ]
+      test "ActionDispatch::AssumeSSL ahead of SSL in the middleware delegates even with assume_ssl off" do
+        stack = [ Rack::Head, ActionDispatch::AssumeSSL, ActionDispatch::SSL ]
 
         [ false, nil ].each do |value|
           assert_equal [ :cleartext_refusal_at_load_balancer ],
@@ -399,6 +446,21 @@ module Lakeraven
       test "an ActionDispatch::AssumeSSL stack entry delegates cleartext refusal even with assume_ssl off" do
         assert_equal [ :cleartext_refusal_at_load_balancer ],
           TrustedConnection.delegated(shipped_production_config, middleware: production_stack)
+      end
+
+      test "ActionDispatch::AssumeSSL after SSL delegates the forwarded proto, not cleartext refusal" do
+        [ true, false ].each do |value|
+          assert_equal [ :forwarded_proto_set_by_load_balancer ],
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value), middleware: [ Rack::Head, ActionDispatch::SSL, ActionDispatch::AssumeSSL ]),
+            "for assume_ssl #{value.inspect}"
+        end
+      end
+
+      test "an ActionDispatch::AssumeSSL stack entry after the SSL entry delegates the forwarded proto" do
+        stack = [ ssl_entry, entry(ActionDispatch::AssumeSSL), entry(Rack::Sendfile) ]
+
+        assert_equal [ :forwarded_proto_set_by_load_balancer ],
+          TrustedConnection.delegated(shipped_production_config(assume_ssl: true), middleware: stack)
       end
 
       test "a middleware stack without ActionDispatch::AssumeSSL and assume_ssl off delegates the forwarded proto" do
@@ -413,14 +475,53 @@ module Lakeraven
           TrustedConnection.delegated(shipped_production_config, middleware: stack)
       end
 
-      test "an assume_ssl accessor that raises delegates, not raised" do
+      test "a middleware object that raises on enumeration could not be determined, not raised" do
+        [ true, false ].each do |value|
+          assert_undetermined shipped_production_config(assume_ssl: value), "for assume_ssl #{value.inspect}", middleware: raising_middleware
+        end
+      end
+
+      test "a stack without SSL could not be determined" do
+        [ [ Rack::Head, ActionDispatch::AssumeSSL ], [ Rack::Head ], [], [ entry(ActionDispatch::AssumeSSL), entry(Rack::Sendfile) ] ].each do |stack|
+          assert_undetermined shipped_production_config(assume_ssl: true), "for stack #{stack.inspect}", middleware: stack
+        end
+      end
+
+      test "a stack with more than one SSL could not be determined" do
+        [
+          [ ActionDispatch::AssumeSSL, ActionDispatch::SSL, ActionDispatch::SSL ],
+          [ ActionDispatch::SSL, ActionDispatch::SSL ],
+          [ entry(ActionDispatch::AssumeSSL), ssl_entry, ssl_entry, entry(Rack::Sendfile) ]
+        ].each do |stack|
+          assert_undetermined shipped_production_config, "for stack #{stack.inspect}", middleware: stack
+        end
+      end
+
+      test "a stack with more than one AssumeSSL could not be determined" do
+        [
+          [ ActionDispatch::AssumeSSL, ActionDispatch::AssumeSSL, ActionDispatch::SSL ],
+          [ ActionDispatch::AssumeSSL, ActionDispatch::SSL, ActionDispatch::AssumeSSL ],
+          [ entry(ActionDispatch::AssumeSSL), ssl_entry, entry(ActionDispatch::AssumeSSL) ]
+        ].each do |stack|
+          assert_undetermined shipped_production_config, "for stack #{stack.inspect}", middleware: stack
+        end
+      end
+
+      test "an assume_ssl accessor that raises is not raised and could not be determined without a stack" do
         config = Class.new do
           def assume_ssl = raise(ArgumentError, "synthetic assume_ssl failure")
         end.new
 
-        delegated = nil
-        assert_nothing_raised { delegated = TrustedConnection.delegated(config) }
-        assert_equal [ :cleartext_refusal_at_load_balancer ], delegated
+        assert_undetermined config
+      end
+
+      test "an assume_ssl accessor that raises is irrelevant when the stack is readable" do
+        config = Class.new do
+          def assume_ssl = raise(ArgumentError, "synthetic assume_ssl failure")
+        end.new
+
+        assert_equal [ :forwarded_proto_set_by_load_balancer ], delegated_without_raising(config, middleware: [ Rack::Head, ActionDispatch::SSL ])
+        assert_equal [ :cleartext_refusal_at_load_balancer ], delegated_without_raising(config, middleware: production_stack)
       end
 
       # a default Strict-Transport-Security header replaces the app's HSTS
