@@ -50,6 +50,38 @@ module Lakeraven
         refute_includes log.string, MARKER
       end
 
+      test "a non-list integrated answer is logged by class without its content and rows are unreadable" do
+        {
+          "String" => "-1^#{MARKER}",
+          "NilClass" => nil,
+          "Hash" => { ien: "4", icd_code: "I10", error: MARKER }
+        }.each do |class_name, returned|
+          log = StringIO.new
+          original = Rails.logger
+          Rails.logger = ActiveSupport::Logger.new(log)
+          begin
+            row = first_row([ orqqpl_row(4) ]) { |*, **| returned }
+          ensure
+            Rails.logger = original
+          end
+
+          assert_equal :unreadable, row[:icd_status], class_name
+          assert_nil row[:icd_code], class_name
+          assert_includes log.string, "[conditions] integrated code read", class_name
+          assert_includes log.string, class_name
+          refute_includes log.string, MARKER, class_name
+        end
+      end
+
+      test "a nonblank malformed integrated value with a blank own code is unreadable, not not coded" do
+        [ ".", " . ", "..", "I10.." ].each do |bad|
+          row = first_row([ orqqpl_row(4) ], [ irow(4, bad) ])
+
+          assert_equal :unreadable, row[:icd_status], bad.inspect
+          assert_nil row[:icd_code], bad.inspect
+        end
+      end
+
       test "an integrated value that is not ICD-10-CM shaped is unreadable and never shown" do
         [ "-1", "Invalid Code (not found in the ICD-9-CM system)", "ZZZ.999", "203.1", "i10" ].each do |bad|
           row = first_row([ orqqpl_row(4, icd_code: "E11.9", inactive_icd: false) ], [ irow(4, bad) ])
