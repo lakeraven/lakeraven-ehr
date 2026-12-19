@@ -47,12 +47,17 @@ module Lakeraven
       end
 
       # IEN => [:code, "I10"] | [:blank] | [:unusable]. nil when the read
-      # failed or did not answer a list. A value that is not ICD-10-CM shaped
-      # ("-1", "Invalid Code (...)") is never shown. An IEN listed twice with
+      # failed or did not answer a list; a non-list answer is logged by its
+      # class only. A value that is not ICD-10-CM shaped ("-1",
+      # "Invalid Code (...)") is never shown. An IEN listed twice with
       # answers that differ is unusable.
       def self.integrated_codes(dfn)
         rows = RpmsRpc::Problem.integrated(dfn.to_s, statuses: INTEGRATED_STATUSES)
-        return nil unless rows.is_a?(Array)
+        unless rows.is_a?(Array)
+          RpmsReadFailure.not_a_list(noun: "problem codes", returned: rows.class)
+                         .log(Rails.logger, "[conditions] integrated code read")
+          return nil
+        end
 
         rows.each_with_object({}) do |row, by_ien|
           next unless row.is_a?(Hash)
@@ -69,10 +74,14 @@ module Lakeraven
       end
       private_class_method :integrated_codes
 
+      # Blank only when there is nothing but whitespace. One trailing "." is
+      # dropped ("I10." is I10); anything else, including a lone ".", must be
+      # ICD-10-CM shaped or it is unusable.
       def self.integrated_value(raw)
-        text = raw.to_s.strip.delete_suffix(".")
+        text = raw.to_s.strip
         return [ :blank ] if text.empty?
 
+        text = text.delete_suffix(".")
         icd10_cm_code?(text) ? [ :code, text ] : [ :unusable ]
       end
       private_class_method :integrated_value
