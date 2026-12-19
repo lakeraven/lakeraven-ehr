@@ -41,7 +41,7 @@ module Lakeraven
       end
 
       def self.vfc_lot(lot)
-        { ien: lot[:ien], lot_number: lot[:lot_number], vaccine_code: lot[:cvx],
+        { ien: lot[:ien], lot_number: lot[:lot_number], vaccine: lot[:vaccine], vaccine_code: lot[:cvx],
           funding_source: lot[:source] == VFC_SOURCE ? "VFC" : lot[:source_label],
           active: lot[:active], expiration_date: lot[:expiration_date] }
       end
