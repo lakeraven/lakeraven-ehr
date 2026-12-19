@@ -88,9 +88,24 @@ module Lakeraven
           elsif found && row[:icd_code].to_s.strip.empty? then [ nil, :not_coded ]
           else [ nil, :unreadable ]
           end
-        row.merge(icd_code: code, icd_status: status)
+        source = row[:icd_code].to_s.strip.presence
+        row.merge(
+          icd_code: code, icd_status: status,
+          icd_code_system: code && Condition::CODE_SYSTEM_URLS["icd10"],
+          source_icd_code: source, source_icd_system: source_icd_system(source)
+        )
       end
       private_class_method :with_icd_code
+
+      # ORQQPL's own code, kept as RPMS holds it, under the system its shape
+      # names. ICD-9-CM is checked first so an ICD-9 V code is never ICD-10-CM.
+      def self.source_icd_system(source)
+        if source.nil? then nil
+        elsif ICD9_CM_CODE.match?(source) then ICD9_CM_SYSTEM
+        elsif icd10_cm_code?(source) then Condition::CODE_SYSTEM_URLS["icd10"]
+        end
+      end
+      private_class_method :source_icd_system
 
       # A blank integrated code with a non-blank ORQQPL code we cannot use
       # (ICD-9, unshaped, inactive) is :unreadable: RPMS holds something.
@@ -105,6 +120,8 @@ module Lakeraven
       # ICD-10-CM shaped, and not an ICD-9-CM V code ("V15.82", "V58.67"):
       # every billable ICD-10-CM V code has four characters after the dot.
       ICD9_V_CODE = /\AV\d{2}(?:\.\d{1,2})?\z/
+      ICD9_CM_CODE = /\A(?:\d{3}(?:\.\d{1,2})?|V\d{2}(?:\.\d{1,2})?|E\d{3}(?:\.\d)?)\z/
+      ICD9_CM_SYSTEM = "http://hl7.org/fhir/sid/icd-9-cm"
 
       def self.icd10_cm_code?(text)
         Icd10CmSubstanceUseRange::ICD10_CODE.match?(text) && !ICD9_V_CODE.match?(text)

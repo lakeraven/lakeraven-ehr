@@ -102,7 +102,8 @@ module Lakeraven
 
         # Raw gateway rows, as on main (not FHIR). They carry icd_status
         # (:coded / :not_coded / :unreadable), the only field that tells a
-        # code that could not be read from a problem with no code.
+        # code that could not be read from a problem with no code, and
+        # source_icd_code / source_icd_system: RPMS's own (often ICD-9-CM) code.
         Condition.for_patient(@patient_dfn)
       end
 
