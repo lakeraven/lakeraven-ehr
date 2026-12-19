@@ -29,7 +29,7 @@ A host-written lambda that also tests for `/up` is reported too: the check accep
 - `config.force_ssl`: `ActionDispatch::SSL` marks cookies secure, adds HSTS (`Strict-Transport-Security`) to https responses that do not already carry that header, and redirects requests it sees as cleartext to https.
 - `config.assume_ssl`: in the documented load-balancer deployment this is on. The app then treats every request as https and never redirects, so the load balancer is the control that refuses cleartext.
   The app cannot verify that, so the check task prints `cleartext_refusal_at_load_balancer` on success, and checklist step 5 is the required evidence for it.
-- Without `assume_ssl`, Rack takes the request scheme from client-sent `X-Forwarded-Proto`, `X-Forwarded-Ssl` and `Forwarded: proto=` headers, so a cleartext request carrying a spoofed header is not redirected.
+- Without `assume_ssl`, Rack takes the request scheme from client-sent `X-Forwarded-Proto`, `X-Forwarded-Scheme`, `X-Forwarded-Ssl` and `Forwarded: proto=` headers, so a cleartext request carrying a spoofed header is not redirected.
   The load balancer must strip or overwrite those headers. The app cannot verify that, so the check task prints `forwarded_proto_set_by_load_balancer` on success, and the spoofed-header probes in checklist step 5 are the required evidence for it.
 - Bulk export manifest URLs (the `request` URL and the download URLs) are built at kickoff; https while TLS is forced, however the request arrived.
 - `bin/rails lakeraven_ehr:trusted_connection:check` (the task as named in the host app) reads the booted config and middleware stack and exits non-zero on any finding. It does not touch the database.
@@ -56,12 +56,14 @@ The check's findings:
 | `config_unreadable` | The config could not be read (a missing or raising accessor); the check fails closed |
 
 On success it prints `trusted connection: ok`, then exactly one obligation line.
+The obligation is decided from the running middleware stack order, not from `config.assume_ssl`.
+When that order cannot be read (no stack, a stack that cannot be enumerated, no `ActionDispatch::SSL`, more than one `ActionDispatch::SSL`, or more than one `ActionDispatch::AssumeSSL`), the check prints `could not determine` on stderr and exits non-zero, with no obligation line.
 Obligations are not failures; they are what the load balancer must do that the app cannot verify:
 
 | Obligation | Printed when | Meaning |
 |---|---|---|
-| `cleartext_refusal_at_load_balancer` | `assume_ssl` is on (any truthy value) or `ActionDispatch::AssumeSSL` is in the middleware stack | The load balancer must redirect or refuse plain HTTP; attach checklist step 5 as evidence |
-| `forwarded_proto_set_by_load_balancer` | otherwise | The load balancer must strip or overwrite client-sent `X-Forwarded-Proto`, `X-Forwarded-Ssl` and `Forwarded: proto=` headers; attach checklist step 5, including the spoofed-header probes, as evidence |
+| `cleartext_refusal_at_load_balancer` | Decided from the running stack order: `ActionDispatch::AssumeSSL` runs ahead of `ActionDispatch::SSL` | The load balancer must redirect or refuse plain HTTP; attach checklist step 5 as evidence |
+| `forwarded_proto_set_by_load_balancer` | Decided from the running stack order: `ActionDispatch::AssumeSSL` runs after `ActionDispatch::SSL`, or is absent | The load balancer must strip or overwrite client-sent `X-Forwarded-Proto`, `X-Forwarded-Scheme`, `X-Forwarded-Ssl` and `Forwarded: proto=` headers; attach checklist step 5, including the spoofed-header probes, as evidence |
 
 A `Strict-Transport-Security` header set by a controller or an inner middleware replaces the app's HSTS; the config check cannot see it, so step 4's curl is the evidence.
 
@@ -125,6 +127,7 @@ Run each step against the deployed environment. `ehr.example.org` stands for the
 
    ```sh
    curl -si -H 'X-Forwarded-Proto: https' http://ehr.example.org/lakeraven-ehr/login
+   curl -si -H 'X-Forwarded-Scheme: https' http://ehr.example.org/lakeraven-ehr/login
    curl -si -H 'X-Forwarded-Ssl: on' http://ehr.example.org/lakeraven-ehr/login
    curl -si -H 'Forwarded: proto=https' http://ehr.example.org/lakeraven-ehr/login
    ```
@@ -154,7 +157,7 @@ TLS 1.2 accepted:   <transcript>
 TLS 1.3 accepted:   <transcript, if the policy offers TLS 1.3>
 HSTS header:        <curl -sI transcript>
 http refused:       <curl transcripts, one per endpoint family>
-Spoofed headers:    <curl transcripts with X-Forwarded-Proto, X-Forwarded-Ssl, Forwarded: proto=; without assume_ssl>
+Spoofed headers:    <curl transcripts with X-Forwarded-Proto, X-Forwarded-Scheme, X-Forwarded-Ssl, Forwarded: proto=; without assume_ssl>
 LB TLS policy:      <policy name or config export>
 Captured by:        <name>
 ```

@@ -7,8 +7,16 @@ namespace :lakeraven_ehr do
       check = Lakeraven::EHR::TrustedConnection
       findings = check.findings(Rails.application.config, middleware: Rails.application.middleware)
       if findings.empty?
+        obligations = check.delegated(Rails.application.config, middleware: Rails.application.middleware)
+        unless obligations.is_a?(Array) && obligations.any? &&
+               obligations.all? { |obligation| check::OBLIGATIONS.key?(obligation) }
+          warn "trusted connection: could not determine the delegated obligation: " \
+               "where ActionDispatch::AssumeSSL sits relative to ActionDispatch::SSL in the running middleware stack could not be read"
+          abort "trusted connection: could not determine"
+        end
+
         puts "trusted connection: ok"
-        check.delegated(Rails.application.config, middleware: Rails.application.middleware).each do |obligation|
+        obligations.each do |obligation|
           puts "trusted connection: #{obligation}: #{check::OBLIGATIONS.fetch(obligation)}"
         end
       else

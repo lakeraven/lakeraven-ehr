@@ -9,7 +9,9 @@ module Lakeraven
     # findings reads a Rails config (force_ssl, ssl_options) and the options
     # the running ActionDispatch::SSL was built with, the way
     # ActionDispatch::SSL does, and returns a symbol per problem. Anything it
-    # cannot read counts as a problem.
+    # cannot read counts as a problem. delegated reads where AssumeSSL sits
+    # relative to SSL in the running stack and returns what the load balancer
+    # must do, or UNDETERMINED when the order cannot be read.
     #
     # Required at load, outside app/, so host environment config can name
     # HEALTH_CHECK_EXCLUDE before autoloading is set up.
@@ -41,10 +43,14 @@ module Lakeraven
           "assume_ssl is on, so the load balancer must redirect or refuse plain HTTP; " \
           "the app cannot verify this (attach checklist step 5 evidence)",
         forwarded_proto_set_by_load_balancer:
-          "Rack trusts client-sent X-Forwarded-Proto, X-Forwarded-Ssl and Forwarded: proto= headers, " \
+          "Rack trusts client-sent X-Forwarded-Proto, X-Forwarded-Scheme, X-Forwarded-Ssl and Forwarded: proto= headers, " \
           "so the load balancer must strip or overwrite them; " \
           "the app cannot verify this (attach checklist step 5 evidence)"
       }.freeze
+
+      # What delegated returns when the stack order cannot be read. Not an
+      # obligation: the check task fails on it.
+      UNDETERMINED = :could_not_determine
 
       module_function
 
@@ -65,16 +71,24 @@ module Lakeraven
         [ :config_unreadable ]
       end
 
-      # Obligations the app cannot verify itself. AssumeSSL marks every
-      # request https, so ActionDispatch::SSL never redirects and the load
-      # balancer must refuse cleartext. Rails installs AssumeSSL for any
-      # truthy assume_ssl. Unreadable counts as on. Without AssumeSSL, Rack
-      # takes the scheme from forwarded headers a client can send.
-      def delegated(config, middleware: nil)
-        assumed = config.assume_ssl || middleware&.any? { |item| middleware_is?(item, ActionDispatch::AssumeSSL) }
-        assumed ? [ :cleartext_refusal_at_load_balancer ] : [ :forwarded_proto_set_by_load_balancer ]
+      # Obligations the app cannot verify itself, decided from the running
+      # middleware stack, not config.assume_ssl. AssumeSSL ahead of SSL marks
+      # every request https, so ActionDispatch::SSL never redirects and the
+      # load balancer must refuse cleartext. With AssumeSSL after SSL or
+      # absent, Rack takes the scheme from forwarded headers a client can
+      # send. A stack whose order cannot be read (none, unreadable, no SSL,
+      # more than one SSL or AssumeSSL) is UNDETERMINED, never delegated.
+      def delegated(_config, middleware: nil)
+        return [ UNDETERMINED ] if middleware.nil?
+
+        items = middleware.to_a
+        ssl_at = items.each_index.select { |index| middleware_is?(items[index], ActionDispatch::SSL) }
+        assume_at = items.each_index.select { |index| middleware_is?(items[index], ActionDispatch::AssumeSSL) }
+        return [ UNDETERMINED ] if ssl_at.size != 1 || assume_at.size > 1
+
+        assume_at.any? && assume_at.first < ssl_at.first ? [ :cleartext_refusal_at_load_balancer ] : [ :forwarded_proto_set_by_load_balancer ]
       rescue *READ_ERRORS
-        [ :cleartext_refusal_at_load_balancer ]
+        [ UNDETERMINED ]
       end
 
       def verify!(config)
