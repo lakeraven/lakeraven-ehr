@@ -45,7 +45,7 @@ module Lakeraven
       test "open hydrates encounter + brief_header + vitals + problems + allergies + reminders in one call" do
         result = build_service.open
         assert result.success?, "Expected success; got #{result.error.inspect}"
-        ctx = result.context
+        ctx = result.payload
         assert_equal "PS CLINICS", ctx[:encounter][:location]
         assert_equal "TESTPATIENT,FIRST", ctx[:brief_header][:name]
         assert_equal 2, ctx[:vitals].length
@@ -67,7 +67,7 @@ module Lakeraven
         # If the rpms-rpc gem hasn't shipped the Reminders API, the gateway's
         # default_provider is nil. If it has shipped, this test asserts :ok.
         expected = RemindersGateway.default_provider.nil? ? :rpc_unavailable : :ok
-        assert_equal expected, result.context[:reminders_status]
+        assert_equal expected, result.payload[:reminders_status]
       end
 
       test "open forwards dfn and visit_ien to each gateway" do
@@ -135,7 +135,7 @@ module Lakeraven
         nil_pt = FakeGateway.new(:brief_header, nil)
         result = build_service(patient_gateway: nil_pt).open
         assert result.success?
-        assert_nil result.context[:brief_header]
+        assert_nil result.payload[:brief_header]
       end
     end
   end
