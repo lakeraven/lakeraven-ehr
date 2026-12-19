@@ -17,7 +17,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     Rake::Task[TASK].reenable if Rake::Task.task_defined?(TASK)
   end
 
-  UP_ONLY = { redirect: { exclude: ->(request) { request.path == "/up" } } }.freeze
+  UP_ONLY = { redirect: { exclude: Lakeraven::EHR::TrustedConnection::HEALTH_CHECK_EXCLUDE } }.freeze
 
   # The test environment boots without force_ssl, so its stack has no
   # ActionDispatch::SSL; ssl_middleware: true stands in for a production boot.
@@ -111,6 +111,25 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     end
 
     assert received&.key?(:middleware), "expected findings to be passed middleware:, got #{received.inspect}"
+    assert_same Rails.application.middleware, received[:middleware]
+  end
+
+  test "the task checks the host app's middleware stack for delegated obligations" do
+    received = nil
+    restore_findings = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :findings, [])
+    restore_delegated = singleton_method_restore(Lakeraven::EHR::TrustedConnection, :delegated)
+    Lakeraven::EHR::TrustedConnection.define_singleton_method(:delegated) do |_config, **options|
+      received = options
+      []
+    end
+    begin
+      capture_io { invoke_task }
+    ensure
+      restore_delegated&.call
+      restore_findings&.call
+    end
+
+    assert received&.key?(:middleware), "expected delegated to be passed middleware:, got #{received.inspect}"
     assert_same Rails.application.middleware, received[:middleware]
   end
 

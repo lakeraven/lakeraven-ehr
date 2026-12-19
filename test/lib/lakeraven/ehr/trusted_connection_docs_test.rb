@@ -58,6 +58,25 @@ module Lakeraven
         assert_not_includes doc, "Only `/up` is exempt"
       end
 
+      test "names the only accepted exclude and the HSTS override finding" do
+        text = doc
+        assert_includes text, "HEALTH_CHECK_EXCLUDE"
+        assert_includes text, "hsts_overridden"
+      end
+
+      test "does not claim the check probes every route" do
+        assert_not_includes doc, "probes every route"
+      end
+
+      test "has a TLS 1.0 refusal step" do
+        assert_includes doc, "-tls1 "
+      end
+
+      test "probes the bulk export kickoff with a POST" do
+        assert_includes doc, "-X POST"
+        assert_match %r{-X POST\s+\S*/lakeraven-ehr/exports\b}, doc
+      end
+
       test "uses placeholders rather than real IPv4 addresses" do
         literals = doc.scan(IPV4_LITERAL).uniq - [ "127.0.0.1" ]
         assert_empty literals, "expected placeholders only, found #{literals.inspect}"

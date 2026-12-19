@@ -7,10 +7,29 @@ module Lakeraven
     class TrustedConnectionTest < ActiveSupport::TestCase
       StandInConfig = Struct.new(:force_ssl, :ssl_options, :assume_ssl, keyword_init: true)
 
-      UP_ONLY = ->(request) { request.path == "/up" }
+      # A stand-in that also answers config.action_dispatch.default_headers.
+      HeaderedConfig = Struct.new(:force_ssl, :ssl_options, :assume_ssl, :action_dispatch, keyword_init: true)
+      ActionDispatchStandIn = Struct.new(:default_headers, keyword_init: true)
+
+      def health_check_exclude
+        TrustedConnection::HEALTH_CHECK_EXCLUDE
+      end
 
       def shipped_production_config(assume_ssl: false)
-        StandInConfig.new(force_ssl: true, ssl_options: { redirect: { exclude: UP_ONLY } }, assume_ssl: assume_ssl)
+        StandInConfig.new(force_ssl: true, ssl_options: { redirect: { exclude: health_check_exclude } }, assume_ssl: assume_ssl)
+      end
+
+      def with_default_headers(headers)
+        HeaderedConfig.new(
+          force_ssl: true,
+          ssl_options: { redirect: { exclude: health_check_exclude } },
+          assume_ssl: false,
+          action_dispatch: ActionDispatchStandIn.new(default_headers: headers)
+        )
+      end
+
+      def cleartext_request(path)
+        ActionDispatch::Request.new(Rack::MockRequest.env_for("http://ehr.example.org#{path}"))
       end
 
       def config_with(force_ssl: true, assume_ssl: false, **ssl_options)
@@ -26,7 +45,7 @@ module Lakeraven
       end
 
       test "a missing hsts key is the Rails default and is fine" do
-        assert_equal [], TrustedConnection.findings(config_with(redirect: { exclude: UP_ONLY }))
+        assert_equal [], TrustedConnection.findings(config_with(redirect: { exclude: health_check_exclude }))
         assert_equal [], TrustedConnection.findings(config_with)
       end
 
@@ -124,9 +143,12 @@ module Lakeraven
         assert_equal [], findings
       end
 
-      test "ssl_options that is not a hash does not raise" do
-        assert_nothing_raised { TrustedConnection.findings(StandInConfig.new(force_ssl: true, ssl_options: "synthetic")) }
-        assert_nothing_raised { TrustedConnection.findings(StandInConfig.new(force_ssl: true, ssl_options: [ :hsts ])) }
+      test "ssl_options that is not a hash is reported as invalid, not raised" do
+        [ "synthetic", [ :hsts ] ].each do |options|
+          findings = nil
+          assert_nothing_raised { findings = TrustedConnection.findings(StandInConfig.new(force_ssl: true, ssl_options: options)) }
+          assert_includes findings, :ssl_options_invalid, "for ssl_options #{options.inspect}"
+        end
       end
 
       test "verify! returns true when there are no findings" do
@@ -275,8 +297,42 @@ module Lakeraven
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
 
-      test "an exclude of exactly /up stays fine across every probe variation" do
-        assert_equal [], TrustedConnection.findings(exempting { |request| request.path == "/up" })
+      test "an exclude that exempts json-suffixed paths is reported" do
+        assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: ->(r) { r.path.end_with?(".json") } }))
+      end
+
+      test "an exclude that exempts bearer-authenticated FHIR requests is reported" do
+        exclude = ->(r) { r.authorization.present? && r.get_header("HTTP_ACCEPT").to_s.include?("fhir") }
+
+        assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: exclude }))
+      end
+
+      # only the engine's own health check exclude is accepted
+
+      test "HEALTH_CHECK_EXCLUDE is frozen" do
+        assert_predicate health_check_exclude, :frozen?
+      end
+
+      test "HEALTH_CHECK_EXCLUDE exempts a request to /up" do
+        assert_equal true, health_check_exclude.call(cleartext_request("/up"))
+      end
+
+      test "HEALTH_CHECK_EXCLUDE exempts nothing but /up" do
+        %w[/lakeraven-ehr/login /lakeraven-ehr/Patient/1.json /up.json /upload /lakeraven-ehr/up].each do |path|
+          assert_equal false, health_check_exclude.call(cleartext_request(path)), "expected #{path} not to be exempt"
+        end
+      end
+
+      test "a host-written /up lambda is reported: identity, not behaviour, is what is accepted" do
+        assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: ->(r) { r.path == "/up" } }))
+      end
+
+      test "a host-written /up block is reported even though no probe can tell it from HEALTH_CHECK_EXCLUDE" do
+        assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(exempting { |request| request.path == "/up" })
+      end
+
+      test "a copy of HEALTH_CHECK_EXCLUDE is not HEALTH_CHECK_EXCLUDE and is reported" do
+        assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: health_check_exclude.dup }))
       end
 
       # assume_ssl delegates cleartext refusal to the load balancer
@@ -289,6 +345,79 @@ module Lakeraven
       test "assume_ssl false or nil delegates nothing" do
         assert_equal [], TrustedConnection.delegated(shipped_production_config(assume_ssl: false))
         assert_equal [], TrustedConnection.delegated(shipped_production_config(assume_ssl: nil))
+      end
+
+      test "a truthy assume_ssl that is not true still delegates, as Rails installs AssumeSSL on any truthy value" do
+        [ "true", 1 ].each do |value|
+          assert_equal [ :cleartext_refusal_at_load_balancer ],
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value)), "for assume_ssl #{value.inspect}"
+        end
+      end
+
+      test "ActionDispatch::AssumeSSL in the middleware delegates even with assume_ssl off" do
+        stack = [ Rack::Head, ActionDispatch::AssumeSSL ]
+
+        [ false, nil ].each do |value|
+          assert_equal [ :cleartext_refusal_at_load_balancer ],
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value), middleware: stack), "for assume_ssl #{value.inspect}"
+        end
+      end
+
+      test "a middleware stack without ActionDispatch::AssumeSSL and assume_ssl off delegates nothing" do
+        assert_equal [], TrustedConnection.delegated(shipped_production_config, middleware: [ Rack::Head, ActionDispatch::SSL ])
+      end
+
+      test "an assume_ssl accessor that raises delegates, not raised" do
+        config = Class.new do
+          def assume_ssl = raise(ArgumentError, "synthetic assume_ssl failure")
+        end.new
+
+        delegated = nil
+        assert_nothing_raised { delegated = TrustedConnection.delegated(config) }
+        assert_equal [ :cleartext_refusal_at_load_balancer ], delegated
+      end
+
+      # a default Strict-Transport-Security header replaces the app's HSTS
+
+      test "a default Strict-Transport-Security header is reported" do
+        assert_equal [ :hsts_overridden ], TrustedConnection.findings(with_default_headers("Strict-Transport-Security" => "max-age=0"))
+      end
+
+      test "a default Strict-Transport-Security header is reported whatever the case of the key" do
+        %w[strict-transport-security STRICT-TRANSPORT-SECURITY Strict-transport-security].each do |key|
+          assert_equal [ :hsts_overridden ], TrustedConnection.findings(with_default_headers(key => "max-age=31536000")), "for key #{key}"
+        end
+      end
+
+      test "default headers without Strict-Transport-Security are fine" do
+        assert_equal [], TrustedConnection.findings(with_default_headers("X-Frame-Options" => "SAMEORIGIN"))
+      end
+
+      test "the host app's own default headers are fine" do
+        config = HeaderedConfig.new(
+          force_ssl: true,
+          ssl_options: { redirect: { exclude: health_check_exclude } },
+          action_dispatch: Rails.application.config.action_dispatch
+        )
+
+        assert_equal [], TrustedConnection.findings(config)
+      end
+
+      test "a config without action_dispatch has no HSTS override" do
+        refute_respond_to shipped_production_config, :action_dispatch
+        refute_includes TrustedConnection.findings(shipped_production_config), :hsts_overridden
+      end
+
+      test "default headers that raise are unreadable, not raised" do
+        action_dispatch = Class.new do
+          def default_headers = raise(ArgumentError, "synthetic default_headers failure")
+        end.new
+
+        assert_unreadable HeaderedConfig.new(
+          force_ssl: true,
+          ssl_options: { redirect: { exclude: health_check_exclude } },
+          action_dispatch: action_dispatch
+        )
       end
 
       test "findings does not report assume_ssl" do
