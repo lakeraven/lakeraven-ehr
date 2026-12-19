@@ -6,8 +6,9 @@ module Lakeraven
   module EHR
     # ONC §170.315(d)(9) trusted connection (#359). TLS terminates at the
     # load balancer; the app's part is to refuse cleartext and send HSTS.
-    # findings reads a Rails config (force_ssl, ssl_options) the way
-    # ActionDispatch::SSL does and returns a symbol per problem. Anything it
+    # findings reads a Rails config (force_ssl, ssl_options) and the options
+    # the running ActionDispatch::SSL was built with, the way
+    # ActionDispatch::SSL does, and returns a symbol per problem. Anything it
     # cannot read counts as a problem.
     #
     # Required at load, outside app/, so host environment config can name
@@ -29,29 +30,37 @@ module Lakeraven
 
       HSTS_HEADER = "strict-transport-security"
 
+      # The order options findings are reported in, whichever source found them.
+      OPTIONS_FINDINGS = %i[
+        config_unreadable ssl_options_invalid hsts_disabled secure_cookies_off redirect_disabled cleartext_path_exempt
+      ].freeze
+
       # What each delegated obligation asks of the operator.
       OBLIGATIONS = {
         cleartext_refusal_at_load_balancer:
           "assume_ssl is on, so the load balancer must redirect or refuse plain HTTP; " \
+          "the app cannot verify this (attach checklist step 5 evidence)",
+        forwarded_proto_set_by_load_balancer:
+          "Rack trusts client-sent X-Forwarded-Proto, X-Forwarded-Ssl and Forwarded: proto= headers, " \
+          "so the load balancer must strip or overwrite them; " \
           "the app cannot verify this (attach checklist step 5 evidence)"
       }.freeze
 
       module_function
 
       def findings(config, middleware: nil)
-        settings = read_settings(config)
-        return [ :config_unreadable ] unless settings
+        force_ssl = config.force_ssl
+        config_options = config.ssl_options
 
         found = []
-        found << :force_ssl_off unless settings[:force_ssl] == true
-        found.concat(middleware_findings(settings[:force_ssl], middleware))
+        found << :force_ssl_off unless force_ssl == true
+        stack_found, entry_options = middleware_findings(force_ssl, middleware)
+        found.concat(stack_found)
         found.concat(default_header_findings(config))
-        return found << :ssl_options_invalid if settings[:options_invalid]
 
-        found << :hsts_disabled unless hsts_ok?(settings[:hsts])
-        found << :secure_cookies_off unless settings[:secure_cookies]
-        found.concat(redirect_findings(settings[:redirect], settings[:exclude]))
-        found
+        options_found = [ config_options.nil? ? {} : config_options, *entry_options ].flat_map { |options| options_findings(options) }
+        found.concat(OPTIONS_FINDINGS & options_found)
+        found.uniq
       rescue *READ_ERRORS
         [ :config_unreadable ]
       end
@@ -59,10 +68,11 @@ module Lakeraven
       # Obligations the app cannot verify itself. AssumeSSL marks every
       # request https, so ActionDispatch::SSL never redirects and the load
       # balancer must refuse cleartext. Rails installs AssumeSSL for any
-      # truthy assume_ssl. Unreadable counts as on.
+      # truthy assume_ssl. Unreadable counts as on. Without AssumeSSL, Rack
+      # takes the scheme from forwarded headers a client can send.
       def delegated(config, middleware: nil)
-        assumed = config.assume_ssl || middleware&.include?(ActionDispatch::AssumeSSL)
-        assumed ? [ :cleartext_refusal_at_load_balancer ] : []
+        assumed = config.assume_ssl || middleware&.any? { |item| middleware_is?(item, ActionDispatch::AssumeSSL) }
+        assumed ? [ :cleartext_refusal_at_load_balancer ] : [ :forwarded_proto_set_by_load_balancer ]
       rescue *READ_ERRORS
         [ :cleartext_refusal_at_load_balancer ]
       end
@@ -74,32 +84,55 @@ module Lakeraven
         true
       end
 
-      # nil on any failure to read. An absent key takes ActionDispatch::SSL's
-      # keyword default; a present key is used as given.
-      def read_settings(config)
-        force_ssl = config.force_ssl
-        options = config.ssl_options
-        options = {} if options.nil?
-        return { force_ssl: force_ssl, options_invalid: true } unless options.is_a?(Hash)
+      # One options Hash, as given to ActionDispatch::SSL.new. An absent key
+      # takes ActionDispatch::SSL's keyword default; a present key is used as given.
+      def options_findings(options)
+        return [ :ssl_options_invalid ] unless options.is_a?(Hash)
 
         redirect = options.key?(:redirect) ? options[:redirect] : {}
-        {
-          force_ssl: force_ssl,
-          hsts: options[:hsts],
-          secure_cookies: options.key?(:secure_cookies) ? options[:secure_cookies] : true,
-          redirect: redirect,
-          exclude: redirect.is_a?(Hash) ? redirect[:exclude] : nil
-        }
+        exclude = redirect.is_a?(Hash) ? redirect[:exclude] : nil
+        secure_cookies = options.key?(:secure_cookies) ? options[:secure_cookies] : true
+
+        found = []
+        found << :hsts_disabled unless hsts_ok?(options[:hsts])
+        found << :secure_cookies_off unless secure_cookies
+        found.concat(redirect_findings(redirect, exclude))
       rescue *READ_ERRORS
-        nil
+        [ :config_unreadable ]
       end
 
+      # [findings, options to check]. Entries that answer klass and args
+      # (ActionDispatch::MiddlewareStack::Middleware) are read for their
+      # position and the options SSL was built with; a bare class is only
+      # checked for presence.
       def middleware_findings(force_ssl, middleware)
-        return [] if middleware.nil? || force_ssl != true
+        return [ [], [] ] if middleware.nil? || force_ssl != true
 
-        middleware.include?(ActionDispatch::SSL) ? [] : [ :ssl_middleware_missing ]
+        items = middleware.to_a
+        ssl_at = items.each_index.select { |index| middleware_is?(items[index], ActionDispatch::SSL) }
+        return [ [ :ssl_middleware_missing ], [] ] if ssl_at.empty?
+        return [ [ :ssl_middleware_ambiguous ], [] ] if ssl_at.size > 1
+
+        ssl = items[ssl_at.first]
+        return [ [], [] ] unless entry?(ssl)
+
+        ahead_ok = items.first(ssl_at.first).all? { |item| may_run_ahead_of_ssl?(item) }
+        [ ahead_ok ? [] : [ :ssl_middleware_not_first ], [ ssl.args.first ] ]
       rescue *READ_ERRORS
-        [ :ssl_middleware_missing ]
+        [ [ :ssl_middleware_missing ], [] ]
+      end
+
+      def entry?(item)
+        item.respond_to?(:klass) && item.respond_to?(:args)
+      end
+
+      def middleware_is?(item, klass)
+        entry?(item) ? item.klass == klass : item.equal?(klass)
+      end
+
+      # Neither answers a request itself.
+      def may_run_ahead_of_ssl?(item)
+        [ ActionDispatch::AssumeSSL, ActionDispatch::HostAuthorization ].any? { |klass| middleware_is?(item, klass) }
       end
 
       # A default Strict-Transport-Security header replaces the one
