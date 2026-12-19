@@ -157,9 +157,9 @@ module Lakeraven
         assert_equal %w[1 3], dfns(result).sort
         assert_equal 3, seen.length
         assert_empty reads, "search must not read race or ethnicity (read for #{reads.inspect})"
+        expected = Patient.search("").to_h { |patient| [ patient.dfn.to_s, patient.to_fhir(race_ethnicity: false) ] }
         seen.each do |resource|
-          urls = Array(resource[:extension]).map { |e| e[:url] }
-          refute urls.any? { |url| url.to_s.include?("us-core-race") || url.to_s.include?("us-core-ethnicity") }
+          assert_equal expected.fetch(resource[:id].to_s), resource
         end
       ensure
         restore&.call
@@ -193,16 +193,20 @@ module Lakeraven
         assert_equal [], search(id: "1", birthdate_match: ->(resource) { resource[:birthDate] > "1985-01-01" })
       end
 
+      # The SSN lookup returns a summary row: no birthDate, gender "unknown".
       test "every parameter narrows" do
-        result = search(
+        keeps = {
           identifier: "#{SSN_SYSTEM}|111-11-1111",
           name: "ANDERSON",
-          gender: "female",
-          birthdate_match: ->(resource) { resource[:birthDate] == "1980-05-15" }
-        )
-        assert_equal [ "1" ], dfns(result)
+          gender: "unknown",
+          birthdate_match: ->(resource) { resource[:birthDate].nil? }
+        }
+        assert_equal [ "1" ], dfns(search(**keeps))
 
-        assert_equal [], search(identifier: "111-11-1111", name: "ANDERSON", gender: "male")
+        assert_equal [], search(**keeps, identifier: "#{SSN_SYSTEM}|999-99-9999")
+        assert_equal [], search(**keeps, name: "DOE")
+        assert_equal [], search(**keeps, gender: "female")
+        assert_equal [], search(**keeps, birthdate_match: ->(_resource) { false })
       end
 
       test "returns an Array" do
