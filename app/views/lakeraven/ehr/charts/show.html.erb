@@ -293,6 +293,13 @@
       Allergies
       <span class="font-normal text-slate-600">(<%= @allergy_list_status.count_label %>)</span>
     </h2>
+    <% if @allergy_review %>
+      <p
+        id="chart-allergy-review"
+        class="text-sm text-slate-600"
+        data-review-state="<%= @allergy_review.state %>"
+      ><%= @allergy_review.text %></p>
+    <% end %>
     <% unless @allergy_list_status.loaded? %>
       <%# A failed read names its own cause; a withheld list has no failure. %>
       <%= empty_state(@section_failures["AllergyIntolerance"]&.html_message || @allergy_list_status.text) %>
