@@ -40,6 +40,24 @@ module Lakeraven
         assert_match(/^#+\s*Evidence/, doc)
       end
 
+      test "the TLS 1.1 refusal step lowers the client's security level" do
+        assert_includes doc, "SECLEVEL=0"
+      end
+
+      test "names the load balancer obligation and the secure cookies finding" do
+        text = doc
+        assert_includes text, "cleartext_refusal_at_load_balancer"
+        assert_includes text, "secure_cookies_off"
+      end
+
+      test "covers the SMART OAuth endpoints" do
+        assert_includes doc, "/lakeraven-ehr/oauth"
+      end
+
+      test "does not claim the engine enforces the host's exclude" do
+        assert_not_includes doc, "Only `/up` is exempt"
+      end
+
       test "uses placeholders rather than real IPv4 addresses" do
         literals = doc.scan(IPV4_LITERAL).uniq - [ "127.0.0.1" ]
         assert_empty literals, "expected placeholders only, found #{literals.inspect}"

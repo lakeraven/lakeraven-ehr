@@ -17,16 +17,30 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     Rake::Task[TASK].reenable if Rake::Task.task_defined?(TASK)
   end
 
-  def with_app_config(force_ssl:, ssl_options:)
+  UP_ONLY = { redirect: { exclude: ->(request) { request.path == "/up" } } }.freeze
+
+  # The test environment boots without force_ssl, so its stack has no
+  # ActionDispatch::SSL; ssl_middleware: true stands in for a production boot.
+  def with_app_config(force_ssl:, ssl_options:, assume_ssl: false, ssl_middleware: true)
     config = Rails.application.config
     original_force_ssl = config.force_ssl
     original_ssl_options = config.ssl_options
+    original_assume_ssl = config.assume_ssl
     config.force_ssl = force_ssl
     config.ssl_options = ssl_options
+    config.assume_ssl = assume_ssl
+    added_ssl = ssl_middleware && !Rails.application.middleware.include?(ActionDispatch::SSL)
+    Rails.application.middleware.use(ActionDispatch::SSL) if added_ssl
     yield
   ensure
+    Rails.application.middleware.delete(ActionDispatch::SSL) if added_ssl
     config.force_ssl = original_force_ssl
     config.ssl_options = original_ssl_options
+    config.assume_ssl = original_assume_ssl
+  end
+
+  def load_balancer_obligation_line?(out)
+    out.lines.any? { |line| line.include?("cleartext_refusal_at_load_balancer") && line.include?("load balancer") }
   end
 
   def invoke_task
@@ -42,9 +56,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
   end
 
   test "a config that refuses cleartext prints ok and returns normally" do
-    up_only = { redirect: { exclude: ->(request) { request.path == "/up" } } }
-
-    with_app_config(force_ssl: true, ssl_options: up_only) do
+    with_app_config(force_ssl: true, ssl_options: UP_ONLY) do
       out, _err = capture_io { invoke_task }
       assert_includes out, "trusted connection: ok"
     end
@@ -74,6 +86,8 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
 
     assert status.success?, "expected exit 0, got #{status.exitstatus}\nstdout: #{out}\nstderr: #{err}"
     assert_includes out, "trusted connection: ok"
+    assert load_balancer_obligation_line?(out),
+      "expected the assume_ssl load balancer obligation on stdout\nstdout: #{out}"
   end
 
   test "the dummy app's production config with RAILS_FORCE_SSL=false fails the check" do
@@ -81,5 +95,41 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
 
     refute status.success?, "expected a non-zero exit\nstdout: #{out}\nstderr: #{err}"
     assert_includes err, "force_ssl_off"
+  end
+
+  test "the task checks the host app's middleware stack" do
+    received = nil
+    restore = singleton_method_restore(Lakeraven::EHR::TrustedConnection, :findings)
+    Lakeraven::EHR::TrustedConnection.define_singleton_method(:findings) do |_config, **options|
+      received = options
+      []
+    end
+    begin
+      capture_io { invoke_task }
+    ensure
+      restore&.call
+    end
+
+    assert received&.key?(:middleware), "expected findings to be passed middleware:, got #{received.inspect}"
+    assert_same Rails.application.middleware, received[:middleware]
+  end
+
+  test "force_ssl without ActionDispatch::SSL in the running stack aborts with the finding" do
+    with_app_config(force_ssl: true, ssl_options: UP_ONLY, ssl_middleware: false) do
+      error = nil
+      _out, err = capture_io do
+        error = assert_raises(SystemExit) { invoke_task }
+      end
+      refute error.success?, "expected a non-zero exit"
+      assert_includes err, "ssl_middleware_missing"
+    end
+  end
+
+  test "with assume_ssl the ok output still states the load balancer obligation" do
+    with_app_config(force_ssl: true, ssl_options: UP_ONLY, assume_ssl: true) do
+      out, _err = capture_io { invoke_task }
+      assert_includes out, "trusted connection: ok"
+      assert load_balancer_obligation_line?(out), "expected the load balancer obligation on stdout\nstdout: #{out}"
+    end
   end
 end

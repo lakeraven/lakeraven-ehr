@@ -57,6 +57,8 @@ class BulkExportHttpsUrlsTest < ActionDispatch::IntegrationTest
       https!(false)
       _export_id, body = kickoff_and_fetch_completed_export
 
+      assert_equal "https", URI.parse(body.fetch("request")).scheme,
+        "force_ssl is on but the manifest's request is #{body['request']}"
       output = body.fetch("output")
       assert output.any?, "expected a completed export to list files"
       output.each do |entry|
