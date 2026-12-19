@@ -10,37 +10,48 @@ The endpoint families are:
 
 - the EHR UI under `/lakeraven-ehr/`, including sign-in at `/lakeraven-ehr/login`;
 - the FHIR API at the engine root, e.g. the capability statement `/lakeraven-ehr/metadata` and resources such as `/lakeraven-ehr/Patient`;
+- the SMART on FHIR OAuth endpoints `/lakeraven-ehr/oauth/authorize` and `/lakeraven-ehr/oauth/token`;
 - bulk export kickoff, status and download under `/lakeraven-ehr/exports`.
 
-Only `/up` is exempt from the http to https redirect. It is the health check and carries no PHI.
+The engine does not set the http to https redirect exclude; the host app does.
+The host app's redirect exclude must exempt only `/up`, the health check, which carries no PHI (as the dummy app's `config/environments/production.rb` does).
+The check task probes every route of the host app, including the mounted engine's, and fails if the exclude exempts anything else.
 
 ## What the app enforces
 
-- `config.force_ssl`: cleartext requests are redirected to https, cookies are marked secure, and every https response sends HSTS (`Strict-Transport-Security`).
-- `config.assume_ssl`: behind the terminating load balancer, the app treats requests as https.
-- Bulk export manifest download URLs are always https while TLS is forced, however the status request arrived.
-- `bin/rails lakeraven_ehr:trusted_connection:check` reads the running config and exits non-zero on any finding. It does not touch the database.
+- `config.force_ssl`: `ActionDispatch::SSL` marks cookies secure, sends HSTS (`Strict-Transport-Security`) on every https response, and redirects requests it sees as cleartext to https.
+- `config.assume_ssl`: in the documented load-balancer deployment this is on. The app then treats every request as https and never redirects, so the load balancer is the control that refuses cleartext.
+  The app cannot verify that, so the check task prints `cleartext_refusal_at_load_balancer` on success, and checklist step 5 is the required evidence for it.
+- Bulk export manifest URLs (the `request` URL and the download URLs) are built at kickoff; https while TLS is forced, however the request arrived.
+- `bin/rails lakeraven_ehr:trusted_connection:check` (the task as named in the host app) reads the booted config and middleware stack and exits non-zero on any finding. It does not touch the database.
+
+The task boots its own process, so it checks only the config that process sees.
+Run it with the same environment as the server: the same image and the same `-e` variables (for example `RAILS_FORCE_SSL`).
 
 The check's findings:
 
 | Finding | Meaning |
 |---|---|
 | `force_ssl_off` | `config.force_ssl` is not exactly `true` |
-| `hsts_disabled` | HSTS is off, or its `expires` is under one year |
-| `redirect_disabled` | The http to https redirect is turned off (or is not a hash) |
-| `cleartext_path_exempt` | The redirect `exclude` exempts a UI, FHIR or bulk export path, or raised when probed |
+| `ssl_middleware_missing` | `force_ssl` is on but `ActionDispatch::SSL` is not in the running middleware stack |
+| `hsts_disabled` | HSTS is off, or its `expires` is under 365 days |
+| `secure_cookies_off` | `ssl_options` sets `secure_cookies` to false, so cookies are not marked secure |
+| `redirect_disabled` | The http to https redirect is turned off (`nil`, `false`, or not a hash) |
+| `cleartext_path_exempt` | The redirect `exclude` exempts any probed route other than `/up`, is not callable, or raised when probed |
 | `ssl_options_invalid` | `config.ssl_options` is neither empty nor a hash |
+| `config_unreadable` | The config could not be read (a missing or raising accessor); the check fails closed |
+| `cleartext_refusal_at_load_balancer` | Not a failure: an obligation printed on success while `assume_ssl` is on. The load balancer must redirect or refuse plain HTTP; attach checklist step 5 as evidence |
 
-On success it prints `trusted connection: ok`.
+On success it prints `trusted connection: ok`, then one line per obligation.
 
 An instance run with `RAILS_FORCE_SSL=false` serves plain HTTP.
 It cannot be attested for (d)(9), and the check fails on it by design.
 
 ## Deployment checklist
 
-Run each step in the deployed environment. `ehr.example.org` stands for the instance's hostname.
+Run each step against the deployed environment. `ehr.example.org` stands for the instance's hostname.
 
-1. Run the check:
+1. Run the check in the server's image with the server's environment variables:
 
    ```sh
    bin/rails lakeraven_ehr:trusted_connection:check
@@ -54,13 +65,17 @@ Run each step in the deployed environment. `ehr.example.org` stands for the inst
    openssl verify -untrusted chain.pem leaf.pem
    ```
 
-3. Verify TLS 1.1 is refused and TLS 1.2 and 1.3 are accepted:
+3. Verify TLS 1.1 is refused and TLS 1.2 and 1.3 are accepted.
+   OpenSSL 3 clients refuse TLS 1.1 themselves at the default security level, so lower the client's level for the TLS 1.1 attempt.
+   A handshake failure from the server is then the evidence.
 
    ```sh
-   openssl s_client -connect ehr.example.org:443 -servername ehr.example.org -tls1_1 </dev/null
+   openssl s_client -connect ehr.example.org:443 -servername ehr.example.org -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' </dev/null
    openssl s_client -connect ehr.example.org:443 -servername ehr.example.org -tls1_2 </dev/null
    openssl s_client -connect ehr.example.org:443 -servername ehr.example.org -tls1_3 </dev/null
    ```
+
+   A scanner is an alternative, for example `nmap --script ssl-enum-ciphers -p 443 ehr.example.org`.
 
 4. Verify the HSTS header on an https response:
 
@@ -68,12 +83,15 @@ Run each step in the deployed environment. `ehr.example.org` stands for the inst
    curl -sI https://ehr.example.org/lakeraven-ehr/login
    ```
 
-5. Verify cleartext http to each endpoint family redirects (301 or 308) to https and serves no body:
+5. Verify cleartext http to each endpoint family is redirected (301 or 308) to https or refused, and serves no body.
+   With `assume_ssl` on, the load balancer does this, not the app; this transcript is the evidence for `cleartext_refusal_at_load_balancer`.
 
    ```sh
    curl -si http://ehr.example.org/lakeraven-ehr/login
    curl -si http://ehr.example.org/lakeraven-ehr/metadata
    curl -si http://ehr.example.org/lakeraven-ehr/Patient/1
+   curl -si http://ehr.example.org/lakeraven-ehr/oauth/authorize
+   curl -si -X POST http://ehr.example.org/lakeraven-ehr/oauth/token
    curl -si http://ehr.example.org/lakeraven-ehr/exports
    curl -si http://ehr.example.org/lakeraven-ehr/exports/<id>/files/<name>
    ```
@@ -84,8 +102,8 @@ Run each step in the deployed environment. `ehr.example.org` stands for the inst
 
 Capture for the ACB/ATL attestation:
 
-- the check task's output;
-- the openssl and curl transcripts from the checklist;
+- the check task's output, including the `cleartext_refusal_at_load_balancer` line;
+- the openssl (or scanner) and curl transcripts from the checklist;
 - the load balancer TLS policy name, or an export of its config;
 - the date and the environment name.
 
@@ -101,7 +119,7 @@ TLS 1.1 refused:    <transcript>
 TLS 1.2 accepted:   <transcript>
 TLS 1.3 accepted:   <transcript>
 HSTS header:        <curl -sI transcript>
-http redirects:     <curl transcripts, one per endpoint family>
+http refused:       <curl transcripts, one per endpoint family>
 LB TLS policy:      <policy name or config export>
 Captured by:        <name>
 ```
