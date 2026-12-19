@@ -77,6 +77,22 @@ module Lakeraven
         assert_match %r{-X POST\s+\S*/lakeraven-ehr/exports\b}, doc
       end
 
+      test "names the forwarded proto obligation and the header the load balancer must set" do
+        text = doc
+        assert_includes text, "forwarded_proto_set_by_load_balancer"
+        assert_includes text, "X-Forwarded-Proto"
+      end
+
+      test "names the SSL middleware order and ambiguity findings" do
+        text = doc
+        assert_includes text, "ssl_middleware_not_first"
+        assert_includes text, "ssl_middleware_ambiguous"
+      end
+
+      test "does not claim the redirect is a 301 or 308" do
+        assert_not_includes doc, "301 or 308"
+      end
+
       test "uses placeholders rather than real IPv4 addresses" do
         literals = doc.scan(IPV4_LITERAL).uniq - [ "127.0.0.1" ]
         assert_empty literals, "expected placeholders only, found #{literals.inspect}"

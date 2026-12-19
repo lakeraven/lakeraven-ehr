@@ -40,6 +40,30 @@ module Lakeraven
         config_with(redirect: { exclude: predicate })
       end
 
+      # A middleware stack entry as ActionDispatch::MiddlewareStack builds it.
+      def entry(klass, *args)
+        ActionDispatch::MiddlewareStack::Middleware.new(klass, args, nil)
+      end
+
+      # The options railties passes to `use ActionDispatch::SSL` in the dummy
+      # production boot: **config.ssl_options plus the redirect status.
+      def shipped_ssl_entry_options
+        { redirect: { exclude: health_check_exclude }, ssl_default_redirect_status: 308 }
+      end
+
+      def ssl_entry(options = shipped_ssl_entry_options)
+        entry(ActionDispatch::SSL, options)
+      end
+
+      # The dummy production stack starts [AssumeSSL, SSL(...), Rack::Sendfile, ...].
+      def production_stack(ssl = ssl_entry)
+        [ entry(ActionDispatch::AssumeSSL), ssl, entry(Rack::Sendfile), entry(ActionDispatch::Executor) ]
+      end
+
+      def stack_findings(stack, config: shipped_production_config)
+        TrustedConnection.findings(config, middleware: stack)
+      end
+
       test "the shipped production shape refuses cleartext" do
         assert_equal [], TrustedConnection.findings(shipped_production_config)
       end
@@ -107,13 +131,13 @@ module Lakeraven
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
 
-      test "the exclude is called with a request object that answers like a real cleartext request" do
+      test "a foreign exclude that matches only a real cleartext request is reported whatever it does" do
         config = exempting { |request| !request.ssl? && request.host == "ehr.example.org" && request.path == "/lakeraven-ehr/metadata" }
 
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
 
-      test "an exclude that raises is reported, not raised" do
+      test "a foreign exclude that would raise if called is reported without raising" do
         config = exempting { |_request| raise ArgumentError, "synthetic exclude failure" }
 
         findings = nil
@@ -245,17 +269,17 @@ module Lakeraven
         assert_unreadable StandInConfig.new(force_ssl: true, ssl_options: options)
       end
 
-      test "an exclude that raises a non-StandardError is reported, not raised" do
+      test "a foreign exclude that would raise a non-StandardError if called is reported without raising" do
         assert_exempt_without_raising(exempting { |_request| raise NotImplementedError, "synthetic exclude failure" })
       end
 
-      test "an exclude that recurses without end is reported, not raised" do
+      test "a foreign exclude that would recurse without end if called is reported without raising" do
         recurse = ->(request) { recurse.call(request) }
 
         assert_exempt_without_raising config_with(redirect: { exclude: recurse })
       end
 
-      # probe coverage: every host route, its verb, and request variations
+      # a foreign exclude is reported whatever route, verb or request it would exempt
 
       test "an exclude that exempts POST requests is reported" do
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(exempting(&:post?))
@@ -327,7 +351,7 @@ module Lakeraven
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config_with(redirect: { exclude: ->(r) { r.path == "/up" } }))
       end
 
-      test "a host-written /up block is reported even though no probe can tell it from HEALTH_CHECK_EXCLUDE" do
+      test "a host-written /up block is reported though it behaves exactly like HEALTH_CHECK_EXCLUDE" do
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(exempting { |request| request.path == "/up" })
       end
 
@@ -342,9 +366,18 @@ module Lakeraven
           TrustedConnection.delegated(shipped_production_config(assume_ssl: true))
       end
 
-      test "assume_ssl false or nil delegates nothing" do
-        assert_equal [], TrustedConnection.delegated(shipped_production_config(assume_ssl: false))
-        assert_equal [], TrustedConnection.delegated(shipped_production_config(assume_ssl: nil))
+      test "assume_ssl false or nil delegates setting the forwarded proto to the load balancer" do
+        [ false, nil ].each do |value|
+          assert_equal [ :forwarded_proto_set_by_load_balancer ],
+            TrustedConnection.delegated(shipped_production_config(assume_ssl: value)), "for assume_ssl #{value.inspect}"
+        end
+      end
+
+      test "the forwarded proto obligation names the load balancer and X-Forwarded-Proto" do
+        text = TrustedConnection::OBLIGATIONS.fetch(:forwarded_proto_set_by_load_balancer)
+
+        assert_includes text, "load balancer"
+        assert_includes text, "X-Forwarded-Proto"
       end
 
       test "a truthy assume_ssl that is not true still delegates, as Rails installs AssumeSSL on any truthy value" do
@@ -363,8 +396,21 @@ module Lakeraven
         end
       end
 
-      test "a middleware stack without ActionDispatch::AssumeSSL and assume_ssl off delegates nothing" do
-        assert_equal [], TrustedConnection.delegated(shipped_production_config, middleware: [ Rack::Head, ActionDispatch::SSL ])
+      test "an ActionDispatch::AssumeSSL stack entry delegates cleartext refusal even with assume_ssl off" do
+        assert_equal [ :cleartext_refusal_at_load_balancer ],
+          TrustedConnection.delegated(shipped_production_config, middleware: production_stack)
+      end
+
+      test "a middleware stack without ActionDispatch::AssumeSSL and assume_ssl off delegates the forwarded proto" do
+        assert_equal [ :forwarded_proto_set_by_load_balancer ],
+          TrustedConnection.delegated(shipped_production_config, middleware: [ Rack::Head, ActionDispatch::SSL ])
+      end
+
+      test "a stack of entries without ActionDispatch::AssumeSSL and assume_ssl off delegates the forwarded proto" do
+        stack = [ ssl_entry, entry(Rack::Sendfile) ]
+
+        assert_equal [ :forwarded_proto_set_by_load_balancer ],
+          TrustedConnection.delegated(shipped_production_config, middleware: stack)
       end
 
       test "an assume_ssl accessor that raises delegates, not raised" do
@@ -444,6 +490,121 @@ module Lakeraven
         findings = TrustedConnection.findings(shipped_production_config, middleware: Rails.application.middleware)
 
         assert_equal [ :ssl_middleware_missing ], findings
+      end
+
+      # middleware stack entries: the options the running ActionDispatch::SSL was built with
+
+      test "the host app's real stack is made of entries with klass and args and has no SSL entry" do
+        stack = Rails.application.middleware
+
+        assert stack.all? { |middleware| middleware.respond_to?(:klass) && middleware.respond_to?(:args) },
+          "expected every entry of the real stack to answer klass and args"
+        assert_equal [ :ssl_middleware_missing ], stack_findings(stack)
+      end
+
+      test "the shipped production stack, SSL built with HEALTH_CHECK_EXCLUDE, is fine" do
+        assert_equal [], stack_findings(production_stack)
+      end
+
+      test "a shipped SSL entry ahead of the host app's real stack is fine" do
+        assert_equal [], stack_findings([ ssl_entry ] + Rails.application.middleware.to_a)
+      end
+
+      test "a stack of entries with no SSL entry is reported missing" do
+        stack = [ entry(ActionDispatch::AssumeSSL), entry(Rack::Sendfile), entry(ActionDispatch::Executor) ]
+
+        assert_equal [ :ssl_middleware_missing ], stack_findings(stack)
+      end
+
+      test "more than one SSL entry is reported ambiguous" do
+        stack = [ entry(ActionDispatch::AssumeSSL), ssl_entry, ssl_entry, entry(Rack::Sendfile) ]
+
+        assert_includes stack_findings(stack), :ssl_middleware_ambiguous
+        refute_includes stack_findings(stack), :ssl_middleware_missing
+      end
+
+      test "an SSL entry built with redirect false is reported though ssl_options is the shipped shape" do
+        assert_equal [ :redirect_disabled ], stack_findings(production_stack(ssl_entry(redirect: false)))
+      end
+
+      test "an SSL entry built with hsts false is reported though ssl_options is the shipped shape" do
+        options = shipped_ssl_entry_options.merge(hsts: false)
+
+        assert_equal [ :hsts_disabled ], stack_findings(production_stack(ssl_entry(options)))
+      end
+
+      test "an SSL entry built with secure_cookies false is reported though ssl_options is the shipped shape" do
+        options = shipped_ssl_entry_options.merge(secure_cookies: false)
+
+        assert_equal [ :secure_cookies_off ], stack_findings(production_stack(ssl_entry(options)))
+      end
+
+      test "an SSL entry built with a host-written exclude is reported though ssl_options is the shipped shape" do
+        options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
+
+        assert_equal [ :cleartext_path_exempt ], stack_findings(production_stack(ssl_entry(options)))
+      end
+
+      test "an SSL entry built with no options keeps the defaults and is fine" do
+        assert_equal [], stack_findings(production_stack(ssl_entry({})))
+      end
+
+      test "an SSL entry whose options are not a hash is reported invalid" do
+        [ entry(ActionDispatch::SSL), entry(ActionDispatch::SSL, "synthetic"), entry(ActionDispatch::SSL, [ :hsts ]) ].each do |ssl|
+          findings = nil
+          assert_nothing_raised { findings = stack_findings(production_stack(ssl)) }
+          assert_includes findings, :ssl_options_invalid, "for args #{ssl.args.inspect}"
+        end
+      end
+
+      test "a config finding is still reported when the SSL entry is the shipped shape" do
+        assert_equal [ :redirect_disabled ], stack_findings(production_stack, config: config_with(redirect: false))
+      end
+
+      test "config and SSL entry findings are reported as their union" do
+        findings = stack_findings(production_stack(ssl_entry(redirect: false)), config: config_with(hsts: false))
+
+        assert_equal %i[hsts_disabled redirect_disabled], findings.sort
+      end
+
+      test "a finding in both config and the SSL entry is reported once" do
+        findings = stack_findings(production_stack(ssl_entry(redirect: false)), config: config_with(redirect: false))
+
+        assert_equal [ :redirect_disabled ], findings
+      end
+
+      test "an SSL entry after AssumeSSL and HostAuthorization is fine" do
+        stack = [ entry(ActionDispatch::HostAuthorization), entry(ActionDispatch::AssumeSSL), ssl_entry, entry(Rack::Sendfile) ]
+
+        assert_equal [], stack_findings(stack)
+      end
+
+      test "an SSL entry first in the stack is fine" do
+        assert_equal [], stack_findings([ ssl_entry, entry(Rack::Sendfile) ])
+      end
+
+      test "a middleware ahead of the SSL entry is reported" do
+        [ Rack::Sendfile, ActionDispatch::Static, Rack::Head ].each do |ahead|
+          stack = [ entry(ActionDispatch::AssumeSSL), entry(ahead), ssl_entry, entry(ActionDispatch::Executor) ]
+
+          assert_equal [ :ssl_middleware_not_first ], stack_findings(stack), "for #{ahead} ahead of SSL"
+        end
+      end
+
+      test "a host responder inserted ahead of the SSL entry is reported" do
+        responder = Class.new do
+          def initialize(app) = @app = app
+          def call(_env) = [ 200, {}, [ "synthetic cleartext" ] ]
+        end
+
+        assert_equal [ :ssl_middleware_not_first ], stack_findings([ entry(responder), ssl_entry ])
+      end
+
+      test "any entry that answers klass and args is read, not only MiddlewareStack entries" do
+        stand_in = Struct.new(:klass, :args)
+        stack = [ stand_in.new(ActionDispatch::AssumeSSL, []), stand_in.new(ActionDispatch::SSL, [ { redirect: false } ]) ]
+
+        assert_equal [ :redirect_disabled ], stack_findings(stack)
       end
     end
   end

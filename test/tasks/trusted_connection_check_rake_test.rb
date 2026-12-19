@@ -151,4 +151,18 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
       assert load_balancer_obligation_line?(out), "expected the load balancer obligation on stdout\nstdout: #{out}"
     end
   end
+
+  test "without assume_ssl the ok output states the forwarded proto obligation" do
+    with_app_config(force_ssl: true, ssl_options: UP_ONLY, assume_ssl: false) do
+      out, _err = capture_io { invoke_task }
+      ok_at = out.index("trusted connection: ok")
+      line = out.lines.find { |l| l.include?("forwarded_proto_set_by_load_balancer") }
+
+      assert ok_at, "expected ok on stdout\nstdout: #{out}"
+      assert line, "expected the forwarded proto obligation on stdout\nstdout: #{out}"
+      assert_operator out.index(line), :>, ok_at, "expected the obligation after ok\nstdout: #{out}"
+      assert_includes line, "load balancer"
+      assert_includes line, "X-Forwarded-Proto"
+    end
+  end
 end
