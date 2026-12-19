@@ -116,9 +116,11 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
       received = options
       []
     end
+    restore_delegated = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :delegated, [ :forwarded_proto_set_by_load_balancer ])
     begin
       capture_io { invoke_task }
     ensure
+      restore_delegated&.call
       restore&.call
     end
 
@@ -132,7 +134,7 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     restore_delegated = singleton_method_restore(Lakeraven::EHR::TrustedConnection, :delegated)
     Lakeraven::EHR::TrustedConnection.define_singleton_method(:delegated) do |_config, **options|
       received = options
-      []
+      [ :forwarded_proto_set_by_load_balancer ]
     end
     begin
       capture_io { invoke_task }
@@ -227,6 +229,26 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     end
 
     assert_could_not_determine(out, err, error)
+  end
+
+  test "when delegated returns no obligation, nil, or a non-Array the task fails closed" do
+    [ [], nil, :forwarded_proto_set_by_load_balancer ].each do |value|
+      Rake::Task[TASK].reenable
+      restore_findings = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :findings, [])
+      restore_delegated = install_singleton_stub(Lakeraven::EHR::TrustedConnection, :delegated, value)
+      error = nil
+      begin
+        out, err = capture_io do
+          error = assert_raises(SystemExit, "delegated returned #{value.inspect}") { invoke_task }
+        end
+      ensure
+        restore_delegated&.call
+        restore_findings&.call
+      end
+
+      assert_could_not_determine(out, err, error)
+      refute_includes out, "trusted connection: ok", "delegated returned #{value.inspect}"
+    end
   end
 
   test "a running stack with two AssumeSSL could not be determined and exits non-zero" do
