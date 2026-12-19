@@ -23,8 +23,10 @@ module Lakeraven
       test "covers the UI, FHIR API and bulk export endpoint families" do
         text = doc
         assert_includes text, "/lakeraven-ehr/"
-        assert_includes text, "/lakeraven-ehr/fhir"
+        assert_includes text, "/lakeraven-ehr/metadata"
+        assert_includes text, "/lakeraven-ehr/Patient"
         assert_includes text, "/lakeraven-ehr/exports"
+        assert_not_includes text, "/lakeraven-ehr/fhir"
       end
 
       test "has a deployment checklist that covers HSTS and the check task" do

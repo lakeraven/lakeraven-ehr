@@ -71,13 +71,13 @@ module Lakeraven
       end
 
       test "an exclude that exempts a FHIR read is reported" do
-        config = exempting { |request| request.path.start_with?("/lakeraven-ehr/fhir/Patient") }
+        config = exempting { |request| request.path.start_with?("/lakeraven-ehr/Patient") }
 
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
 
       test "an exclude that exempts the FHIR capability statement is reported" do
-        config = exempting { |request| request.path == "/lakeraven-ehr/fhir/metadata" }
+        config = exempting { |request| request.path == "/lakeraven-ehr/metadata" }
 
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
@@ -89,7 +89,7 @@ module Lakeraven
       end
 
       test "the exclude is called with a request object that answers like a real cleartext request" do
-        config = exempting { |request| !request.ssl? && request.host == "ehr.example.org" && request.path.include?("/fhir/") }
+        config = exempting { |request| !request.ssl? && request.host == "ehr.example.org" && request.path == "/lakeraven-ehr/metadata" }
 
         assert_equal [ :cleartext_path_exempt ], TrustedConnection.findings(config)
       end
