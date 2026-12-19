@@ -58,6 +58,11 @@
           patient_screenings_path(@patient.dfn),
           class: "button-secondary no-underline" %>
   <% end %>
+  <% if lab_results_allowed? %>
+    <%= link_to "Lab results",
+          patient_lab_results_path(request.path_parameters[:dfn]),
+          class: "button-secondary no-underline" %>
+  <% end %>
   <%= link_to "Consents",
         patient_consents_path(@patient.dfn),
         class: "button-secondary no-underline" %>
