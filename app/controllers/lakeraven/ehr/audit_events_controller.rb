@@ -24,25 +24,23 @@ module Lakeraven
       # governs which ROWS come back, not merely which patient is named.
       compartment_bound :index, param: :patient
 
-      # The column each declared _sort parameter (FHIR::SearchCapabilities)
-      # orders by.
-      SORT_COLUMNS = { "_id" => :id, "date" => :created_at }.freeze
-
-      # Paged and sorted in the query, not in memory: the audit log only grows.
+      # Filtering, ordering and paging live in AuditEventQuery; it only
+      # narrows scoped_events.
       #
-      # Oldest first by default, so paging is stable. Every read of this
-      # endpoint writes an audit row of its own, so newest-first shifted every
-      # later page by one per request and a client walking the pages saw a row
-      # twice. In write order a new row lands after the last page and the pages
-      # already walked do not move. `_sort=-date` asks for newest-first and
-      # takes that shift. id breaks ties between rows written in the same
-      # instant.
+      # `?patient=` narrows to the rows recorded against that patient: the
+      # same provably-attributable rows a token bound to it sees (scoped_events).
+      # It used to bind the compartment and filter nothing, so an unbound
+      # token asking for one patient's trail got every patient's. A blank
+      # `?patient=` does not narrow.
       def index
-        events = filter_by_patient(scoped_events)
-        page = events.order(audit_sort_order)
-                     .offset(fhir_paging[:offset]).limit(fhir_paging[:count])
-        entries = page.map { |event| { resource: event.to_fhir, search: { mode: "match" } } }
-        render_fhir_egress(paged_search_bundle(entries, total: events.count))
+        query = AuditEventQuery.new(
+          scoped_events,
+          patient_dfn: (patient_compartment_dfn if params[:patient].present?),
+          sort: fhir_sort_keys.map { |name, _sort, descending| [ name, descending ] },
+          offset: fhir_paging[:offset], count: fhir_paging[:count]
+        )
+        entries = query.page.map { |event| { resource: event.to_fhir, search: { mode: "match" } } }
+        render_fhir_egress(paged_search_bundle(entries, total: query.total))
       end
 
       def show
@@ -55,23 +53,6 @@ module Lakeraven
       end
 
       private
-
-      # `?patient=` narrows to the rows recorded against that patient: the
-      # same provably-attributable rows a token bound to it sees (scoped_events).
-      # It used to bind the compartment and filter nothing, so an unbound
-      # token asking for one patient's trail got every patient's.
-      def filter_by_patient(events)
-        return events if params[:patient].blank?
-
-        events.where(entity_type: PATIENT_ENTITY_TYPE, entity_identifier: patient_compartment_dfn)
-      end
-
-      def audit_sort_order
-        order = fhir_sort_keys.to_h { |name, _sort, descending| [ SORT_COLUMNS.fetch(name), descending ? :desc : :asc ] }
-        order[:created_at] ||= :asc
-        order[:id] ||= :asc
-        order
-      end
 
       # FHIR type these rows are attributed to for a patient. Audit writes set
       # entity_type from the accessed resource's FHIR type, so a row directly
