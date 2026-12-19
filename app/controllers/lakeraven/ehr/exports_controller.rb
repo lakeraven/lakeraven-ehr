@@ -165,11 +165,16 @@ module Lakeraven
         {
           "type" => file[:resource_type] || file[:type],
           "file_type" => file[:type],
-          "url" => export_file_url(export_id: export.id, file_name: name),
+          "url" => export_file_url(export_id: export.id, file_name: name, **download_url_options),
           "count" => file[:count] || 0,
           "file_name" => name,
           "content" => file[:content]
         }
+      end
+
+      # While the host forces TLS a download URL is https, however the request arrived.
+      def download_url_options
+        Rails.application.config.force_ssl == true ? { protocol: "https" } : {}
       end
     end
   end
