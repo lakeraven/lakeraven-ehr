@@ -139,6 +139,8 @@ module Lakeraven
 
       def initialize(attributes = {})
         super
+        @race_ethnicity_on_file = RACE_ETHNICITY_UNREAD
+        @languages_on_file = LANGUAGES_UNREAD
         sync_composite_fields
       end
 
@@ -312,8 +314,41 @@ module Lakeraven
 
       # -- FHIR serialization -----------------------------------------------
 
-      def to_fhir
-        FHIR::PatientSerializer.call(self)
+      # Not attributes. Each sentinel means "not read yet"; a stored nil is a
+      # finished read (no DFN, a failure, or a malformed reply) and stays
+      # cached so the next serialization does not ask again. Leaving them off
+      # the attribute list keeps them out of attributes, as_json, equality, and
+      # from_fhir.
+      RACE_ETHNICITY_UNREAD = Object.new
+      LANGUAGES_UNREAD = Object.new
+
+      def race_ethnicity_on_file
+        if @race_ethnicity_on_file.equal?(RACE_ETHNICITY_UNREAD)
+          @race_ethnicity_on_file = FHIR::PatientRaceEthnicity.read(self)
+        end
+
+        @race_ethnicity_on_file
+      end
+
+      def languages_on_file
+        if @languages_on_file.equal?(LANGUAGES_UNREAD)
+          @languages_on_file = FHIR::PatientCommunication.read(self)
+        end
+
+        @languages_on_file
+      end
+
+      # Object#as_json walks instance variables. The read caches are not part
+      # of the patient record, so they stay out of the JSON.
+      def as_json(options = nil)
+        super.except("race_ethnicity_on_file", "languages_on_file")
+      end
+
+      # race_ethnicity: false builds the resource without reading race,
+      # ethnicity, or languages. Search uses that for gender, birthDate, and
+      # sort keys.
+      def to_fhir(race_ethnicity: true)
+        FHIR::PatientSerializer.call(self, race_ethnicity: race_ethnicity)
       end
 
       # -- FHIR deserialization -----------------------------------------------

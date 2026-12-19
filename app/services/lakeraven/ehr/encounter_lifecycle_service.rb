@@ -3,10 +3,6 @@
 module Lakeraven
   module EHR
     class EncounterLifecycleService
-      Result = Struct.new(:success, :context, :error, keyword_init: true) do
-        def success? = success
-      end
-
       # Gateways are constructor-injected so tests can pass fakes without
       # mutating shared global state. Defaults are the production gateways.
       def initialize(dfn, visit_ien, requester: nil,
@@ -29,7 +25,8 @@ module Lakeraven
 
       # Open an encounter and hydrate the chart context the clinician needs
       # to begin documenting: visit detail, patient brief header, vitals,
-      # problem list, allergies, and active reminders. Returns Result.
+      # problem list, allergies, and active reminders. Returns a
+      # Lakeraven::EHR::Result; the hydrated chart is the payload.
       #
       # error reasons:
       #   :invalid_input       — dfn or visit_ien missing
@@ -46,21 +43,21 @@ module Lakeraven
       #                                   for the encounter's location (RPMS
       #                                   keys reminders by location, not visit;
       #                                   see RemindersGateway). Default [].
-      #                                   The returned context includes a
+      #                                   The returned payload includes a
       #                                   `reminders_status:` field of
       #                                   :ok | :rpc_unavailable so callers
       #                                   can detect the degraded state
       #                                   rather than treating empty as "no
       #                                   reminders for this patient."
       def open
-        return Result.new(success: false, error: :invalid_input) if @dfn.nil? || @visit_ien.nil?
-        return Result.new(success: false, error: :permission_denied) unless permitted?
+        return Result.failure(:invalid_input) if @dfn.nil? || @visit_ien.nil?
+        return Result.failure(:permission_denied) unless permitted?
 
         encounter = @encounter_gateway.open(@dfn, @visit_ien)
-        return Result.new(success: false, error: :not_found) if encounter.nil?
+        return Result.failure(:not_found) if encounter.nil?
 
         reminders_status = reminders_available? ? :ok : :rpc_unavailable
-        context = {
+        payload = {
           encounter:         encounter,
           brief_header:      @patient_gateway.brief_header(@dfn),
           vitals:            @observation_gateway.for_patient(@dfn) || [],
@@ -70,7 +67,7 @@ module Lakeraven
           reminders_status:  reminders_status
         }
 
-        Result.new(success: true, context: context)
+        Result.success(payload)
       end
 
       private

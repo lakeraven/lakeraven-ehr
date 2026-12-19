@@ -13,7 +13,7 @@
 <% if @registered_hrn.present? %>
   <%= alert_box :notice,
         "Registered.",
-        "Health record number #{@patient[:mrn].presence || @registered_hrn}.",
+        "Health record number #{@registered_hrn}.",
         id: "registered" %>
 <% end %>
 
