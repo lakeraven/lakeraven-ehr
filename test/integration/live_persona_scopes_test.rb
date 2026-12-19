@@ -11,7 +11,7 @@ require_relative "../support/demo_persona_keys"
 #   LIVE_RPMS_ACCESS=PMD123 LIVE_RPMS_VERIFY='PMD123!!' \
 #   bin/rails test test/integration/live_persona_scopes_test.rb
 #
-# The pairs are the build's published demo pairs (rpms-ops SEEDPERS).
+# The pairs are the build's published demo pairs (openrpms SEEDPERS).
 class LivePersonaScopesTest < ActiveSupport::TestCase
   PAIRS = {
     "PROFILE,MD" => %w[PMD123 PMD123!!],
@@ -26,6 +26,15 @@ class LivePersonaScopesTest < ActiveSupport::TestCase
   # One process holds one broker identity (rpms-rpc#234): sign the run's
   # persona back on for whatever runs next.
   teardown { LiveRpmsSession.sign_on! if defined?(LIVE_RPMS) && LIVE_RPMS }
+
+  # PROFILE,BILL is a terminal user: its codes are good, and RPMS refuses it
+  # the context the application signs on under (rpms-rpc#501).
+  test "PROFILE,BILL is told RPMS does not let it into the application" do
+    result = Lakeraven::EHR::AuthenticationService.new.authenticate(access_code: "PBIL123", verify_code: "PBIL123!!")
+
+    refute result.success?
+    assert_equal Lakeraven::EHR::AuthenticationService::CONTEXT_REFUSED, result.error
+  end
 
   PAIRS.each do |persona, (access, verify)|
     test "#{persona} signs on and gets exactly the scopes its held keys and options grant" do

@@ -3,16 +3,19 @@
 # The demo site of the pinned RPMS build, as the build answers for it.
 #
 # Every fact here was read from a fresh container of the pinned image through
-# the rpms-rpc API the engine uses. On a mock run it is seeded into the mock,
-# so the mock says what RPMS says. On a live run (LIVE_RPMS=1) it is checked
-# against RPMS before the first scenario, and the run aborts on any
-# difference: the fake cannot drift from the backend it stands in for.
+# the rpms-rpc API the engine uses. On a stand-in run each fact answers the
+# rpms-rpc method it was read through (RpmsStandIn), so the engine's gateways
+# read what RPMS says. On a live run (LIVE_RPMS=1) it is checked against RPMS
+# before the first scenario, and the run aborts on any difference: the
+# stand-in cannot drift from the backend it stands in for. A ready
+# stack run (LIVE_STACK, #962) skips the check: it signs on as the demo personas,
+# needs the pinned build, and would print the stack's patient rows on a diff.
 #
 # Values are verbatim, including RPMS's own quirks (trailing spaces in problem
 # narratives, mixed-case ORWU NEWPERS names). Change a value only after
 # reading it from the pinned build.
 module RpmsDemoSite
-  BUILD = "rpms-ydb e9b78c8 (bcer-9.0, rpms-ops demo site seed)"
+  BUILD = "openrpms 60d39b6 (bcer-9.0-20261124-60d39b6-ydb-demo, openrpms demo site seed)"
 
   # ORWPT SELECT / ORWPT ID INFO / ORWPT FULLSSN, by DFN.
   PATIENTS = {
@@ -55,9 +58,12 @@ module RpmsDemoSite
   # ORWU NEWPERS: a page of the NEW PERSON name index, in index order.
   PROVIDERS = [
     { ien: "4", name: "Manager,System" },
+    { ien: "211", name: "Profile,Bh" },
+    { ien: "209", name: "Profile,Bill" },
     { ien: "204", name: "Profile,Ma" },
     { ien: "206", name: "Profile,Md" },
     { ien: "207", name: "Profile,Reg" },
+    { ien: "210", name: "Profile,Regsup" },
     { ien: "205", name: "Profile,Rn" },
     { ien: "208", name: "Profile,Sched" },
     { ien: "200", name: "Provider,Test" }
@@ -65,6 +71,11 @@ module RpmsDemoSite
 
   # BGOVIMM2 GETELIG (active rows of BI TABLE ELIGIBILITY CODES) and
   # BGOVIMM GETVFC, by DFN (IHS-site flag ^ age ^ default label).
+  # GETVFC names "Am Indian/AK Native" only for beneficiary type 1; any other
+  # type answers its IEN, which names no code. DEMO,PATIENT ONE is OTHER, which
+  # sits at IEN 8 since BENEFICIARY records moved to IEN = code
+  # (https://github.com/lakeraven/openrpms/commit/eacf4116), so DFN 4 has no
+  # default eligibility. ALPHA,CASEY (990001) is INDIAN/ALASKA NATIVE.
   VFC_CODES = [
     { ien: "1", code: "999", label: "Unknown" },
     { ien: "2", code: "V01", label: "Not Eligible" },
@@ -76,10 +87,11 @@ module RpmsDemoSite
     { ien: "8", code: "V07", label: "Local-specific Elig" }
   ].freeze
   VFC_DEFAULTS = {
-    4 => { ihs_site: "Y", age: "25", default_label: "Am Indian/AK Native" }
+    4 => { ihs_site: "Y", age: "25", default_label: "8" },
+    990001 => { ihs_site: "Y", age: "74", default_label: "Am Indian/AK Native" }
   }.freeze
 
-  # The demo site's sign-on personas (rpms-ops SEEDPERS; the pairs are
+  # The demo site's sign-on personas (openrpms SEEDPERS; the pairs are
   # published with the seed). user_type is what the engine resolves from
   # ORWU USERINFO's USRCLS: provider 3, nurse 2, clerk 1, else user.
   PERSONAS = {
@@ -92,24 +104,30 @@ module RpmsDemoSite
 
   module_function
 
-  def seed!(mock)
-    PATIENTS.each do |dfn, p|
-      mock.seed(:patient_select, dfn.to_s, p)
-      mock.seed(:patient_id_info, dfn.to_s, p.slice(:ssn, :dob, :sex, :name))
-      mock.seed(:patient_ssn, p[:ssn], p.slice(:name, :dob, :ssn).merge(dfn: dfn))
+  # Each fact as the answer of the rpms-rpc method #differences reads it
+  # through. A patient here answers beside the baseline's; a list (the patient
+  # name index, the providers, the VFC codes) replaces the baseline's.
+  def stand_in!(rpms)
+    PATIENTS.each { |dfn, p| rpms.answer(RpmsRpc::Patient, :find, dfn, with: p.merge(dfn: dfn)) }
+    by_ssn = PATIENTS.to_h { |dfn, p| [ p[:ssn], p.slice(:name, :dob, :ssn).merge(dfn: dfn) ] }
+    rpms.answer(RpmsRpc::Patient, :find_by_ssn) { |ssn| by_ssn[ssn.to_s.delete("^0-9")]&.dup }
+    # A page of the name index whatever the start text (rpms-rpc #352); the
+    # gateway does the prefix filtering.
+    page = PATIENTS.sort_by { |_, p| p[:name] }.map { |dfn, p| { dfn: dfn, name: p[:name] } }
+    rpms.answer(RpmsRpc::Patient, :search) { |*| page.map(&:dup) }
+    VITALS.each { |dfn, rows| rpms.answer(RpmsRpc::Vital, :for_patient, dfn, with: rows.map(&:dup)) }
+    ALLERGIES.each do |dfn, rows|
+      rpms.answer(RpmsRpc::Allergy, :assessment, dfn, with: { assessed: true, nka: false, allergies: rows.map(&:dup) })
     end
-    # ORWPT LIST ALL answers a page of the name index whatever the start text
-    # (rpms-rpc #352); the gateway does the prefix filtering.
-    mock.seed_collection(:patient_list,
-      PATIENTS.sort_by { |_, p| p[:name] }.map { |dfn, p| { dfn: dfn, name: p[:name] } })
-    VITALS.each { |dfn, rows| mock.seed_keyed_collection(:vitals, dfn.to_s, rows) }
-    ALLERGIES.each { |dfn, rows| mock.seed_keyed_collection(:allergy_list, dfn.to_s, rows) }
-    PROBLEMS.each { |dfn, rows| mock.seed_keyed_collection(:problem_list, dfn.to_s, rows) }
-    mock.seed_collection(:practitioner_list, PROVIDERS)
-    mock.seed_collection(:vfc_eligibility_codes, VFC_CODES)
-    VFC_DEFAULTS.each { |dfn, row| mock.seed(:vfc_default, dfn.to_s, row) }
+    PROBLEMS.each { |dfn, rows| rpms.answer(RpmsRpc::Problem, :for_patient, dfn, with: rows.map { |row| row.merge(inactive_icd: false) }) }
+    rpms.answer(RpmsRpc::Practitioner, :search) { |*, **| PROVIDERS.map(&:dup) }
+    rpms.answer(RpmsRpc::Eligibility, :codes, with: VFC_CODES.map { |row| row.slice(:code, :label) })
+    VFC_DEFAULTS.each do |dfn, row|
+      code = VFC_CODES.find { |c| c[:label] == row[:default_label] }&.slice(:code, :label)
+      rpms.answer(RpmsRpc::Eligibility, :for_patient, dfn, with: code || RpmsRpc::Eligibility::NIL_ELIGIBILITY.dup)
+    end
     PERSONAS.each do |access, p|
-      mock.seed_user(p[:duz], credentials: "#{access};#{p[:verify]}", name: p[:name], role: p[:user_type].to_sym)
+      rpms.user(p[:duz], access: access, verify: p[:verify], name: p[:name], role: p[:user_type])
     end
   end
 
@@ -136,7 +154,7 @@ module RpmsDemoSite
     check.call("providers", PROVIDERS, project(RpmsRpc::Practitioner.search(""), PROVIDERS))
     check.call("VFC codes", VFC_CODES.map { |r| r.slice(:code, :label) }, RpmsRpc::Eligibility.codes)
     VFC_DEFAULTS.each do |dfn, row|
-      expected = VFC_CODES.find { |c| c[:label] == row[:default_label] }&.slice(:code, :label)
+      expected = VFC_CODES.find { |c| c[:label] == row[:default_label] }&.slice(:code, :label) || RpmsRpc::Eligibility::NIL_ELIGIBILITY
       check.call("VFC eligibility #{dfn}", expected, RpmsRpc::Eligibility.for_patient(dfn))
     end
     PERSONAS.each do |access, p|
@@ -153,7 +171,7 @@ module RpmsDemoSite
   end
 end
 
-if LIVE_RPMS
+if LIVE_RPMS && !LIVE_STACK&.ready?
   diffs = RpmsDemoSite.differences
   abort(<<~MSG) unless diffs.empty?
     LIVE_RPMS=1: RPMS disagrees with features/support/rpms_demo_site.rb (#{RpmsDemoSite::BUILD}).

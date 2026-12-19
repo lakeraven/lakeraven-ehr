@@ -14,6 +14,7 @@
 #   - "the response should be a FHIR OperationOutcome ..."  (bulk_export_steps)
 #   - "the response JSON should include (error) {string}"   (backend_services_auth_steps)
 
+require "base64"
 require "openssl"
 
 module PartnerAuthWorld
@@ -173,7 +174,11 @@ end
 When("the client requests a token with an HMAC assertion keyed with the published RSA public key") do
   claims = { iss: @partner_app.uid, sub: @partner_app.uid, aud: PartnerAuthWorld::PARTNER_TOKEN_AUD,
              exp: 4.minutes.from_now.to_i, jti: SecureRandom.uuid }
-  assertion = JWT.encode(claims, @partner_key.public_key.to_pem, "HS384", { kid: @partner_jwk.kid })
+  # Built by hand: jwt 3.2+ refuses to HMAC-sign with a PEM public key, which is exactly the attacker's token.
+  b64 = ->(s) { Base64.urlsafe_encode64(s, padding: false) }
+  signing_input = [ { alg: "HS384", typ: "JWT", kid: @partner_jwk.kid }, claims ].map { |part| b64.(part.to_json) }.join(".")
+  signature = OpenSSL::HMAC.digest("SHA384", @partner_key.public_key.to_pem, signing_input)
+  assertion = "#{signing_input}.#{b64.(signature)}"
   partner_post_token(assertion, scope: "system/Patient.read")
 end
 

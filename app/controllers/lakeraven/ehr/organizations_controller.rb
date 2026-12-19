@@ -3,6 +3,9 @@
 module Lakeraven
   module EHR
     class OrganizationsController < ApplicationController
+      disclosure_surface :fhir_api
+      rate_limit only: :show
+
       def show
         org = Organization.find_by_ien(params[:ien])
 

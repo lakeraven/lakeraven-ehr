@@ -6,6 +6,12 @@ module Lakeraven
       include PatientCompartment
       include ExportOwnership
 
+      # Closed (a bare 404) until the host opens :bulk_export by name (#968).
+      disclosure_surface :bulk_export
+      # A bearer client here is a bulk export client, not the FHIR API (#970).
+      bearer_disclosure_surface :bulk_export
+      rate_limit only: %i[create show destroy]
+
       # A bulk export IS a read of the patient's record; it needs read scope as
       # well as write, and it is bound to the compartment.
       # A bulk export dumps the patient's record; EhiExportService::FHIR_RESOURCE_TYPES

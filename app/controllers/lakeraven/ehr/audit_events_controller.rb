@@ -3,7 +3,10 @@
 module Lakeraven
   module EHR
     class AuditEventsController < ApplicationController
+      disclosure_surface :fhir_api
       include PatientCompartment
+
+      rate_limit only: %i[index show]
 
       # AuditEvent IS the accounting-of-disclosures record: which patients a
       # facility touched, by whom, from where. Unbound, it handed a token bound

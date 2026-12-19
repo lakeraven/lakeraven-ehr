@@ -328,16 +328,4 @@ module AllergyWriteTestHelper
   ensure
     Rails.logger = previous
   end
-
-  def seed_synthetic_allergy_row!(dfn, allergen: SYNTHETIC_AGENT)
-    client = RpmsRpc.configuration.client
-    mapping = RpmsRpc::DataMapper[:allergy_list]
-    rpc_name = mapping.rpc_name
-    keyed = (client.instance_variable_get(:@keyed_collections) || {}).dup
-    keyed[rpc_name] = (keyed[rpc_name] || {}).dup
-    keyed[rpc_name][dfn.to_s] = [
-      { ien: 901, allergen: allergen, reaction: SYNTHETIC_SYMPTOM, severity: "moderate" }
-    ]
-    client.instance_variable_set(:@keyed_collections, keyed)
-  end
 end

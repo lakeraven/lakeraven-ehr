@@ -15,6 +15,10 @@ module Lakeraven
     # (development? && CHART_DEMO_OPEN=1 && SPIKE_MOCK_RPC=1); it 404s
     # everywhere else, so it can never front a real backend or ship to prod.
     class DemoVisitsController < ActionController::Base
+      # The chart's walk-in page is outside WebController. The tablet lock
+      # still has to cover it (#793).
+      include ConsentKioskLock
+
       # Deterministic demo gateways: they mirror the production gateway
       # interfaces the services call, and always report success. Nothing is
       # persisted here — the controller records what the provider entered in
@@ -27,13 +31,28 @@ module Lakeraven
         def add(_dfn, _visit_ien, _code, narrative: nil, modifiers: {}) = { success: true, ien: 501, raw: "1^501" }
       end
 
+      # Per-instance: the controller builds one per request, so the text
+      # written by update_text is what fetch_body returns for signing.
       class DemoNoteGateway
+        def initialize
+          @texts = {}
+        end
+
         def create(_dfn, _visit_ien, _title_ien) = { success: true, ien: 7801, raw: "7801" }
-        def update_text(_note_ien, _text) = { success: true, raw: "1" }
+
+        def update_text(note_ien, text)
+          @texts[note_ien.to_s] = text
+          { success: true, raw: "1" }
+        end
+
+        # The stored text as body rows, the shape ProgressNoteGateway.fetch_body
+        # returns: no TIU header or signature block in the demo.
+        def fetch_body(note_ien) = @texts[note_ien.to_s]&.split(/\r\n|\r|\n/)
       end
 
       class DemoESignatureGateway
-        def validate(_duz, code) = { success: code.to_s.strip.present?, raw: "1" }
+        # Answers as ESignatureGateway does: true or false, never a hash.
+        def validate(_duz, code) = code.to_s.strip.present?
         def add(_note_ien, _duz, _code, action: :sign) = { success: true, raw: "1" }
       end
 
@@ -189,10 +208,7 @@ module Lakeraven
       end
 
       def require_demo_mode!
-        demo = Rails.env.development? &&
-          ENV["CHART_DEMO_OPEN"] == "1" &&
-          ENV["SPIKE_MOCK_RPC"] == "1"
-        head :not_found unless demo
+        head :not_found unless LocalChartDemo.open?
       end
 
       def visit_state(dfn)

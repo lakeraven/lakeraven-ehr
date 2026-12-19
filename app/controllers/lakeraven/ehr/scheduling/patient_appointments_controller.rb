@@ -10,6 +10,8 @@ module Lakeraven
       class PatientAppointmentsController < BaseController
         WHEN = %w[today past future].freeze
 
+        rate_limit only: :index
+
         # GET /scheduling/patients/:dfn/appointments?when=
         def index
           @dfn = params[:dfn].to_i
@@ -18,16 +20,16 @@ module Lakeraven
 
           @when = params[:when].presence_in(WHEN)
           @appointments = AppointmentBookingGateway.patient_appointments(@dfn).select { |a| in_when?(a[:start_time]&.to_date) }
-          @my_resource_ids = AppointmentBookingGateway.resources.select { |r| r[:view] || held_keys.include?(SUPERVISOR_KEY) }.map { |r| r[:id] }
+          @my_resource_ids = AppointmentBookingGateway.resources.select { |r| visible?(r) }.map { |r| r[:id] }
         end
 
         private
 
         def in_when?(date)
           case @when
-          when "today" then date == Date.today
-          when "past" then date && date < Date.today
-          when "future" then date && date > Date.today
+          when "today" then date == SiteTime.today
+          when "past" then date && date < SiteTime.today
+          when "future" then date && date > SiteTime.today
           else true
           end
         end

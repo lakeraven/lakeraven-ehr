@@ -7,12 +7,14 @@ require "test_helper"
 # tests stand in for it at the gem boundary and check what the screens do with
 # its answers, above all that the "different person" override cannot be forged.
 class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
+  include BrowserFormHelper
   include RegistrationFormHelper
 
   ENTRY = { name: "PROBE,ALPHA", sex: "F", dob: "1990-05-01", ssn: "", tribe_ien: "611", community_ien: "16379" }.freeze
   HEADERS = {
     3 => { name: "MOUSE,MICKEY M", dob: Date.new(1910, 2, 14), sex: "M", mrn: "1001" },
     990_057 => { name: "PROBE,ALPHA", dob: Date.new(1990, 5, 1), sex: "F", mrn: "990057" },
+    990_058 => { name: "PROBE,BETA", dob: Date.new(1990, 5, 2), sex: "F", mrn: nil },
     77 => { name: "PROBE,OTHER", dob: Date.new(1990, 5, 1), sex: "M", mrn: "77" },
     88 => { name: nil, dob: nil, sex: nil, mrn: nil }
   }.freeze
@@ -42,7 +44,7 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
 
   def possible(*dfns) = { success: false, error: :duplicate_identity, candidate_dfns: dfns, message: "matching patient candidates require explicit override" }
 
-  def registered(dfn) = { success: true, dfn: dfn, created: true }
+  def registered(dfn) = { success: true, dfn: dfn, created: true, hrn: dfn.to_s }
 
   def review_token
     css_select("#confirm-different-person input[name='review_token']").first["value"]
@@ -55,6 +57,21 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  # Find tribe and Find community post this form to another path. The test environment
+  # leaves forgery protection off, so a refusal only a browser meets needs it turned on (#896).
+  test "Find tribe and Find community are accepted with forgery protection on, as in a browser" do
+    sign_in("registration_menu")
+    with_forgery_protection do
+      get "/lakeraven-ehr/registration/patients/new"
+      press "Find tribe", fill: { "tribe_search" => "KW", "registration[name]" => "PROBE,ALPHA" }
+      assert_response :success
+      assert_select "#registration-form input[name='registration[name]'][value='PROBE,ALPHA']"
+
+      press "Find community", fill: { "community_search" => "ANY" }
+      assert_response :success
+    end
+  end
+
   test "S-REG-02.1 a new patient is registered and shows the health record number RPMS gave" do
     sign_in("registration_menu")
     with_register(registered(990_057)) do |calls|
@@ -62,6 +79,8 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
 
       assert_equal 1, calls.size
       refute calls.first.key?(:allow_duplicate), "a first save never overrides"
+      assert_equal :derive, calls.first[:hrn_source]
+      refute calls.first.key?(:hrn)
       assert_redirected_to "/lakeraven-ehr/registration/patients/990057"
       follow_redirect!
       assert_select "#registered", text: /Health record number 990057/
@@ -181,6 +200,67 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a registered health record number is not shown on another patient's chart" do
+    sign_in("registration_menu")
+    with_register({ success: true, dfn: 990_057, created: true, hrn: "4242" }) do
+      submit_registration(ENTRY)
+
+      assert_redirected_to "/lakeraven-ehr/registration/patients/990057"
+      get "/lakeraven-ehr/registration/patients/990058"
+
+      assert_response :success
+      assert_select "#registered", count: 0
+      refute_includes response.body, "4242"
+    end
+  end
+
+  test "the health record number shown after registration is RPMS's hrn, not the DFN" do
+    sign_in("registration_menu")
+    with_register({ success: true, dfn: 990_058, created: true, hrn: "4242" }) do
+      submit_registration(ENTRY.merge(name: "PROBE,BETA", dob: "1990-05-02"))
+
+      assert_redirected_to "/lakeraven-ehr/registration/patients/990058"
+      follow_redirect!
+      assert_select "#registered", text: /Health record number 4242/
+      assert_select "#registered", text: /Health record number 990058/, count: 0
+    end
+  end
+
+  test "a success reply with no health record number opens the chart with the missing-number alert" do
+    sign_in("registration_menu")
+    with_register({ success: true, dfn: 990_057, created: true, hrn: nil }) do
+      submit_registration(ENTRY)
+
+      assert_redirected_to "/lakeraven-ehr/registration/patients/990057"
+      follow_redirect!
+      assert_select "#registration-alert", text: /did not file a health record number/
+      assert_select "#registered", count: 0
+    end
+  end
+
+  test "hrn already assigned with a chart filed redirects like a missing health record number" do
+    sign_in("registration_menu")
+    with_register({ success: false, error: :hrn_already_assigned, dfn: 990_057, message: "HRN is already assigned" }) do
+      submit_registration(ENTRY)
+
+      assert_redirected_to "/lakeraven-ehr/registration/patients/990057"
+      follow_redirect!
+      assert_select "#registration-alert", text: /did not file a health record number/
+      assert_select "#registration-form", count: 0
+    end
+  end
+
+  test "hrn already assigned without a chart stays a refusal on the form" do
+    sign_in("registration_menu")
+    with_register({ success: false, error: :hrn_already_assigned, message: "HRN is already assigned" }) do
+      submit_registration(ENTRY)
+
+      assert_response :unprocessable_content
+      assert_select "#registration-form"
+      assert_select "[role='alert']", text: /HRN is already assigned/
+    end
+  end
+
   # Review finding: a chart that was filed must not read as "not registered".
   test "a chart filed without its health record number opens, and says the number is missing" do
     sign_in("registration_menu")
@@ -200,7 +280,8 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
 
       assert_response :service_unavailable
       assert_select "#outcome-unknown", text: /do not register them again yet/
-      assert_select "#search-after-unknown[href*='q=PROBE%2CALPHA']"
+      # The search is posted with the name, never linked with it in the URL (#722).
+      assert_select "form[action='/lakeraven-ehr/registration/patients/search'][method='post'] input[name='q'][value='PROBE,ALPHA']"
       assert_select "#registration-form", count: 0
     end
 
@@ -233,7 +314,7 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
     gateway.alias_method(:__find, :find)
     Lakeraven::EHR::PatientLookupGateway.define_singleton_method(:find) { |*, **| [] }
 
-    get "/lakeraven-ehr/registration/patients", params: { q: "PROBE,ALPHA", dob: "1990-05-01" }
+    post "/lakeraven-ehr/registration/patients/search", params: { q: "PROBE,ALPHA", dob: "1990-05-01" }
 
     assert_select "#register-new-patient[href*='registration%5Bname%5D=PROBE%2CALPHA']"
   ensure
@@ -304,6 +385,19 @@ class RegistrationRegisterPatientTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_content
       assert_select "[role=alert]", text: /SSN already used by another patient\./
       assert_select "#registration-form input[name='registration[ssn]'][value='666010101']"
+    end
+  end
+
+  test "a success reply with hrn but no dfn is an unknown outcome, not registered" do
+    sign_in("registration_menu")
+    with_register({ success: true, created: true, hrn: "4242" }) do
+      submit_registration(ENTRY)
+
+      assert_response :service_unavailable
+      assert_select "#outcome-unknown", text: /do not register them again yet/
+      assert_select "form[action='/lakeraven-ehr/registration/patients/search'][method='post'] input[name='q'][value='PROBE,ALPHA']"
+      assert_select "#registration-form", count: 0
+      assert_select "#registered", count: 0
     end
   end
 end

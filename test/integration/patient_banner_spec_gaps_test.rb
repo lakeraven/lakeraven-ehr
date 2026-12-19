@@ -21,11 +21,13 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
     Lakeraven::EHR::AuditEvent.delete_all
   end
 
-  test "not assessed ORQQAL reply shows not-loaded on dashboard and chart" do
+  # rpms-rpc reads a not-assessed ORQQAL reply, and one with no lines, as the
+  # same not-assessed assessment, which is what the stand-in answers here.
+  test "a not-assessed or empty ORQQAL reply shows not-loaded on dashboard and chart" do
     with_demo_clinical_seeds do
       sign_in_clinician!
       open_patient_context!(1)
-      seed_orqqal_reply!("1", [ RpmsRpc::Allergy::NOT_ASSESSED_SENTINEL ])
+      answer_allergy_assessment!("1", assessed: false)
 
       get "#{MOUNT}/dashboard"
       assert_response :ok
@@ -38,20 +40,22 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "empty ORQQAL reply shows not-loaded on dashboard and chart" do
+  # #672: LIST^ORQQAL writes a marker only where it writes no rows, so a marker
+  # beside a row, or twice, is a corrupted reply (rpms-rpc#483). Its rows may be
+  # another call's or truncated: shown, never as a complete list. rpms-rpc
+  # reads either reply as the same conflicting assessment, which is what the
+  # stand-in answers here.
+  test "a conflicting ORQQAL reply (a marker beside a row, or twice) shows its allergies as incomplete on every page" do
     with_demo_clinical_seeds do
       sign_in_clinician!
       open_patient_context!(1)
-      seed_orqqal_reply!("1", [])
+      answer_allergy_assessment!("1", assessed: false, allergens: [ "LATEX" ], conflict: true)
 
-      get "#{MOUNT}/dashboard"
-      assert_response :ok
-      assert_allergies_unassessed_or_indeterminate!
+      assert_dashboard_and_chart_allergies_incomplete_with_known_names!("LATEX")
 
-      setup_chart_bearer!
-      get "#{MOUNT}/patients/1", headers: @chart_headers
+      get "#{MOUNT}/patients/1/screenings"
       assert_response :ok
-      assert_allergies_unassessed_or_indeterminate!
+      assert_allergies_incomplete_with_known_names!("LATEX")
     end
   end
 
@@ -274,6 +278,9 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
   test "closed banner explains when open patient dfn does not exist" do
     with_demo_clinical_seeds do
       sign_in_clinician!
+      # The open asks RPMS whether the record is sensitive first (#613); this
+      # record is not in the shared seeds, and answers "0", not sensitive.
+      SensitivePatientAccessSeeds.seed_not_sensitive!(424_242)
       open_patient_context!(424_242)
 
       get "#{MOUNT}/dashboard"
@@ -336,6 +343,26 @@ class PatientBannerSpecGapsTest < ActionDispatch::IntegrationTest
       end
     end
   end
+
+# The chart is a page like the others: the engine layout's header and nav,
+# then the banner with Switch patient beside the patient, and the allergies
+# once, as the banner's alert (not a second strip below it).
+test "HTML chart has the main nav and shows its allergies once, after Switch patient" do
+  with_demo_clinical_seeds do
+    sign_in_clinician!
+    open_patient_context!(1)
+
+    get "#{MOUNT}/patients/1"
+
+    assert_response :ok
+    doc = Nokogiri::HTML(response.body)
+    assert doc.at_css("header nav[aria-label=Main]"), "Expected the main nav on the chart"
+    assert_equal 1, doc.css("[data-allergies-state]").size, "the chart shows its allergies once"
+    banner_nodes = doc.css("#patient-banner .banner, #switch-patient, #patient-banner [data-allergies-state]")
+    assert_equal [ "banner", "switch-patient", "allergies" ],
+                 banner_nodes.map { |n| n["id"] || (n["data-allergies-state"] ? "allergies" : n["class"]) }
+  end
+end
 
   test "allergy without display text still shows visible label in banner" do
     unnamed = Lakeraven::EHR::AllergyIntolerance.new(

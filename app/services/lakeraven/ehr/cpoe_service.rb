@@ -12,6 +12,8 @@ module Lakeraven
           errors << "Provider is required" if provider_duz.blank?
           errors << "Medication is required" if medication.blank?
           return OrderResult.failure(errors) if errors.any?
+          refusal = MatMoudMedication.refusal_for_order(medication, options[:dosage])
+          return OrderResult.failure(refusal) if refusal
 
           order = MedicationRequest.new(
             ien: generate_order_id,
@@ -94,6 +96,11 @@ module Lakeraven
 
         def sign_order(order, provider_duz:, transmit: true)
           if order.is_a?(MedicationRequest)
+            refusal = MatMoudMedication.refusal_for_order(order.medication_display, order.dosage_instruction)
+            return OrderResult.failure(refusal) if refusal
+          end
+
+          if order.is_a?(MedicationRequest)
             order.status = "active"
             order.intent = "order"
           else
@@ -154,7 +161,11 @@ module Lakeraven
       end
 
       def has_interaction_alerts?
-        interaction_result&.interactions&.any? || false
+        interaction_check_incomplete? || interaction_alerts.any?
+      end
+
+      def interaction_check_incomplete?
+        interaction_result&.incomplete? || false
       end
 
       def interaction_alerts

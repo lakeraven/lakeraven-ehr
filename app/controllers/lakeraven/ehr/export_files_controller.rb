@@ -5,6 +5,12 @@ module Lakeraven
     class ExportFilesController < ApplicationController
       include ExportOwnership
 
+      # Closed (a bare 404) until the host opens :bulk_export by name (#968).
+      disclosure_surface :bulk_export
+      # A bearer client here is a bulk export client, not the FHIR API (#970).
+      bearer_disclosure_surface :bulk_export
+      rate_limit only: :show
+
       # This endpoint serves the export's actual BYTES — one patient's whole
       # record, SSN included. It had no ownership check and no compartment
       # check at all, so the guard on the status endpoint next to it was a

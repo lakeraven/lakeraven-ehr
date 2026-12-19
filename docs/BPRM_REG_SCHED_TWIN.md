@@ -1,5 +1,14 @@
 # BPRM Registration + Scheduling — Executable-Spec Twin
 
+> **Superseded (2026-10-29).** The executable twin (`features/bprm_twin/`) is retired: its scenarios never ran
+> (51 had no step definitions, 11 stopped at a pending placeholder) and described an earlier JSON API.
+> The stories now live once, independent of any UI, in rpms-ux `docs/product-cycle/STORIES.md` (S-REG, S-SCH, ...).
+> Each UI proves the same scenario ids in its own specs: BPRM in cloud-rpms browser specs, lakeraven-ehr in
+> `test/integration` (live and mock), the terminal in persona transcripts; `bin/scenario-plan` reports this
+> repo's to rpms-ux. The analysis below is kept as background.
+> The twin's scheduling and ADT gateways (`SchedulingGateway`, `AdtGateway`) were retired too: nothing
+> called them, and most of their RPC names are registered on no RPMS baseline (#542).
+
 Behavioral spec ("digital twin") for RPMS **BPRM v4** (IHS Practice Management):
 patient **registration** and appointment **scheduling**. The goal is to let
 `lakeraven-ehr` reimplement BPRM's user-facing behavior over the **VistA RPC
@@ -14,7 +23,7 @@ FileMan `^DIE`/DBS) rather than BPRM's IRIS-SQL stored procedures.
 ## Why the re-grounding is safe (and better)
 
 BPRM's server tier is `BMW.BSF.SP.*` stored procedures over the InterSystems
-SQL wire (see `rpms-ops/docs/BMW_BPRM_CORNER.md`). Its methods fall in four
+SQL wire (see `openrpms/docs/BMW_BPRM_CORNER.md`). Its methods fall in four
 buckets:
 
 | BPRM SP bucket | Count | This twin's disposition |
@@ -71,8 +80,8 @@ enforces HRN uniqueness; that is AG's.
 > "BHDPTRPC provenance". A later revision targeted `VAFC VOA ADD PATIENT`
 > (PATIENT #2) plus a to-be-authored Lakeraven completion shim for the IHS
 > half. That target is dropped: no RPMS context serves `VAFC VOA ADD PATIENT`
-> to a client (it is in no option's RPC multiple; rpms-ops removes, on
-> purpose, the grants and the option that once served it — rpms-ops#499,
+> to a client (it is in no option's RPC multiple; openrpms removes, on
+> purpose, the grants and the option that once served it — openrpms#499,
 > #500, #674), so the shim would have had no context to run under either.
 > The gateway's `BHDPTRPC` wire names stay in place until it calls
 > `RpmsRpc::Registration`.

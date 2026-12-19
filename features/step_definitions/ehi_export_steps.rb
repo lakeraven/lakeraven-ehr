@@ -10,20 +10,15 @@
 Given("the patient has clinical data for EHI export") do
   @patient_dfn ||= "12345"
 
-  # Save original methods so we can restore them after the scenario
-  @_original_find_by_dfn = Lakeraven::EHR::Patient.method(:find_by_dfn)
-  @_original_allergy_for_patient = Lakeraven::EHR::AllergyIntolerance.method(:for_patient)
-  @_original_med_for_patient = Lakeraven::EHR::MedicationRequest.method(:for_patient)
-
   # Stub Patient.find_by_dfn to return a patient with clinical data
-  Lakeraven::EHR::Patient.define_singleton_method(:find_by_dfn) do |dfn|
+  stub_gateway_method(Lakeraven::EHR::Patient, :find_by_dfn) do |dfn|
     patient = Lakeraven::EHR::Patient.new(dfn: dfn.to_i, name: "Anderson,Alice", sex: "F", dob: 50.years.ago.to_date)
     patient.instance_variable_set(:@problem_list, [])
     patient
   end
 
   # Stub clinical data sources
-  Lakeraven::EHR::AllergyIntolerance.define_singleton_method(:for_patient) do |_dfn|
+  stub_gateway_method(Lakeraven::EHR::AllergyIntolerance, :for_patient) do |_dfn|
     [
       Lakeraven::EHR::AllergyIntolerance.new(ien: "allergy-1", patient_dfn: "12345",
         allergen_code: "7980", allergen: "Penicillin", clinical_status: "active"),
@@ -32,7 +27,7 @@ Given("the patient has clinical data for EHI export") do
     ]
   end
 
-  Lakeraven::EHR::MedicationRequest.define_singleton_method(:for_patient) do |_dfn, **_opts|
+  stub_gateway_method(Lakeraven::EHR::MedicationRequest, :for_patient) do |_dfn, **_opts|
     [
       Lakeraven::EHR::MedicationRequest.new(ien: "med-1", patient_dfn: "12345",
         medication_code: "197884", medication_display: "Lisinopril 10 MG", status: "active", intent: "order")
@@ -239,20 +234,4 @@ end
 Then("the export should complete in under {int} seconds") do |max_seconds|
   assert @generation_elapsed < max_seconds,
     "EHI export took #{@generation_elapsed.round(3)}s, expected < #{max_seconds}s"
-end
-
-# Restore original class methods that were stubbed for EHI export scenarios.
-After do
-  if @_original_find_by_dfn
-    Lakeraven::EHR::Patient.define_singleton_method(:find_by_dfn, @_original_find_by_dfn)
-    @_original_find_by_dfn = nil
-  end
-  if @_original_allergy_for_patient
-    Lakeraven::EHR::AllergyIntolerance.define_singleton_method(:for_patient, @_original_allergy_for_patient)
-    @_original_allergy_for_patient = nil
-  end
-  if @_original_med_for_patient
-    Lakeraven::EHR::MedicationRequest.define_singleton_method(:for_patient, @_original_med_for_patient)
-    @_original_med_for_patient = nil
-  end
 end

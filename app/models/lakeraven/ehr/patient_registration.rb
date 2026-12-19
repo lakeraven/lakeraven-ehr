@@ -13,6 +13,7 @@ module Lakeraven
     class PatientRegistration
       include ActiveModel::Model
       include ActiveModel::Attributes
+      include SiteRequiredFields
 
       EARLIEST_DOB = Date.new(1871, 1, 1)
       # LAST,FIRST MIDDLE, as RPMS files a name: upper-case letters, spaces,
@@ -31,6 +32,18 @@ module Lakeraven
       attribute :tribe_ien, :integer
       attribute :community_ien, :integer
 
+      # A site may make the SSN mandatory in RPMS (#980): PATIENT (2) .09,
+      # which AG asks required when the site says so (AG3A). A reason there is
+      # none answers it, since AG then files a pseudo SSN there.
+      site_required ssn: [ "2", "SOCIAL SECURITY NUMBER" ]
+
+      # What the clerk reads on the form, never the FileMan pointer (#975).
+      NAMES = { ssn: "Social security number", tribe_ien: "Tribe of membership", community_ien: "Community of residence" }.freeze
+
+      def self.human_attribute_name(attribute, options = {})
+        NAMES.fetch(attribute.to_sym) { super }
+      end
+
       validates :name, presence: true
       validates :name, format: { with: NAME_FORMAT, message: "must be LAST,FIRST MIDDLE" }, length: { in: 3..30 }, allow_blank: true
       validates :sex, inclusion: { in: %w[M F], message: "must be male or female" }
@@ -38,8 +51,10 @@ module Lakeraven
       validate :dob_in_range
       validates :ssn, format: { with: /\A\d{9}\z/, message: "must be nine digits" }, allow_blank: true
       validates :no_ssn_reason, inclusion: { in: NO_SSN_REASONS.keys, message: "is not one of RPMS's reasons" }, allow_blank: true
-      validates :tribe_ien, presence: { message: "of membership is required" }
-      validates :community_ien, presence: { message: "of residence is required" }
+      # RPMS registers no patient without both (PATIENT 9000001 fields 1108
+      # and 1118), so the form marks them required.
+      validates :tribe_ien, presence: { message: "is required" }
+      validates :community_ien, presence: { message: "is required" }
 
       def initialize(attrs = {})
         super
@@ -49,8 +64,12 @@ module Lakeraven
 
       # What RpmsRpc::Patient.register takes. The community dates from birth:
       # the front desk records where the patient lives, not when they moved.
+      # hrn_source: :derive asks the site to mint the health record number
+      # (HRN := DFN) and read it back from HEALTH RECORD NO. The form never
+      # sends an HRN.
       def register_attrs
-        attrs = { name: name, sex: sex, dob: dob, ssn: ssn.to_s, tribe: tribe_ien, community_ien: community_ien, community_since: :birth }
+        attrs = { name: name, sex: sex, dob: dob, ssn: ssn.to_s, tribe: tribe_ien,
+                  community_ien: community_ien, community_since: :birth, hrn_source: :derive }
         no_ssn_reason.present? ? attrs.merge(no_ssn_reason: no_ssn_reason) : attrs
       end
 
@@ -62,10 +81,14 @@ module Lakeraven
 
       private
 
+      def site_required_blank?(attribute)
+        attribute == :ssn ? ssn.blank? && no_ssn_reason.blank? : super
+      end
+
       def dob_in_range
         return if dob.nil?
 
-        errors.add(:dob, "cannot be in the future") if dob > Date.current
+        errors.add(:dob, "cannot be in the future") if dob > SiteTime.today
         errors.add(:dob, "cannot be before 1871") if dob < EARLIEST_DOB
       end
     end

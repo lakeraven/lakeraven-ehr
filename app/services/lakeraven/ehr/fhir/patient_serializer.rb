@@ -10,26 +10,37 @@ module Lakeraven
         # CDC Race & Ethnicity code system OID
         RACE_CODE_SYSTEM = "urn:oid:2.16.840.1.113883.6.238"
 
-        # Map RPMS race values to CDC Race & Ethnicity codes
+        # HL7 v3 NullFlavor code system, for race that is unknown or declined
+        NULL_FLAVOR_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-NullFlavor"
+
+        # Map RPMS race values to US Core ombCategory codings: the five OMB race
+        # codes, or UNK / ASKU. Values not in this map (e.g. OTHER) are sent as
+        # text only. :text overrides the display as the race text when given.
         RACE_CODE_MAP = {
-          "AMERICAN INDIAN OR ALASKA NATIVE" => { code: "1002-5", display: "American Indian or Alaska Native" },
-          "AMERICAN INDIAN" => { code: "1002-5", display: "American Indian or Alaska Native" },
-          "ALASKA NATIVE" => { code: "1002-5", display: "American Indian or Alaska Native" },
-          "ASIAN" => { code: "2028-9", display: "Asian" },
-          "BLACK OR AFRICAN AMERICAN" => { code: "2054-5", display: "Black or African American" },
-          "BLACK" => { code: "2054-5", display: "Black or African American" },
-          "NATIVE HAWAIIAN OR OTHER PACIFIC ISLANDER" => { code: "2076-8", display: "Native Hawaiian or Other Pacific Islander" },
-          "WHITE" => { code: "2106-3", display: "White" },
-          "OTHER" => { code: "2131-1", display: "Other Race" },
-          "UNKNOWN" => { code: "UNK", display: "Unknown" }
+          "AMERICAN INDIAN OR ALASKA NATIVE" => { system: RACE_CODE_SYSTEM, code: "1002-5", display: "American Indian or Alaska Native" },
+          "AMERICAN INDIAN" => { system: RACE_CODE_SYSTEM, code: "1002-5", display: "American Indian or Alaska Native" },
+          "ALASKA NATIVE" => { system: RACE_CODE_SYSTEM, code: "1002-5", display: "American Indian or Alaska Native" },
+          "ASIAN" => { system: RACE_CODE_SYSTEM, code: "2028-9", display: "Asian" },
+          "BLACK OR AFRICAN AMERICAN" => { system: RACE_CODE_SYSTEM, code: "2054-5", display: "Black or African American" },
+          "BLACK" => { system: RACE_CODE_SYSTEM, code: "2054-5", display: "Black or African American" },
+          "NATIVE HAWAIIAN OR OTHER PACIFIC ISLANDER" => { system: RACE_CODE_SYSTEM, code: "2076-8", display: "Native Hawaiian or Other Pacific Islander" },
+          "WHITE" => { system: RACE_CODE_SYSTEM, code: "2106-3", display: "White" },
+          "UNKNOWN" => { system: NULL_FLAVOR_SYSTEM, code: "UNK", display: "unknown", text: "Unknown" },
+          "DECLINED TO ANSWER" => { system: NULL_FLAVOR_SYSTEM, code: "ASKU", display: "asked but unknown", text: "Declined to answer" }
         }.freeze
 
-        def self.call(patient)
-          new(patient).to_h
+        def self.call(patient, race_ethnicity: true, communication: race_ethnicity)
+          new(patient, race_ethnicity: race_ethnicity, communication: communication).to_h
         end
 
-        def initialize(patient)
+        # race_ethnicity: false keeps the legacy race and ethnicity extensions
+        # and does not read what is on file. communication follows that flag
+        # unless the caller sets it: false skips the languages read. The
+        # default reads both.
+        def initialize(patient, race_ethnicity: true, communication: race_ethnicity)
           @p = patient
+          @race_ethnicity = race_ethnicity
+          @communication = communication
         end
 
         def to_h
@@ -53,6 +64,7 @@ module Lakeraven
 
           exts = build_extensions
           resource[:extension] = exts if exts.any?
+          add_communication(resource)
 
           resource
         end
@@ -97,13 +109,8 @@ module Lakeraven
         end
 
         def build_extensions
-          exts = []
-
-          # US Core Race extension (complex extension per US Core spec)
-          exts << build_race_extension if @p.race.present?
-
-          # US Core Ethnicity extension (Inferno requires this)
-          exts << build_ethnicity_extension
+          # US Core race and ethnicity, and how each on-file value was collected.
+          exts = PatientRaceEthnicity.new(@p, read: @race_ethnicity).extensions
 
           # Tribal affiliation
           if @p.tribal_enrollment_number.present?
@@ -131,38 +138,16 @@ module Lakeraven
           exts
         end
 
-        def build_race_extension
-          race_upper = @p.race.upcase.strip
-          mapped = RACE_CODE_MAP[race_upper]
-          sub_extensions = []
+        # Appended after race, ethnicity, tribal affiliation, and SOGI so
+        # those extensions keep their order. Omitted when nothing is recorded.
+        def add_communication(resource)
+          spoken = PatientCommunication.new(@p, read: @communication)
+          entries = spoken.entries
+          resource[:communication] = entries if entries.any?
+          extra = spoken.extensions
+          return if extra.empty?
 
-          if mapped
-            sub_extensions << {
-              url: "ombCategory",
-              valueCoding: {
-                system: RACE_CODE_SYSTEM,
-                code: mapped[:code],
-                display: mapped[:display]
-              }
-            }
-            sub_extensions << { url: "text", valueString: mapped[:display] }
-          else
-            sub_extensions << { url: "text", valueString: @p.race }
-          end
-
-          {
-            url: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-race",
-            extension: sub_extensions
-          }
-        end
-
-        def build_ethnicity_extension
-          {
-            url: "http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity",
-            extension: [
-              { url: "text", valueString: "Unknown" }
-            ]
-          }
+          resource[:extension] = Array(resource[:extension]) + extra
         end
       end
     end
