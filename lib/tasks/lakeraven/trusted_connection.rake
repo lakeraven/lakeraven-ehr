@@ -8,7 +8,7 @@ namespace :lakeraven_ehr do
       findings = check.findings(Rails.application.config, middleware: Rails.application.middleware)
       if findings.empty?
         puts "trusted connection: ok"
-        check.delegated(Rails.application.config).each do |obligation|
+        check.delegated(Rails.application.config, middleware: Rails.application.middleware).each do |obligation|
           puts "trusted connection: #{obligation}: #{check::OBLIGATIONS.fetch(obligation)}"
         end
       else
