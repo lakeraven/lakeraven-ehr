@@ -226,6 +226,7 @@ module Lakeraven
         "lakeraven/ehr/diagnosis_searches#show",    # Terminology: SNOMED CT concepts from RPMS's BSTS, no patient
         "lakeraven/ehr/diagnosis_searches#concept", # Terminology: one concept's detail, no patient
         "lakeraven/ehr/immunization_forecasts#show", # Vaccine names due from RPMS's forecast, or its reason; no Part 2 content; revisit with Part 2 (#494)
+        "lakeraven/ehr/vaccine_lot_stocks#index", # Facility vaccine lot stock (#1335): lot numbers, vaccine, funding source, expiry; no patient, no Part 2 content
         "lakeraven/ehr/measures#index",       # Measure definitions
         "lakeraven/ehr/measures#import"       # Measure definitions
       ].freeze

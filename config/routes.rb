@@ -81,6 +81,9 @@ Lakeraven::EHR::Engine.routes.draw do
   get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
     constraints: { dfn: /\d+/ }
 
+  # The facility's vaccine lot stock by funding source, read only (#1335).
+  get "immunizations/lots", to: "vaccine_lot_stocks#index", as: :vaccine_lot_stock
+
   # Find a diagnosis by its clinical term, from RPMS's SNOMED CT (BSTS).
   # Terminology is not patient data, so it is not under a patient.
   get "diagnosis_search", to: "diagnosis_searches#show", as: :diagnosis_search
