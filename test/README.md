@@ -47,10 +47,8 @@ end
 ```
 
 Cucumber scenarios install stubs during steps and restore them after the
-scenario. `features/support/gateway_stubs.rb` keeps `stub_gateway` for step
-definitions and delegates to `StubHelpers.install_singleton_stub`, the same
-save-and-restore `with_stub` uses. `part2` steps that push their own restore
-procs onto `@gateway_stubs` still run from the `After` hook.
+scenario. The two patterns, the restore rules, and the step files still
+stubbing a class method by hand are documented in `features/README.md`.
 
 ## Per-checkout test database
 

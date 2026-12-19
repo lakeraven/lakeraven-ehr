@@ -67,48 +67,46 @@ Then("the open call should fail with a permission-denied result") do
 end
 
 Then("the encounter context should show location {string}") do |location|
-  assert_equal location, @open_result.context[:encounter][:location]
+  assert_equal location, @open_result.payload[:encounter][:location]
 end
 
 Then("the encounter context should show provider {string}") do |provider|
-  assert_equal provider, @open_result.context[:encounter][:provider]
+  assert_equal provider, @open_result.payload[:encounter][:provider]
 end
 
 Then("the encounter context should show status {string}") do |status|
-  assert_equal status, @open_result.context[:encounter][:status]
+  assert_equal status, @open_result.payload[:encounter][:status]
 end
 
 Then("the encounter context should list {int} missing components") do |count|
-  assert_equal count, @open_result.context[:encounter][:missing_components].length
+  assert_equal count, @open_result.payload[:encounter][:missing_components].length
 end
 
 Then("the open result should include the patient brief header with name {string}") do |name|
-  brief = @open_result.context[:brief_header]
+  brief = @open_result.payload[:brief_header]
   refute_nil brief, "Expected brief_header in open result"
   assert_equal name, brief[:name]
 end
 
 Then("the open result should include {int} vitals") do |count|
-  assert_equal count, @open_result.context[:vitals].length
+  assert_equal count, @open_result.payload[:vitals].length
 end
 
 Then("the open result should include {int} problem(s)") do |count|
-  assert_equal count, @open_result.context[:problems].length
+  assert_equal count, @open_result.payload[:problems].length
 end
 
 Then("the open result should include {int} reminder(s)") do |count|
-  assert_equal count, @open_result.context[:reminders].length
+  assert_equal count, @open_result.payload[:reminders].length
 end
 
 Then("the open result should include {int} allergy(ies)") do |count|
-  assert_equal count, @open_result.context[:allergies].length
+  assert_equal count, @open_result.payload[:allergies].length
 end
 
 # Helper — installs the EncounterGateway.open stub keyed on the current
-# scenario's @dfn / @visit_ien. Uses define_singleton_method directly so
-# the stub is key-aware (returns nil for the "non-existent encounter"
-# scenario). Restoration is handled by features/support/gateway_stubs.rb
-# via the stub_gateway placeholder call.
+# scenario's @dfn / @visit_ien. Returns nil unless both keys match, so a
+# non-existent encounter stays a miss. Restored with the scenario's other stubs.
 def install_encounter_stub
   encounter = {
     visit_ien: @visit_ien,
@@ -120,10 +118,7 @@ def install_encounter_stub
   }
   expected_dfn = @dfn
   expected_visit = @visit_ien
-  # Register restore via stub_gateway, then immediately replace with the
-  # key-aware version (the placeholder return value is overwritten below).
-  stub_gateway(Lakeraven::EHR::EncounterGateway, :open, nil)
-  Lakeraven::EHR::EncounterGateway.define_singleton_method(:open) do |req_dfn, req_visit|
+  stub_gateway_method(Lakeraven::EHR::EncounterGateway, :open) do |req_dfn, req_visit|
     next nil unless req_dfn == expected_dfn && req_visit == expected_visit
     encounter
   end

@@ -14,7 +14,7 @@ module Lakeraven
 
         assert reg.valid?, reg.errors.full_messages.inspect
         assert_equal({ name: "PROBE,ALPHA", sex: "F", dob: Date.new(1990, 5, 1), ssn: "", tribe: 611,
-                       community_ien: 16379, community_since: :birth }, reg.register_attrs)
+                       community_ien: 16379, community_since: :birth, hrn_source: :derive }, reg.register_attrs)
       end
 
       test "S-REG-02.2 a missing required field is named" do
@@ -66,6 +66,13 @@ module Lakeraven
         assert_equal "N", registration(no_ssn_reason: "N").register_attrs[:no_ssn_reason]
         refute registration(no_ssn_reason: "X").valid?
         refute registration.register_attrs.key?(:no_ssn_reason)
+      end
+
+      test "register_attrs asks RPMS to mint the site primary health record number" do
+        attrs = registration.register_attrs
+
+        assert_equal :derive, attrs[:hrn_source]
+        refute attrs.key?(:hrn)
       end
     end
   end

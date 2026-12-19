@@ -16,7 +16,8 @@ class SchedulingQuickRegistrationTest < ActionDispatch::IntegrationTest
   ].freeze
   HEADERS = {
     3 => { name: "MOUSE,MICKEY M", dob: Date.new(1910, 2, 14), sex: "M", mrn: "1001" },
-    990_070 => { name: "CALLER,NEW", dob: Date.new(1990, 5, 1), sex: "F", mrn: "T00003" }
+    990_070 => { name: "CALLER,NEW", dob: Date.new(1990, 5, 1), sex: "F", mrn: "T00003" },
+    990_071 => { name: "CALLER,OTHER", dob: Date.new(1990, 5, 2), sex: "F", mrn: "T00004" }
   }.freeze
   ENTRY = { name: "caller,new", sex: "F", dob: "1990-05-01", ssn: "", no_ssn_reason: "N", chart_number: "" }.freeze
   CLINIC = "/lakeraven-ehr/scheduling/clinics/2"
@@ -71,6 +72,34 @@ class SchedulingQuickRegistrationTest < ActionDispatch::IntegrationTest
       get "#{CLINIC}/appointments/new", params: BOOKING.merge(q: "NOBODY")
 
       assert_select "#quick-register-link[href=?]", "#{CLINIC}/registrations/new?length=15&start=2026-10-28T09%3A00"
+    end
+  end
+
+  test "a quick-registered chart number is not shown on another patient's booking page" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: true, dfn: 990_070, created: true, hrn: "T04242" }) do
+      submit
+
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      get "#{CLINIC}/appointments/new", params: BOOKING.merge(booking: { patient_dfn: 990_071 })
+
+      assert_response :success
+      assert_select "#quick-registered", count: 0
+      refute_includes response.body, "T04242"
+    end
+  end
+
+  test "a quick-registered chart number is not shown on the booking page when no patient is chosen" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: true, dfn: 990_070, created: true, hrn: "T04242" }) do
+      submit
+
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      get "#{CLINIC}/appointments/new", params: BOOKING
+
+      assert_response :success
+      assert_select "#quick-registered", count: 0
+      refute_includes response.body, "T04242"
     end
   end
 
@@ -145,6 +174,32 @@ class SchedulingQuickRegistrationTest < ActionDispatch::IntegrationTest
     with_rpms do
       get "/lakeraven-ehr/scheduling/clinics/5/registrations/new", params: BOOKING
       assert_response :forbidden
+    end
+  end
+
+  test "hrn already assigned with a chart filed returns to the booking with the missing-number alert" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: false, error: :hrn_already_assigned, dfn: 990_070, message: "HRN is already assigned" }) do |calls|
+      submit
+
+      assert_equal 1, calls.size
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      follow_redirect!
+      assert_select "[role=alert]", text: /did not file a chart number/
+      assert_select "#quick-registered", count: 0
+    end
+  end
+
+  test "a success reply with no chart number returns to the booking with the missing-number alert" do
+    sign_in(%w[scheduling_user scheduling_registration])
+    with_rpms({ success: true, dfn: 990_070, created: true, hrn: nil }) do |calls|
+      submit
+
+      assert_equal 1, calls.size
+      assert_redirected_to "#{CLINIC}/appointments/new?booking%5Bpatient_dfn%5D=990070&length=15&start=2026-10-28T09%3A00"
+      follow_redirect!
+      assert_select "[role=alert]", text: /did not file a chart number/
+      assert_select "#quick-registered", count: 0
     end
   end
 end
