@@ -13,9 +13,13 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
   METADATA = "#{ENGINE}/metadata".freeze
 
-  # Measure/$import is routed but has no standard OperationDefinition to
-  # name, so it is not declared.
-  UNDECLARED_OPERATIONS = [ %w[Measure import] ].freeze
+  # Measure/$import and ServiceRequest/$referral-bundle (#255) are custom
+  # instance operations with no standard OperationDefinition to name, so they
+  # are not declared.
+  UNDECLARED_OPERATIONS = [
+    %w[Measure import],
+    %w[ServiceRequest referral-bundle]
+  ].freeze
 
   # Baseline patients (test_helper): 1 Anderson,Alice F 1980-05-15;
   # 2 MOUSE,MICKEY M 2010-02-14; 3 DOE,JANE F 1990-12-25. Vitals for 1.
