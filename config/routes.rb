@@ -138,7 +138,11 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :encounters, path: "Encounter", only: %i[index show]
     resources :organizations, path: "Organization", only: %i[show], param: :ien
     resources :locations, path: "Location", only: %i[index show], param: :ien
-    resources :service_requests, path: "ServiceRequest", only: %i[index show]
+    resources :service_requests, path: "ServiceRequest", only: %i[index show] do
+      member do
+        get "$referral-bundle", action: :referral_bundle
+      end
+    end
     resources :immunizations, path: "Immunization", only: %i[index show]
     resources :procedures, path: "Procedure", only: %i[index show]
     resources :coverage_eligibility_requests, path: "CoverageEligibilityRequest", only: %i[create]

@@ -249,6 +249,7 @@ module Lakeraven
         "lakeraven/ehr/medication_requests#show",
         "lakeraven/ehr/observations#show",
         "lakeraven/ehr/service_requests#show",
+        "lakeraven/ehr/service_requests#referral_bundle",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
         "lakeraven/ehr/encounters#show",
@@ -593,6 +594,9 @@ module Lakeraven
         } },
         { path: "/lakeraven-ehr/Observation/1-8", method: :get },
         { path: "/lakeraven-ehr/ServiceRequest/1-7", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "7", status: "A", purpose: "Cardiology" } ])
+        } },
+        { path: "/lakeraven-ehr/ServiceRequest/1-7/$referral-bundle", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "7", status: "A", purpose: "Cardiology" } ])
         } },
         { path: "/lakeraven-ehr/Immunization/1-7", method: :get, setup: -> {
