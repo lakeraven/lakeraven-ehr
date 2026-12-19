@@ -18,6 +18,8 @@ module Lakeraven
       attribute :priority, :string
       attribute :start_date, :date
       attribute :target_date, :date
+      attribute :status_name, :string
+      attribute :reviews, default: -> { [] }
 
       validates :patient_dfn, presence: true
       validates :description, presence: true

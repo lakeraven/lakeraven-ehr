@@ -58,6 +58,9 @@
           patient_screenings_path(@patient.dfn),
           class: "button-secondary no-underline" %>
   <% end %>
+  <% if goals_allowed? %>
+    <%= link_to "Goals", patient_goals_path(@patient.dfn), class: "button-secondary no-underline" %>
+  <% end %>
   <%= link_to "Consents",
         patient_consents_path(@patient.dfn),
         class: "button-secondary no-underline" %>
