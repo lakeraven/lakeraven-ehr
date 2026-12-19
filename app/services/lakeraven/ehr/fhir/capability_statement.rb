@@ -68,7 +68,11 @@ module Lakeraven
                     "when one is configured."
           },
           "Encounter" => { interactions: %w[read search-type], source: "RPMS visits, through rpms-rpc." },
-          "ServiceRequest" => { interactions: %w[read search-type], source: "RPMS referrals, through rpms-rpc." },
+          "ServiceRequest" => {
+            interactions: %w[read search-type create],
+            source: "Read and search read RPMS referrals through rpms-rpc. " \
+                    "Create stores an intake record and does not reach RPMS."
+          },
           "Immunization" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
           "Procedure" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
           "AuditEvent" => { interactions: %w[read search-type], source: "This server's own audit log." },
