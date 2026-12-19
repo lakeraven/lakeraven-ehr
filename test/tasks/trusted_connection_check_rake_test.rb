@@ -21,7 +21,8 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
 
   # The test environment boots without force_ssl, so its stack has no
   # ActionDispatch::SSL; ssl_middleware: true stands in for a production boot.
-  def with_app_config(force_ssl:, ssl_options:, assume_ssl: false, ssl_middleware: true)
+  # The built stack is frozen and shared, so the task sees a stand-in list.
+  def with_app_config(force_ssl:, ssl_options:, assume_ssl: false, ssl_middleware: true, &block)
     config = Rails.application.config
     original_force_ssl = config.force_ssl
     original_ssl_options = config.ssl_options
@@ -29,11 +30,10 @@ class TrustedConnectionCheckRakeTest < ActiveSupport::TestCase
     config.force_ssl = force_ssl
     config.ssl_options = ssl_options
     config.assume_ssl = assume_ssl
-    added_ssl = ssl_middleware && !Rails.application.middleware.include?(ActionDispatch::SSL)
-    Rails.application.middleware.use(ActionDispatch::SSL) if added_ssl
-    yield
+    stack = Rails.application.middleware.map(&:klass) - [ ActionDispatch::SSL ]
+    stack += [ ActionDispatch::SSL ] if ssl_middleware
+    with_stub(Rails.application, :middleware, stack, &block)
   ensure
-    Rails.application.middleware.delete(ActionDispatch::SSL) if added_ssl
     config.force_ssl = original_force_ssl
     config.ssl_options = original_ssl_options
     config.assume_ssl = original_assume_ssl
