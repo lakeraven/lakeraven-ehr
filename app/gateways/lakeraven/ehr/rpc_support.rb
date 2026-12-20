@@ -8,9 +8,9 @@ require "rpms_rpc/fileman_date_parser"
 module Lakeraven
   module EHR
     # Shared helpers for the BPRM registration/scheduling/ADT twin gateways,
-    # which were retired unused (#542). No gateway calls RpcSupport now;
-    # AuditedBroker hangs off its broker (ADR 0005), so it stays until the
-    # audit moves to a client hook in rpms-rpc.
+    # which were retired unused (#542). LabGateway (#1337) runs its read on
+    # RpcSupport.broker, and AuditedBroker hangs off it (ADR 0005), so it
+    # stays until the audit moves to a client hook in rpms-rpc.
     #
     # Every reg/sched gateway follows the same shape: build a caret-delimited
     # payload, call one (or a few) RPMS RPCs through the backend client, parse the
