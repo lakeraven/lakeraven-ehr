@@ -28,6 +28,7 @@ module Lakeraven
       attribute :dispense_unit, :string
       attribute :refills, :integer
       attribute :days_supply, :integer
+      attribute :medication_reference, :string
 
       validates :patient_dfn, presence: true
       validates :medication_display, presence: true
@@ -154,7 +155,8 @@ module Lakeraven
           status: status,
           intent: intent,
           subject: patient_dfn ? { reference: "Patient/#{patient_dfn}" } : nil,
-          medicationCodeableConcept: build_medication_code,
+          medicationReference: build_medication_reference,
+          medicationCodeableConcept: (build_medication_code if medication_reference.blank?),
           authoredOn: authored_on&.iso8601,
           _authoredOn: build_authored_on_absent,
           dosageInstruction: build_dosage_instructions,
@@ -164,6 +166,14 @@ module Lakeraven
       end
 
       private
+
+      # The Medication resource RPMS holds an RxNorm code for (#1023); the
+      # inline concept stays for a drug with no such record.
+      def build_medication_reference
+        return nil if medication_reference.blank?
+
+        { reference: "Medication/#{medication_reference}", display: medication_display }.compact
+      end
 
       def build_medication_code
         return nil unless medication_code || medication_display

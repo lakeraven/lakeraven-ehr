@@ -21,7 +21,10 @@ module Lakeraven
       include PatientCompartment
 
       included do
-        rate_limit only: %i[index show]
+        # A type with no search route (Medication, #1023) defines
+        # .unrouted_reads before including the concern: a throttled action
+        # must be routed.
+        rate_limit only: %i[index show] - Array(try(:unrouted_reads))
 
         compartment_bound :index, param: :patient, require_param: true
         before_action :enforce_read_compartment!, only: :show

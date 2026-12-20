@@ -10,6 +10,12 @@ module Lakeraven
       def self.for_patient(dfn)
         RpmsRpc::Medication.active_for_patient(dfn.to_s)
       end
+
+      # The medication profile, which carries the RxNorm code RPMS holds for
+      # each order (#1023). The active list does not.
+      def self.profile_for_patient(dfn)
+        RpmsRpc::Medication.profile(dfn.to_s)
+      end
     end
   end
 end
