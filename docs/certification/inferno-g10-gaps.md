@@ -63,7 +63,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Requirement | State | Evidence | Issue |
 |---|---|---|---|
 | CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 12 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
-| Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | met | read and `_id`/`identifier`/`name`/`birthdate`/`gender`, all declared (`search_capabilities.rb`); `identifier` resolves the DFN and SSN systems; any other parameter is refused; `patient_search_parameters_test.rb` | #846 |
+| Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | met | read and `_id`/`identifier`/`name`/`birthdate`/`gender`, all declared (`search_capabilities.rb`); `identifier` resolves the DFN and SSN systems; `family` and any other undeclared parameter is refused with a 400; `POST _search` is not routed; `patient_search_parameters_test.rb` | #846 |
 | AllergyIntolerance: `patient`, read | met | search and read (`PatientScopedRead`); `clinical-status` added in #852; `fhir_read_by_id_test.rb`, live `live_fhir_read_test.rb` | #845 |
 | Condition (problems/health concerns): `patient`, `patient+category`, read | met | `patient`, `category` and `clinical-status` (#852); read (`PatientScopedRead`) | #845 |
 | Condition encounter-diagnosis profile | met | V POV rows (`Condition.from_pov_row`, `BGOVPOV RECENT`); live `live_fhir_read_test.rb` | #848 |

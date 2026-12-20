@@ -83,8 +83,11 @@ module Lakeraven
       # Each parameter here is declared in FHIR::SearchCapabilities.
       def resolve_patient_search
         results = if params[:_id].present?
+          # find_by_dfn reads "01" or "1abc" as 1, so the patient is kept only
+          # when the id it serves (its DFN, as PatientSerializer writes it) is
+          # the value sent.
           patient = Patient.find_by_dfn(params[:_id])
-          patient ? [ patient ] : []
+          patient && patient.dfn.to_s == params[:_id] ? [ patient ] : []
         elsif params.key?(:identifier)
           identifier_candidates(*patient_identifier)
         else
@@ -187,6 +190,7 @@ module Lakeraven
       end
 
       GENDERS = %w[male female other unknown].freeze
+      SINGLE_VALUED = %w[_id name gender].freeze
 
       # The result and format parameters every search honours
       # (FHIRSearchBundle, or the format negotiation for _format).
@@ -196,8 +200,17 @@ module Lakeraven
       # client that sent `family=` or `name:exact=` would read every patient
       # as matching it. A modifier is refused too, since the parameter it
       # names is applied without it. Path parameters Rails adds are not in
-      # the query string, so they are not read here.
+      # the query string, so they are not read here. Nor is a request body: a
+      # search that carries body parameters (form or JSON) is refused before
+      # anything else is read, so the search only ever reads the query string.
       def refuse_undeclared_search_parameters!
+        body = begin
+          request.request_parameters
+        rescue ActionDispatch::Http::Parameters::ParseError, ActionController::BadRequest
+          { "unparsable body" => nil }
+        end
+        return refuse_unsupported("request body", body.keys.join(", "), [ "parameters in the query string" ]) if body.any?
+
         declared = FHIR::SearchCapabilities.search_params_for("Patient").keys + RESULT_PARAMETERS
         undeclared = raw_query.keys.find { |key| declared.exclude?(key) }
         return unless undeclared
@@ -207,8 +220,14 @@ module Lakeraven
 
       # A value this filter cannot apply is refused, not skipped: skipping it
       # answers a search the client did not send. birthdate is a date parameter
-      # (FHIRSearchBundle), refused there.
+      # (FHIRSearchBundle), refused there. _id, name and gender are each one
+      # value: Rails would keep only the last of a repeat, and a comma list of
+      # ids would be read as one id. birthdate may repeat (a range).
       def validate_patient_search_values!
+        repeated = SINGLE_VALUED.find { |key| Array(raw_query[key]).length > 1 }
+        return refuse_search_parameter(repeated, "given once") if repeated
+        return refuse_search_parameter("_id", "one id") if params[:_id].to_s.include?(",")
+
         validate_patient_identifier! if raw_query.key?("identifier")
         return if performed?
         return unless params.key?(:gender) && GENDERS.exclude?(params[:gender])

@@ -85,8 +85,10 @@ module Lakeraven
                 documentation: "The DFN (urn:oid:2.16.840.1.113883.4.349) or SSN (http://hl7.org/fhir/sid/us-ssn), " \
                                "as system|value, a bare value in either system, or |value (matches none: every " \
                                "served identifier has a system). The DFN compares exactly; the SSN compares " \
-                               "as 9 digits, dashes ignored, and any other form matches no SSN. Any other " \
-                               "system, a list or a modifier is refused with a 400 OperationOutcome."
+                               "as 9 digits, dashes ignored, and any other form matches no SSN; an SSN RPMS " \
+                               "serves in another form (a pseudo-SSN with a letter, or one marked sensitive) " \
+                               "is not matched. Any other system, a list or a modifier is refused with a 400 " \
+                               "OperationOutcome."
               ),
               "name" => Param.new(type: "string", documentation: "Name, as the RPMS patient lookup matches it."),
               "birthdate" => DateParam.new(documentation: "The birth date. #{DATE_FORMS}", paths: [ %i[birthDate] ]),
