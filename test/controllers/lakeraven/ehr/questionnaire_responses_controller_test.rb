@@ -186,6 +186,34 @@ module Lakeraven
         assert_withheld
       end
 
+      test "a non-canonical patient id serves no screening and discloses none" do
+        [ "01", "001", "Patient/01" ].each do |param|
+          AuditEvent.delete_all
+          get BASE, params: { patient: param }, headers: @headers
+
+          refute_includes response.body, "QuestionnaireResponse\"", "patient=#{param} served a QuestionnaireResponse"
+          refute_includes response.body, "Little interest", "patient=#{param} leaked item text"
+          refute_includes response.body, "Feeling nervous", "patient=#{param} leaked item text"
+          body = JSON.parse(response.body)
+          entries = Array(body["entry"]).select { |e| e.dig("resource", "resourceType") == "QuestionnaireResponse" }
+          assert_empty entries, "patient=#{param} served #{entries.size} screening(s)"
+        end
+      end
+
+      test "a canonical search and read are audited against Patient 1" do
+        AuditEvent.delete_all
+        get BASE, params: { patient: "1" }, headers: @headers
+        assert_response :ok
+        search = AuditEvent.where(entity_type: "Patient").to_a
+        assert_equal [ "1" ], search.map(&:entity_identifier).uniq, "search audit rows: #{search.map { |e| [ e.entity_type, e.entity_identifier ] }.inspect}"
+
+        AuditEvent.delete_all
+        get "#{BASE}/1-#{@phq9.id}", headers: @headers
+        assert_response :ok
+        read = AuditEvent.where(entity_type: "Patient").to_a
+        assert_equal [ "1" ], read.map(&:entity_identifier).uniq, "read audit rows: #{read.map { |e| [ e.entity_type, e.entity_identifier ] }.inspect}"
+      end
+
       private
 
       def create_screening(dfn, key, answers, total:, band:, source: "clinician", administered_by: "99999")
