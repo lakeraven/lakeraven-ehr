@@ -18,7 +18,7 @@ A deploy pins an immutable `sha-<short>` tag, never `main`.
 | `RPMS_UCI` | no | Unset on either engine: the CIA client asks for the broker's own namespace. Set it only to run in another namespace |
 | `RAILS_FORCE_SSL` | no | Unset: TLS, terminated in front of the app (a load balancer). Exactly `false` serves plain HTTP, only for an app reachable solely inside a private network; any other value keeps TLS |
 | `RAILS_LOG_LEVEL` | no | Default `info` |
-| `DEMO_MODE` | no | Exactly `1` makes this the public demo: a test-environment banner on every page, and sign-in waits until the visitor accepts the demo's terms (#952). Unset, or any other value, shows neither |
+| `DEMO_MODE` | no | Exactly `1` makes this a demo instance: a test-environment banner on every page, and sign-in waits until the visitor accepts the demo's terms (#952). Its terms page wording and links come from the DEMO_TERMS_* rows below. Unset, or any other value, shows neither |
 | `DEMO_TERMS_KIND` | no | Exactly `public` or `reviewer` words the demo terms page for that kind of instance (#1306). Unset, or any other value, uses neutral wording that does not mention published sign-in pairs |
 | `DEMO_TERMS_URL` | no | An absolute `http(s)` URL of the full terms of use. Unset, or not such a URL, shows no link |
 | `DEMO_FEEDBACK_URL` | no | An absolute `http(s)` URL where visitors send feedback. Unset, or not such a URL, shows no feedback line |

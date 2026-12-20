@@ -75,10 +75,10 @@ module Lakeraven
       # forwarded header cannot choose a rate-limit or login bucket.
       attr_accessor :trust_forwarded_for
 
-      # A public demonstration, with synthetic data and published sign-in
-      # pairs (#952). When true, every page carries a test-environment banner
-      # and sign-in waits until the visitor accepts the demo's terms. Off
-      # unless DEMO_MODE is exactly "1", so a real deployment never shows it.
+      # A demo instance, with synthetic data (#952). When true, every page
+      # carries a test-environment banner and sign-in waits until the visitor
+      # accepts the demo's terms. Off unless DEMO_MODE is exactly "1", so a
+      # real deployment never shows it.
       attr_accessor :demo_mode
       # Per-deployment wording and links for the demo terms page (#1306), from
       # DEMO_TERMS_KIND ("public" or "reviewer"), DEMO_TERMS_URL (the full
@@ -134,10 +134,10 @@ module Lakeraven
 
       private
 
-      # The URL string when it is absolute http(s) with a host, else nil.
+      # The URL string when it is absolute http(s) with a host and no userinfo, else nil.
       def http_url(value)
         uri = URI.parse(value.to_s)
-        value.to_s if uri.is_a?(URI::HTTP) && uri.host.present?
+        value.to_s if uri.is_a?(URI::HTTP) && uri.host.present? && uri.userinfo.blank?
       rescue URI::InvalidURIError
         nil
       end
