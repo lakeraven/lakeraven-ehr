@@ -10,7 +10,7 @@ module Lakeraven
 
       before_action :enforce_patient_context!, only: :show
       before_action :enforce_patient_search_context!, only: :index
-      before_action :validate_patient_search_values!, only: :index
+      before_action :refuse_undeclared_search_parameters!, :validate_patient_search_values!, only: :index
 
       def index
         matches = resolve_patient_search
@@ -80,19 +80,18 @@ module Lakeraven
       # combine with AND. birthdate and gender used to apply only alongside
       # name, and _id discarded every other parameter, so `?birthdate=` alone
       # or `?_id=1&gender=male` returned patients the search had excluded.
-      # Each parameter here is declared in FHIR::SearchCapabilities; identifier
-      # is not (see there).
+      # Each parameter here is declared in FHIR::SearchCapabilities.
       def resolve_patient_search
         results = if params[:_id].present?
           patient = Patient.find_by_dfn(params[:_id])
           patient ? [ patient ] : []
-        elsif params[:identifier].present?
-          ssn = extract_ssn_from_identifier(params[:identifier])
-          ssn ? Patient.search_by_ssn(ssn) : []
+        elsif params.key?(:identifier)
+          identifier_candidates(*patient_identifier)
         else
           Patient.search(params[:name].to_s)
         end
-        results = filter_by_name(results) if params[:name].present? && (params[:_id].present? || params[:identifier].present?)
+        results = filter_by_identifier(results, *patient_identifier) if params.key?(:identifier)
+        results = filter_by_name(results) if params[:name].present? && (params[:_id].present? || params.key?(:identifier))
         if params.key?(:birthdate)
           results = results.select { |patient| date_searches_match?(fhir_without_race_ethnicity(patient)) }
         end
@@ -106,10 +105,65 @@ module Lakeraven
         patients.select { |p| named.include?(p.dfn.to_s) }
       end
 
-      def extract_ssn_from_identifier(identifier)
-        # Accept system|value format (e.g. http://hl7.org/fhir/sid/us-ssn|111-11-1111)
-        parts = identifier.split("|")
-        parts.length == 2 ? parts[1] : identifier
+      # The identifier systems PatientSerializer#build_identifiers serves.
+      DFN_SYSTEM = "urn:oid:2.16.840.1.113883.4.349"
+      SSN_SYSTEM = "http://hl7.org/fhir/sid/us-ssn"
+      IDENTIFIER_SYSTEMS = [ DFN_SYSTEM, SSN_SYSTEM ].freeze
+
+      # [system, value]: system is nil for a bare value and "" for `|value`.
+      # validate_patient_identifier! has already refused every other shape.
+      def patient_identifier
+        value = params[:identifier]
+        value.include?("|") ? value.split("|", 2) : [ nil, value ]
+      end
+
+      # Who the backend lookups name for this identifier. `|value` asks for
+      # an identifier with no system, and every served identifier has one.
+      # The SSN index answers with a thin row (the SSN without punctuation,
+      # no date of birth), so each SSN hit is re-read by its DFN and only a
+      # patient that re-reads is kept: every later filter sees the full
+      # patient. The SSN lookup is asked only for a value that is an SSN.
+      def identifier_candidates(system, value)
+        return [] if system == ""
+
+        by_dfn = Patient.find_by_dfn(value) if system.nil? || system == DFN_SYSTEM
+        ssn = ssn_digits(value) if system.nil? || system == SSN_SYSTEM
+        by_ssn = ssn ? Patient.search_by_ssn(ssn).filter_map { |row| Patient.find_by_dfn(row.dfn) } : []
+        ([ by_dfn ] + by_ssn).compact.uniq { |patient| patient.dfn.to_s }
+      end
+
+      # Compared as served: the backend lookups are looser than the
+      # identifier (find_by_dfn reads "01" as 1, and the SSN index ignores
+      # punctuation), so a patient matches only when its own resource carries
+      # this system and value. The DFN compares as an exact string. The SSN
+      # compares as 9 digits with dashes ignored: RPMS may store it dashed or
+      # not, and a value with any other character, or not 9 digits, never
+      # matches it. A bare value matches either identifier by its own rule. A
+      # loose backend hit never widens the match, and `_id` with an
+      # identifier must satisfy both.
+      def filter_by_identifier(patients, system, value)
+        patients.select do |patient|
+          Array(fhir_without_race_ethnicity(patient)[:identifier]).any? do |served|
+            (system.nil? || served[:system] == system) && served_identifier_matches?(served, value)
+          end
+        end
+      end
+
+      def served_identifier_matches?(served, value)
+        case served[:system]
+        when DFN_SYSTEM then served[:value] == value
+        when SSN_SYSTEM
+          ssn = ssn_digits(value)
+          !ssn.nil? && ssn == ssn_digits(served[:value])
+        else false
+        end
+      end
+
+      # The 9 digits of an SSN written with or without dashes, or nil when the
+      # value is anything else.
+      def ssn_digits(value)
+        digits = value.to_s.delete("-")
+        digits if digits.match?(/\A\d{9}\z/)
       end
 
       # Compared as served: PatientSerializer is what turns RPMS sex into a
@@ -134,13 +188,48 @@ module Lakeraven
 
       GENDERS = %w[male female other unknown].freeze
 
+      # The result and format parameters every search honours
+      # (FHIRSearchBundle, or the format negotiation for _format).
+      RESULT_PARAMETERS = %w[_count _offset _sort _include _revinclude _elements _format].freeze
+
+      # A parameter this search does not apply is refused, not ignored: a
+      # client that sent `family=` or `name:exact=` would read every patient
+      # as matching it. A modifier is refused too, since the parameter it
+      # names is applied without it. Path parameters Rails adds are not in
+      # the query string, so they are not read here.
+      def refuse_undeclared_search_parameters!
+        declared = FHIR::SearchCapabilities.search_params_for("Patient").keys + RESULT_PARAMETERS
+        undeclared = raw_query.keys.find { |key| declared.exclude?(key) }
+        return unless undeclared
+
+        refuse_unsupported(undeclared, Array(raw_query[undeclared]).first.to_s, declared)
+      end
+
       # A value this filter cannot apply is refused, not skipped: skipping it
       # answers a search the client did not send. birthdate is a date parameter
       # (FHIRSearchBundle), refused there.
       def validate_patient_search_values!
+        validate_patient_identifier! if raw_query.key?("identifier")
+        return if performed?
         return unless params.key?(:gender) && GENDERS.exclude?(params[:gender])
 
         refuse_search_parameter("gender", "one of #{GENDERS.join(', ')}")
+      end
+
+      # One identifier, as system|value, |value or value, in a system this
+      # server serves. A list (repeated or comma-separated) is refused rather
+      # than matched as any of them, as is a system with no value.
+      def validate_patient_identifier!
+        values = Array(raw_query["identifier"])
+        value = values.first.to_s
+        if values.length != 1 || value.empty? || value.count("|") > 1 || value.include?(",") || value.end_with?("|")
+          return refuse_search_parameter("identifier", "one system|value, |value or value")
+        end
+
+        system, = patient_identifier
+        return if system.nil? || system == "" || IDENTIFIER_SYSTEMS.include?(system)
+
+        refuse_unsupported("identifier", system, IDENTIFIER_SYSTEMS)
       end
     end
   end
