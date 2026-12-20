@@ -9,6 +9,8 @@ require "lakeraven/ehr/engine"
 module Lakeraven
   module EHR
     class Configuration
+      DEMO_TERMS_KINDS = %w[public reviewer].freeze
+
       attr_accessor :tenant_resolver, :facility_resolver, :eligibility_adapter
 
       # The backend the gateways talk to, by its BackendRegistry name.
@@ -73,14 +75,29 @@ module Lakeraven
       # forwarded header cannot choose a rate-limit or login bucket.
       attr_accessor :trust_forwarded_for
 
-      # A public demonstration, with synthetic data and published sign-in
-      # pairs (#952). When true, every page carries a test-environment banner
-      # and sign-in waits until the visitor accepts the demo's terms. Off
-      # unless DEMO_MODE is exactly "1", so a real deployment never shows it.
+      # A demo instance, with synthetic data (#952). When true, every page
+      # carries a test-environment banner and sign-in waits until the visitor
+      # accepts the demo's terms. Off unless DEMO_MODE is exactly "1", so a
+      # real deployment never shows it.
       attr_accessor :demo_mode
-      # Where the demo's full terms are published, and where its visitors
-      # leave feedback. The disclaimer links both.
-      attr_accessor :demo_terms_url, :demo_feedback_url
+      # Per-deployment wording and links for the demo terms page (#1306), from
+      # DEMO_TERMS_KIND ("public" or "reviewer"), DEMO_TERMS_URL (the full
+      # terms) and DEMO_FEEDBACK_URL (where visitors leave feedback). All
+      # default to nil: a deployment names its own, and the page never points
+      # at an outside address or claims to be public unless told to.
+      attr_reader :demo_terms_kind, :demo_terms_url, :demo_feedback_url
+
+      def demo_terms_kind=(value)
+        @demo_terms_kind = DEMO_TERMS_KINDS.include?(value) ? value : nil
+      end
+
+      def demo_terms_url=(value)
+        @demo_terms_url = http_url(value)
+      end
+
+      def demo_feedback_url=(value)
+        @demo_feedback_url = http_url(value)
+      end
 
       # The TIU DOCUMENT DEFINITION (#8925.1) a progress note written from
       # the chart is filed under (#1001), from PROGRESS_NOTE_TITLE_IEN when
@@ -96,8 +113,9 @@ module Lakeraven
       def initialize
         @progress_note_title_ien = positive_ien(ENV["PROGRESS_NOTE_TITLE_IEN"])
         @demo_mode = ENV["DEMO_MODE"] == "1"
-        @demo_terms_url = "https://openrpms.org/demo"
-        @demo_feedback_url = "https://github.com/afomi/open-rpms-website/issues"
+        self.demo_terms_kind = ENV["DEMO_TERMS_KIND"]
+        self.demo_terms_url = ENV["DEMO_TERMS_URL"]
+        self.demo_feedback_url = ENV["DEMO_FEEDBACK_URL"]
         @product_name = "Lakeraven EHR"
         @trust_forwarded_for = true
         @session_idle_limit = 30.minutes
@@ -115,6 +133,14 @@ module Lakeraven
       end
 
       private
+
+      # The URL string when it is absolute http(s) with a host and no userinfo, else nil.
+      def http_url(value)
+        uri = URI.parse(value.to_s)
+        value.to_s if uri.is_a?(URI::HTTP) && uri.host.present? && uri.userinfo.blank?
+      rescue URI::InvalidURIError
+        nil
+      end
 
       def positive_ien(value)
         return unless value.is_a?(String) && value.match?(TITLE_IEN_FORMAT)
