@@ -252,6 +252,7 @@ module Lakeraven
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
+        "lakeraven/ehr/related_people#show",
         "lakeraven/ehr/encounters#show",
         "lakeraven/ehr/coverage_eligibility_requests#create",
         "lakeraven/ehr/measure_reports#index",
@@ -601,6 +602,10 @@ module Lakeraven
         } },
         { path: "/lakeraven-ehr/Procedure/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
+        } },
+        { path: "/lakeraven-ehr/RelatedPerson/1-emergency-contact", method: :get, setup: -> {
+          RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+            with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
         } },
         { path: "/lakeraven-ehr/Encounter/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,

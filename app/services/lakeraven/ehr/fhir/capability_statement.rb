@@ -39,6 +39,7 @@ module Lakeraven
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "RelatedPerson" => %w[us-core-relatedperson],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -61,6 +62,9 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "RelatedPerson" =>
+            "The emergency contact and next of kin on the RPMS patient record, through rpms-rpc. " \
+            "Read by id only: <dfn>-emergency-contact and <dfn>-next-of-kin.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

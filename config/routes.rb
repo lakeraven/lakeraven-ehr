@@ -144,6 +144,7 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :service_requests, path: "ServiceRequest", only: %i[index show]
     resources :immunizations, path: "Immunization", only: %i[index show]
     resources :procedures, path: "Procedure", only: %i[index show]
+    resources :related_people, path: "RelatedPerson", only: %i[show]
     resources :coverage_eligibility_requests, path: "CoverageEligibilityRequest", only: %i[create]
     resources :measures, path: "Measure", only: %i[index]
     resources :measure_reports, path: "MeasureReport", only: %i[index]

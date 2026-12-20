@@ -21,10 +21,16 @@ module Lakeraven
       include PatientCompartment
 
       included do
-        rate_limit only: %i[index show]
+        rate_limit only: patient_scoped_actions
 
-        compartment_bound :index, param: :patient, require_param: true
+        compartment_bound :index, param: :patient, require_param: true if patient_scoped_actions.include?(:index)
         before_action :enforce_read_compartment!, only: :show
+      end
+
+      class_methods do
+        # A read-by-id-only type declares `def self.patient_scoped_actions = %i[show]`
+        # before including this, so no action it does not route is throttled.
+        def patient_scoped_actions = %i[index show]
       end
 
       def index
