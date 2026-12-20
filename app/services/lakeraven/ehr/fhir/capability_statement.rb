@@ -87,8 +87,7 @@ module Lakeraven
         # backend does not provide. A type left with no interactions is
         # dropped. Resolved on each call, because the backend can change.
         # SmartDiscovery#scopes_supported reads this same map.
-        def self.served_interactions_by_type(route_set = Engine.routes)
-          routed = RoutedCapabilities.call(route_set)
+        def self.served_interactions_by_type(route_set = Engine.routes, routed = RoutedCapabilities.call(route_set))
           types = SOURCES.keys.select { |type| routed.key?(type) } | routed.keys
           types.each_with_object({}) do |type, served|
             interactions = routed[type][:interactions].reject { |interaction| interaction_withheld?(type, interaction) }
@@ -157,7 +156,7 @@ module Lakeraven
 
         def served_resources
           routed = RoutedCapabilities.call(@routes)
-          self.class.served_interactions_by_type(@routes).map do |type, interactions|
+          self.class.served_interactions_by_type(@routes, routed).map do |type, interactions|
             resource(type, interactions, routed.fetch(type)[:operations])
           end
         end
