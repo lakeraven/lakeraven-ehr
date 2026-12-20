@@ -122,10 +122,10 @@ class FhirSearchPagingTest < ActionDispatch::IntegrationTest
   end
 
   test "links repeat the search, with this page's _count and _offset" do
-    get "/lakeraven-ehr/Patient", params: { name: "", _count: "1", _offset: "1" }, headers: @headers
+    get "/lakeraven-ehr/Patient", params: { birthdate: "ge1900", _count: "1", _offset: "1" }, headers: @headers
 
     self_query = query_of(link("self"))
-    assert_equal({ "name" => "", "_count" => "1", "_offset" => "1" }, self_query)
+    assert_equal({ "birthdate" => "ge1900", "_count" => "1", "_offset" => "1" }, self_query)
     assert_equal "2", query_of(link("next"))["_offset"]
     assert_equal "0", query_of(link("previous"))["_offset"]
     assert URI(link("self")).path.end_with?("/lakeraven-ehr/Patient"), link("self")
@@ -251,13 +251,17 @@ class FhirSearchPagingTest < ActionDispatch::IntegrationTest
 
   FHIR_SEARCH_PATHS.each do |path|
     test "#{path} pages: a Bundle with self link, and a bad _count is a 400" do
-      search = path.end_with?("/Location") ? { name: "CLINIC" } : { patient: "1" }
+      # Patient declares no `patient` parameter (it would be refused); its own is _id.
+      search = if path.end_with?("/Location") then { name: "CLINIC" }
+      elsif path.end_with?("/Patient") then { _id: "1" }
+      else { patient: "1" }
+      end
       get path, params: search, headers: @headers
       assert_response :ok
       assert_equal "Bundle", bundle["resourceType"]
       assert_equal "20", query_of(link("self"))["_count"]
 
-      get path, params: { patient: "1", _count: "abc" }, headers: @headers
+      get path, params: search.merge(_count: "abc"), headers: @headers
       assert_response :bad_request
       assert_equal "OperationOutcome", bundle["resourceType"]
     end

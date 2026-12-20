@@ -73,14 +73,23 @@ module Lakeraven
         # their entries are the backend rows with a resourceType added, not
         # FHIR elements a search parameter could name. MeasureReport always
         # returns an empty Bundle.
-        #
-        # Patient's `identifier` is not declared: PatientsController drops the
-        # system and searches SSN, so a value in any other system finds
-        # nothing. It is declared when it resolves the system it is given.
         RESOURCES = {
           "Patient" => {
             search: {
               "_id" => Param.new(type: "token", documentation: "The patient's DFN."),
+              # A Param, not a Token: PatientsController resolves it through the
+              # RPMS lookups, re-reads each hit by DFN, then keeps only patients
+              # that serve the pair.
+              "identifier" => Param.new(
+                type: "token",
+                documentation: "The DFN (urn:oid:2.16.840.1.113883.4.349) or SSN (http://hl7.org/fhir/sid/us-ssn), " \
+                               "as system|value, a bare value in either system, or |value (matches none: every " \
+                               "served identifier has a system). The DFN compares exactly; the SSN compares " \
+                               "as 9 digits, dashes ignored, and any other form matches no SSN; an SSN RPMS " \
+                               "serves in another form (a pseudo-SSN with a letter, or one marked sensitive) " \
+                               "is not matched. Any other system, a list or a modifier is refused with a 400 " \
+                               "OperationOutcome."
+              ),
               "name" => Param.new(type: "string", documentation: "Name, as the RPMS patient lookup matches it."),
               "birthdate" => DateParam.new(documentation: "The birth date. #{DATE_FORMS}", paths: [ %i[birthDate] ]),
               "gender" => Param.new(type: "token", documentation: "male, female, other or unknown.")

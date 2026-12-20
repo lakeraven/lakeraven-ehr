@@ -165,11 +165,15 @@ class ClinicalAuditFailsClosedTest < ActionDispatch::IntegrationTest
   test "a non-DFN query id on a Patient search records a row, not a 503" do
     setup_auth(scopes: "system/*.read")
 
+    # `id` is not a Patient search parameter, so the search is refused (400),
+    # and a refused search is still audited.
     get "/lakeraven-ehr/Patient", params: { id: "abc" }, headers: @headers
 
-    assert_response :ok
-    refute_nil Lakeraven::EHR::AuditEvent.order(:id).last,
-      "the malformed-identifier probe left no audit trail"
+    assert_response :bad_request
+    event = Lakeraven::EHR::AuditEvent.order(:id).last
+    refute_nil event, "the malformed-identifier probe left no audit trail"
+    assert_equal "4", event.outcome
+    assert_nil event.entity_identifier
   end
 
   # The determined 404 must stay a recorded 404: on main this probe got 404
