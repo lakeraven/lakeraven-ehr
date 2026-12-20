@@ -5,12 +5,9 @@ module Lakeraven
     module FHIR
       # The server's CapabilityStatement, served at /metadata (#574).
       #
-      # Built from an explicit map, not scraped from the router: a route does
-      # not say whether an interaction works, and a route can name a controller
-      # that does not exist.
-      # A map can be wrong too, so the test checks it against the routes and
-      # the wire in both directions: a declared capability that does not work
-      # fails, and a routed one that is not declared fails.
+      # Built from the router (RoutedCapabilities), failing closed: a route to
+      # a controller or action that does not exist declares nothing. Profiles
+      # and source prose stay as maps because a route cannot say them.
       #
       # Search parameters come from SearchCapabilities, which is also what
       # FHIRSearchBundle enforces, so there is one list of them, not two.
@@ -45,63 +42,55 @@ module Lakeraven
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
-        # What each routed type supports, and where its data comes from:
-        # integrators were told in prose which resources are live and which
-        # are not, and this is where a client can read it.
-        RESOURCES = {
-          "Patient" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "Practitioner" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "Organization" => { interactions: %w[read], source: "RPMS, through rpms-rpc." },
-          "Location" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "AllergyIntolerance" => {
-            interactions: %w[read search-type],
-            source: "RPMS, through rpms-rpc, plus a deployment's supplemental allergy provider when one is configured."
-          },
-          "Condition" => {
-            interactions: %w[read search-type],
-            source: "The RPMS problem list and the diagnoses on RPMS visits, through rpms-rpc."
-          },
-          "MedicationRequest" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "Observation" => {
-            interactions: %w[read search-type],
-            source: "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
-                    "when one is configured."
-          },
-          "Encounter" => { interactions: %w[read search-type], source: "RPMS visits, through rpms-rpc." },
-          "ServiceRequest" => { interactions: %w[read search-type], source: "RPMS referrals, through rpms-rpc." },
-          "Immunization" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "Procedure" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
-          "AuditEvent" => { interactions: %w[read search-type], source: "This server's own audit log." },
-          "Measure" => { interactions: %w[search-type], source: "Measure definitions shipped with the engine." },
-          "MeasureReport" => {
-            interactions: %w[search-type], source: "Not served yet: a search always returns an empty Bundle."
-          },
-          "ValueSet" => {
-            interactions: %w[read search-type],
-            source: "ValueSet JSON files the host app contributes (TerminologyService.additional_valueset_paths). " \
-                    "With IRIS or VSAC terminology configured, search returns an empty Bundle and read returns 404.",
-            operations: [ { name: "expand", definition: "http://hl7.org/fhir/OperationDefinition/ValueSet-expand" } ]
-          },
-          "CoverageEligibilityRequest" => {
-            interactions: %w[create],
-            source: "Create takes patient_dfn, coverage_type, provider_npi, service_date and purpose as request " \
-                    "parameters, not a CoverageEligibilityRequest resource, and returns the response the " \
-                    "configured eligibility adapter gives."
-          }
+        # Where each routed type's data comes from: integrators were told in
+        # prose which resources are live and which are not, and this is where
+        # a client can read it. A route cannot say it, so it stays a map.
+        SOURCES = {
+          "Patient" => "RPMS, through rpms-rpc.",
+          "Practitioner" => "RPMS, through rpms-rpc.",
+          "Organization" => "RPMS, through rpms-rpc.",
+          "Location" => "RPMS, through rpms-rpc.",
+          "AllergyIntolerance" =>
+            "RPMS, through rpms-rpc, plus a deployment's supplemental allergy provider when one is configured.",
+          "Condition" => "The RPMS problem list and the diagnoses on RPMS visits, through rpms-rpc.",
+          "MedicationRequest" => "RPMS, through rpms-rpc.",
+          "Observation" =>
+            "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
+            "when one is configured.",
+          "Encounter" => "RPMS visits, through rpms-rpc.",
+          "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
+          "Immunization" => "RPMS, through rpms-rpc.",
+          "Procedure" => "RPMS, through rpms-rpc.",
+          "AuditEvent" => "This server's own audit log.",
+          "Measure" => "Measure definitions shipped with the engine.",
+          "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",
+          "ValueSet" =>
+            "ValueSet JSON files the host app contributes (TerminologyService.additional_valueset_paths). " \
+            "With IRIS or VSAC terminology configured, search returns an empty Bundle and read returns 404.",
+          "CoverageEligibilityRequest" =>
+            "Create takes patient_dfn, coverage_type, provider_npi, service_date and purpose as request " \
+            "parameters, not a CoverageEligibilityRequest resource, and returns the response the " \
+            "configured eligibility adapter gives."
+        }.freeze
+
+        # The OperationDefinition for a routed [type, operation]; a routed
+        # operation with no entry here is served but not declared.
+        OPERATION_DEFINITIONS = {
+          %w[ValueSet expand] => "http://hl7.org/fhir/OperationDefinition/ValueSet-expand"
         }.freeze
 
         def self.call(...) = new(...).to_fhir
 
         # What /metadata serves right now: each type mapped to the interactions
-        # the current backend provides. RESOURCES stays the list of what the
-        # engine can serve. An interaction is kept unless
+        # the current backend provides, from RoutedCapabilities. An interaction is kept unless
         # capability_for_fhir_interaction names a capability the current
         # backend does not provide. A type left with no interactions is
         # dropped. Resolved on each call, because the backend can change.
         # SmartDiscovery#scopes_supported reads this same map.
-        def self.served_interactions_by_type
-          RESOURCES.each_with_object({}) do |(type, declaration), served|
-            interactions = declaration[:interactions].reject { |interaction| interaction_withheld?(type, interaction) }
+        def self.served_interactions_by_type(route_set = Engine.routes, routed = RoutedCapabilities.call(route_set))
+          types = SOURCES.keys.select { |type| routed.key?(type) } | routed.keys
+          types.each_with_object({}) do |type, served|
+            interactions = routed[type][:interactions].reject { |interaction| interaction_withheld?(type, interaction) }
             served[type] = interactions unless interactions.empty?
           end
         end
@@ -112,9 +101,10 @@ module Lakeraven
         end
         private_class_method :interaction_withheld?
 
-        def initialize(base_url:, token_endpoint:)
+        def initialize(base_url:, token_endpoint:, routes: Engine.routes)
           @base_url = base_url
           @token_endpoint = token_endpoint
+          @routes = routes
         end
 
         def to_fhir
@@ -165,18 +155,23 @@ module Lakeraven
         end
 
         def served_resources
-          self.class.served_interactions_by_type.map do |type, interactions|
-            resource(type, RESOURCES.fetch(type).merge(interactions: interactions))
+          routed = RoutedCapabilities.call(@routes)
+          self.class.served_interactions_by_type(@routes, routed).map do |type, interactions|
+            resource(type, interactions, routed.fetch(type)[:operations])
           end
         end
 
-        def resource(type, declaration)
+        def resource(type, interactions, operations)
+          defined_operations = operations.filter_map do |name|
+            definition = OPERATION_DEFINITIONS[[ type, name ]]
+            { name: name, definition: definition } if definition
+          end
           {
             type: type,
-            documentation: declaration[:source],
+            documentation: SOURCES[type],
             supportedProfile: US_CORE_PROFILES[type],
-            interaction: declaration[:interactions].map { |code| { code: code } },
-            operation: declaration[:operations]
+            interaction: interactions.map { |code| { code: code } },
+            operation: defined_operations.presence
           }.compact.merge(SearchCapabilities.resource_capabilities(type))
         end
       end

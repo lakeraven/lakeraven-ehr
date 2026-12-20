@@ -31,7 +31,10 @@
         <% if a.reaction.present? %>
           <span class="font-normal text-slate-600">
             &middot; <%= a.reaction %>
-            (<span class="<%= { "severe" => "font-bold text-red-700", "moderate" => "font-bold text-amber-700", "mild" => "font-bold text-blue-700" }[a.severity.to_s.downcase] %>"><%= a.severity %></span>)
+            <%# Severity is only recorded for an observed reaction; omit the parentheses when absent. %>
+            <% if a.severity.present? %>
+              (<span class="<%= { "severe" => "font-bold text-red-700", "moderate" => "font-bold text-amber-700", "mild" => "font-bold text-blue-700" }[a.severity.to_s.downcase] %>"><%= a.severity %></span>)
+            <% end %>
           </span>
         <% end %>
       </span>
@@ -56,6 +59,11 @@
   <% if screenings_allowed? %>
     <%= link_to "Screenings",
           patient_screenings_path(@patient.dfn),
+          class: "button-secondary no-underline" %>
+  <% end %>
+  <% if lab_results_allowed? %>
+    <%= link_to "Lab results",
+          patient_lab_results_path(request.path_parameters[:dfn]),
           class: "button-secondary no-underline" %>
   <% end %>
   <%= link_to "Consents",

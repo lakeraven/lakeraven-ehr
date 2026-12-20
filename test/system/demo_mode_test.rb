@@ -32,15 +32,26 @@ class DemoModeTest < ActionDispatch::SystemTestCase
 
   setup do
     Lakeraven::EHR::LoginThrottle.reset!
-    @demo_mode_was = Lakeraven::EHR.configuration.demo_mode
+    config = Lakeraven::EHR.configuration
+    @demo_mode_was = config.demo_mode
+    @terms_was = %i[demo_terms_kind demo_terms_url demo_feedback_url].to_h do |k|
+      [ k, config.public_send(k) ]
+    end
   end
 
   teardown do
-    Lakeraven::EHR.configuration.demo_mode = @demo_mode_was
+    config = Lakeraven::EHR.configuration
+    config.demo_mode = @demo_mode_was
+    config.demo_terms_kind = @terms_was[:demo_terms_kind]
+    config.demo_terms_url = @terms_was[:demo_terms_url]
+    config.demo_feedback_url = @terms_was[:demo_feedback_url]
   end
 
   test "with demo mode on, the banner is on the sign-in and signed-in pages, and sign-in waits for the terms" do
     Lakeraven::EHR.configuration.demo_mode = true
+    Lakeraven::EHR.configuration.demo_terms_kind = "public"
+    Lakeraven::EHR.configuration.demo_feedback_url = "https://feedback.example.test/demo"
+    Lakeraven::EHR.configuration.demo_terms_url = "https://terms.example.test/demo"
 
     visit "/lakeraven-ehr/login"
     evidence "on-1-terms"
@@ -49,8 +60,8 @@ class DemoModeTest < ActionDispatch::SystemTestCase
     assert_selector "#demo-terms li", text: "It is a test system, with synthetic data only."
     assert_selector "#demo-terms li", text: "Never enter real patient information."
     assert_selector "#demo-terms li", text: "No promise of uptime or of keeping data."
-    assert_selector "#demo-terms a[href='https://github.com/afomi/open-rpms-website/issues']", text: "Open an issue"
-    assert_selector "a[href='https://openrpms.org/demo']", text: "Read the full terms of use"
+    assert_selector "#demo-terms a[href='https://feedback.example.test/demo']", text: "Send feedback"
+    assert_selector "a[href='https://terms.example.test/demo']", text: "Read the full terms of use"
     assert_no_field "Access code"
 
     click_on "I accept these terms"
