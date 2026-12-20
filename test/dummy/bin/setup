@@ -26,6 +26,9 @@ FileUtils.chdir APP_ROOT do
   system! "bin/rails db:prepare"
   system! "bin/rails db:reset" if ARGV.include?("--reset")
 
+  puts "\n== Seeding development data (synthetic consent templates) =="
+  system! "bin/rails db:seed"
+
   # Every engine page links the Tailwind build; bin/dev keeps it current after this.
   puts "\n== Building Tailwind CSS =="
   system! "bin/rails tailwindcss:build"
