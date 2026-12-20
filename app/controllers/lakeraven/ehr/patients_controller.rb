@@ -210,7 +210,8 @@ module Lakeraven
       # every applied key is spelled as sent and is one the log filter
       # recognises; values stay free to be encoded. A Patient parameter given
       # as a bare key (`birthdate`, no `=`) has no value to apply, so it is
-      # refused rather than read as absent.
+      # refused rather than read as absent. Empty segments (`?&name=DOE`) are
+      # dropped before these checks.
       def refuse_undeclared_search_parameters!
         body = begin
           request.request_parameters
@@ -219,7 +220,7 @@ module Lakeraven
         end
         return refuse_unsupported("request body", body.keys.join(", "), [ "parameters in the query string" ]) if body.any?
 
-        parts = request.query_string.split("&")
+        parts = request.query_string.split("&").reject(&:empty?)
         encoded = parts.map { |part| part.split("=", 2).first }.find { |name| name.include?("%") }
         return refuse_encoded_parameter_name(encoded) if encoded
 
