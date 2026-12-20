@@ -17,13 +17,13 @@ module Lakeraven
 
       rate_limit only: :create, login_throttle: true
 
-      # The public demo's terms, accepted for this browser session (#952). A
+      # The demo's terms, accepted for this browser session (#952). A
       # cookie of its own, with no expiry, so the browser forgets it when it
       # closes, and the session resets at sign-in and sign-out leave it alone.
       DEMO_TERMS_COOKIE = :lakeraven_ehr_demo_terms
 
       def new
-        # In the public demo the terms come first: the sign-in form waits.
+        # In a demo instance the terms come first: the sign-in form waits.
         render :demo_terms unless demo_terms_accepted?
       end
 
