@@ -27,6 +27,7 @@ module Lakeraven
           return render :show, status: :unprocessable_entity
         end
 
+        @rpms_lead = "The search could not be completed."
         @concepts = TerminologyGateway.search(@query)
         @words = TerminologyGateway.words_starting(@query)
       end

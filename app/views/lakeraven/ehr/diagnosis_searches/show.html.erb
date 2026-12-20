@@ -40,7 +40,7 @@
       id="diagnosis-search-results"
       class="data-table"
     >
-      <caption class="sr-only">
+      <caption>
         <%= pluralize(@concepts.size, "SNOMED CT concept") %> matching “<%= @query %>”.
       </caption>
       <thead>
@@ -56,11 +56,13 @@
             data-concept-id="<%= concept[:concept_id] %>"
           >
             <th scope="row">
-              <%= link_to concept[:term],
+              <%= link_to concept[:fsn].presence || concept[:preferred_term],
                     diagnosis_concept_path(concept[:dts_id]) %>
-              <% if concept[:fsn].present? && concept[:fsn] != concept[:term] %>
-                <span class="block text-sm text-slate-600"><%= concept[:fsn] %></span>
-              <% end %>
+              <ul class="text-sm text-slate-600">
+                <% concept[:terms].each do |term| %>
+                  <li data-term><%= term %></li>
+                <% end %>
+              </ul>
             </th>
             <td data-snomed><%= concept[:concept_id] %></td>
             <td data-icd><%= concept[:icd].presence&.join(", ") || "None mapped" %></td>
