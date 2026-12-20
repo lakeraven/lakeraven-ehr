@@ -171,6 +171,62 @@ module Lakeraven
         refute_includes response.body, "searchset"
       end
 
+      test "a request with no RPMS identity is the 503 every other FHIR type answers" do
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, 1) { |*, **| raise ::RpmsRpc::NotConfiguredError, "no connection" }
+        get "/lakeraven-ehr/Specimen", params: { patient: "1" }, headers: @headers
+        assert_response :service_unavailable
+        outcome = parse
+        assert_equal "OperationOutcome", outcome["resourceType"]
+        assert_equal "This request has no RPMS connection of its own.", outcome.dig("issue", 0, "diagnostics")
+      end
+
+      test "an RPMS refusal is a 403 OperationOutcome that never carries the refusal's message" do
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, 1) { |*, **| raise ::RpmsRpc::Client::RpcRefusedError, "BROKER-DETAIL-XYZZY" }
+        get "/lakeraven-ehr/Specimen", params: { patient: "1" }, headers: @headers
+        assert_response :forbidden
+        outcome = parse
+        assert_equal "OperationOutcome", outcome["resourceType"]
+        assert_equal "forbidden", outcome.dig("issue", 0, "code")
+        refute_includes response.body, "BROKER-DETAIL-XYZZY"
+        refute_includes response.body, "searchset"
+      end
+
+      test "a non-canonical patient id is never a 500" do
+        get "/lakeraven-ehr/Specimen", params: { patient: "01" }, headers: @headers
+        refute_equal 500, response.status, "patient=01 answered 500"
+        # The compartment check compares ids exactly ("01" is not "1" for a token bound to patient 1),
+        # so "01" is answered as an id that names no patient, never as patient 1's specimens.
+        get "/lakeraven-ehr/Specimen", params: { patient: "no-such-patient" }, headers: @headers
+        unknown = response.status
+        get "/lakeraven-ehr/Specimen", params: { patient: "01" }, headers: @headers
+        assert_equal unknown, response.status
+        refute_includes response.body, "searchset" unless unknown == 200
+      end
+
+      test "two released rows identical in every field get distinct ids that are stable across reads" do
+        twin = self.class.row(collected: Time.new(2026, 11, 3, 9, 0), specimen: "SERUM")
+        answer([ twin, twin.dup ])
+        first = specimens.map { |r| r["id"] }
+        assert_equal 2, first.size
+        assert_equal first.uniq, first
+        assert_equal first, specimens.map { |r| r["id"] }
+      end
+
+      test "the read asks RPMS up to the site's today, not the app host's" do
+        site_now = Time.new(2031, 1, 2, 20, 0)
+        previous = SiteTime.reader
+        SiteTime.reader = -> { site_now }
+        SiteTime.reset
+        begin
+          specimens
+          to = RpmsStandIn.calls(RpmsRpc::Lab, :results).last[:kwargs][:to]
+          assert_equal site_now.to_date, to.to_date
+        ensure
+          SiteTime.reader = previous
+          SiteTime.reset
+        end
+      end
+
       test "metadata declares Specimen read and search-type with _id and patient, a source, and no US Core profile" do
         get "/lakeraven-ehr/metadata"
         resource = parse.dig("rest", 0, "resource").find { |r| r["type"] == "Specimen" }
