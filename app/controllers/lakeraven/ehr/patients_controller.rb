@@ -222,10 +222,14 @@ module Lakeraven
       # answers a search the client did not send. birthdate is a date parameter
       # (FHIRSearchBundle), refused there. _id, name and gender are each one
       # value: Rails would keep only the last of a repeat, and a comma list of
-      # ids would be read as one id. birthdate may repeat (a range).
+      # ids would be read as one id. A blank _id or name (`name=`, or `name`
+      # with no `=`) is refused, not read as absent. birthdate may repeat (a range).
       def validate_patient_search_values!
         repeated = SINGLE_VALUED.find { |key| Array(raw_query[key]).length > 1 }
         return refuse_search_parameter(repeated, "given once") if repeated
+
+        blank = %w[_id name].find { |key| raw_query.key?(key) && raw_query[key].to_s.strip.empty? }
+        return refuse_search_parameter(blank, "a non-blank value") if blank
         return refuse_search_parameter("_id", "one id") if params[:_id].to_s.include?(",")
 
         validate_patient_identifier! if raw_query.key?("identifier")
