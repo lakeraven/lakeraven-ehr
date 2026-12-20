@@ -62,17 +62,26 @@ module Lakeraven
       end
 
       # chart_page: the banner sits on that patient's own chart, which has
-      # nothing to link back to. Otherwise the link goes to the displayed
-      # patient only, and only for a canonical positive dfn.
-      def self.for_patient(patient, allergies:, show_clear:, chart_page: false)
+      # nothing to link back to. open_dfn: the session's open patient. The
+      # link goes to the displayed patient only when its canonical dfn is
+      # positive and equals the canonical open dfn. No open_dfn, no link.
+      def self.for_patient(patient, allergies:, show_clear:, chart_page: false, open_dfn: nil)
         new(
           empty: false,
           show_clear: show_clear,
           demographics: patient && Demographics.from_patient(patient),
           allergies: allergies,
-          chart_link_dfn: (Patient.canonical_dfn(patient.dfn) if patient && !chart_page)
+          chart_link_dfn: linkable_dfn(patient, open_dfn, chart_page)
         )
       end
+
+      def self.linkable_dfn(patient, open_dfn, chart_page)
+        return nil if patient.nil? || chart_page
+
+        dfn = Patient.canonical_dfn(patient.dfn)
+        dfn if dfn && dfn == Patient.canonical_dfn(open_dfn)
+      end
+      private_class_method :linkable_dfn
 
       def initialize(empty:, show_clear:, demographics:, allergies:, notice: nil, chart_link_dfn: nil)
         @empty = empty
