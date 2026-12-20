@@ -17,6 +17,21 @@ module Lakeraven
         @instance = new
       end
 
+      # The Provenance of each resource served for a patient (#1017), derived,
+      # not stored: RPMS says what the record is but not who entered it or
+      # when, so the author and the recorded date are stated unknown. Ids are
+      # "<type>-<record id>" (the caller prefixes the patient,
+      # FHIR::PatientScopedId); a resource with no id has no Provenance.
+      def self.derived_for(patient_dfn, resources)
+        resources.filter_map do |resource|
+          next if resource[:id].blank?
+
+          type = resource[:resourceType]
+          Provenance.new(fhir_id: "#{type.underscore.dasherize}-#{resource[:id]}", target_type: type,
+                         target_id: FHIR::PatientScopedId.build(patient_dfn, resource[:id]), agent_type: "author")
+        end
+      end
+
       def add(provenance)
         @records << provenance
       end

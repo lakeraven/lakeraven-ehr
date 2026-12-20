@@ -42,6 +42,7 @@ module Lakeraven
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "Provenance" => %w[us-core-provenance],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -71,6 +72,11 @@ module Lakeraven
           "ServiceRequest" => { interactions: %w[read search-type], source: "RPMS referrals, through rpms-rpc." },
           "Immunization" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
           "Procedure" => { interactions: %w[read search-type], source: "RPMS, through rpms-rpc." },
+          "Provenance" => {
+            interactions: %w[read],
+            source: "Derived from RPMS procedure records. The author and the recorded date are stated unknown " \
+                    "(data-absent-reason) until RPMS supplies them."
+          },
           "AuditEvent" => { interactions: %w[read search-type], source: "This server's own audit log." },
           "Measure" => { interactions: %w[search-type], source: "Measure definitions shipped with the engine." },
           "MeasureReport" => {

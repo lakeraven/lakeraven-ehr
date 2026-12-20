@@ -9,6 +9,11 @@ module Lakeraven
 
       VALID_ACTIVITIES = %w[CREATE UPDATE DELETE].freeze
       ACTIVITY_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-DataOperation"
+      PARTICIPANT_TYPE_SYSTEM = "http://terminology.hl7.org/CodeSystem/provenance-participant-type"
+      US_CORE_PROFILE = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-provenance"
+      UNKNOWN = {
+        extension: [ { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" } ]
+      }.freeze
 
       # FHIR resource id, so a served bundle entry is addressable and stable across reads.
       attribute :fhir_id, :string
@@ -28,12 +33,22 @@ module Lakeraven
 
       validates :target_type, presence: true
       validates :target_id, presence: true
-      validates :agent_who_id, presence: true
+      validates :agent_who_id, presence: true, unless: :unknown_author?
       validates :activity, inclusion: { in: VALID_ACTIVITIES }, allow_nil: true
 
       def initialize(attributes = {})
         super
-        self.recorded ||= Time.current
+        # A stated-unknown author's record has no recorded date to fill:
+        # the clock is when it was served, not when it was recorded.
+        self.recorded ||= Time.current unless unknown_author?
+      end
+
+      # A record derived from RPMS (#1017) knows the author's role but not
+      # who they are. It is serialized as US Core: the role coded in the
+      # participant-type system, the author and an absent recorded date
+      # stated unknown (data-absent-reason), never invented.
+      def unknown_author?
+        agent_who_id.blank? && agent_type.present?
       end
 
       # -- Activity predicates -----------------------------------------------
@@ -64,8 +79,10 @@ module Lakeraven
         resource = {
           resourceType: "Provenance",
           id: fhir_id,
+          meta: (unknown_author? ? { profile: [ US_CORE_PROFILE ] } : nil),
           target: [ { reference: "#{target_type}/#{target_id}" } ],
           recorded: recorded&.iso8601,
+          _recorded: (UNKNOWN if recorded.nil? && unknown_author?),
           activity: build_activity,
           agent: [ build_agent ]
         }.compact
@@ -86,6 +103,8 @@ module Lakeraven
       end
 
       def build_agent
+        return { type: [ { coding: [ { system: PARTICIPANT_TYPE_SYSTEM, code: agent_type } ] } ], who: UNKNOWN } if unknown_author?
+
         agent = {
           who: { reference: "#{agent_who_type}/#{agent_who_id}" }
         }
