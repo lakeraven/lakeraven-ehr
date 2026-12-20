@@ -53,7 +53,7 @@ module Lakeraven
       end
 
       test "supported_fhir_resource_types on rpms lists every IHS-owned type plus Patient" do
-        expected = %w[Immunization Patient ServiceRequest]
+        expected = %w[Immunization Patient RelatedPerson ServiceRequest]
         assert_equal expected.sort, BackendRegistry.supported_fhir_resource_types.sort
       end
 
