@@ -61,6 +61,7 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "Specimen" => "Released lab specimens from RPMS (ORWLRR INTERIMG), through rpms-rpc.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

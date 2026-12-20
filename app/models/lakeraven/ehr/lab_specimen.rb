@@ -44,6 +44,26 @@ module Lakeraven
         end
       end
 
+      # A FHIR Specimen. Its id is the specimen's own key, not its position,
+      # so a newer specimen in front does not move it; +ordinal+ tells apart
+      # specimens whose keys are identical (the nth among them, in list order).
+      # RPMS names a specimen and its accession and says nothing else.
+      def to_fhir_specimen(dfn, ordinal: 0)
+        {
+          resourceType: "Specimen",
+          id: "spec-#{Digest::SHA256.hexdigest([ record_key, ordinal ].join("|"))[0, 24]}",
+          subject: { reference: "Patient/#{dfn}" },
+          type: specimen.present? ? { text: specimen } : nil,
+          accessionIdentifier: accession.present? ? { value: accession } : nil,
+          collection: { collectedDateTime: collected_at.iso8601 }
+        }.compact
+      end
+
+      # The specimen's identity apart from its place in a list.
+      def record_key
+        [ area, accession, collected_at&.iso8601, specimen_ien, specimen ].join("|")
+      end
+
       private
 
       # A FHIR id is at most 64 of [A-Za-z0-9.-]; an accession has spaces,
