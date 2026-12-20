@@ -251,6 +251,7 @@ module Lakeraven
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
+        "lakeraven/ehr/provenances#show",
         "lakeraven/ehr/encounters#show",
         "lakeraven/ehr/coverage_eligibility_requests#create",
         "lakeraven/ehr/measure_reports#index",
@@ -599,6 +600,9 @@ module Lakeraven
           RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [ { ien: "7", vaccine_display: "Influenza" } ])
         } },
         { path: "/lakeraven-ehr/Procedure/1-7", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
+        } },
+        { path: "/lakeraven-ehr/Provenance/1-procedure-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
         } },
         { path: "/lakeraven-ehr/Encounter/1-7", method: :get, setup: -> {

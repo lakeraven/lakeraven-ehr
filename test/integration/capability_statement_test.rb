@@ -495,8 +495,16 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
                                          entity_type: "Patient", entity_identifier: "1").id
     when "ValueSet" then "capability-probe"
     when "Patient", "Organization", "Location" then "1"
+    when "Provenance" then provenance_probe_id
     else patient_scoped_read_probe_id(type)
     end
+  end
+
+  # Provenance is derived for a served Procedure and has no search: seed the
+  # Procedure and name its Provenance.
+  def provenance_probe_id
+    RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7001", name: "Office visit" } ])
+    "1-procedure-7001"
   end
 
   # A search hands back the id a read takes (FHIR::PatientScopedId).
