@@ -121,7 +121,7 @@ Then("no partial summary is shown as complete") do
   refute_match(/no sections/i, html_response_body)
 end
 
-Then("the access is recorded against the patient and the provider") do
+Then("the health summary access is recorded against the patient and the provider") do
   assert_equal 200, current_response.status, html_response_body[0, 800]
   recorded = Lakeraven::EHR::AuditEvent.where("id > ?", @hs_audit_floor.to_i)
                                        .where(entity_identifier: hs_dfn,

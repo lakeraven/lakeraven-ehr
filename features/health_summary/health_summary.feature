@@ -35,4 +35,4 @@ Feature: Health summary in the chart
 
   Scenario: Opening a summary is audited
     When a provider opens the health summary
-    Then the access is recorded against the patient and the provider
+    Then the health summary access is recorded against the patient and the provider
