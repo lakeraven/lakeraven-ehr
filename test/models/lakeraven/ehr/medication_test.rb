@@ -19,6 +19,16 @@ module Lakeraven
       def answer_profile(*rows)
         full = rows.map { |row| { type: "OP", status: "ACTIVE", ndc: nil, instructions: [], comments: [] }.merge(row) }
         RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1", with: full)
+        # A Medication exists only for an order on the patient's active list,
+        # so every profile row's order is also answered as active.
+        answer_active(*rows.map { |row| row[:order_id] })
+      end
+
+      def answer_active(*order_ids)
+        active = order_ids.compact.map do |id|
+          { order_id: id, type: "OP", name: "Drug #{id}", status: "ACTIVE", stop_date: nil, instructions: [], comments: [] }
+        end
+        RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, "1", with: active)
       end
 
       test "the gateway reads the medication profile for the patient" do
@@ -92,6 +102,71 @@ module Lakeraven
           fhir
         )
         refute fhir.dig(:code, :coding, 0).key?(:display), "the RPMS drug name is not the RxNorm display"
+      end
+
+      # -- round 2: conflicts, code shape, active list, failure policy ----------
+
+      test "two profile rows for one order that disagree on the code give no Medication, whatever the order" do
+        a = { order_id: "2R;O", name: "Metformin 500mg", rxnorm: "861007" }
+        b = { order_id: "2R;O", name: "Metformin 500mg", rxnorm: "999999" }
+        [ [ a, b ], [ b, a ] ].each do |rows|
+          answer_profile(*rows)
+
+          assert_empty Medication.for_patient(1), "conflicting codes for one order must give no Medication"
+        end
+      end
+
+      test "two profile rows for one order that disagree on the name give no Medication, whatever the order" do
+        a = { order_id: "2R;O", name: "Metformin 500mg", rxnorm: "861007" }
+        b = { order_id: "2R;O", name: "Metformin 850mg", rxnorm: "861007" }
+        [ [ a, b ], [ b, a ] ].each do |rows|
+          answer_profile(*rows)
+
+          assert_empty Medication.for_patient(1), "conflicting names for one order must give no Medication"
+        end
+      end
+
+      test "a conflict on one order leaves the other orders' Medications" do
+        answer_profile({ order_id: "2R;O", name: "Metformin 500mg", rxnorm: "861007" },
+                       { order_id: "2R;O", name: "Metformin 500mg", rxnorm: "999999" },
+                       { order_id: "3R;O", name: "Atorvastatin 20mg", rxnorm: "617310" })
+
+        assert_equal [ "3R;O" ], Medication.for_patient(1).map(&:order_id)
+      end
+
+      test "identical duplicate profile rows collapse to one Medication" do
+        row = { order_id: "2R;O", name: "Metformin 500mg", rxnorm: "861007" }
+        answer_profile(row, row.dup)
+
+        assert_equal [ "2R;O" ], Medication.for_patient(1).map(&:order_id)
+      end
+
+      test "a code with a leading zero or no positive value gives no Medication" do
+        %w[0 00 000 0861007 007].each do |bad|
+          answer_profile({ order_id: "2R;O", name: "Metformin 500mg", rxnorm: bad })
+
+          assert_empty Medication.for_patient(1), "rxnorm #{bad.inspect} must not become a Medication"
+        end
+      end
+
+      test "a positive integer code is accepted" do
+        answer_profile({ order_id: "2R;O", name: "Metformin 500mg", rxnorm: "10" })
+
+        assert_equal %w[10], Medication.for_patient(1).map(&:rxnorm_code)
+      end
+
+      test "a profile row for an order not on the active list gives no Medication" do
+        answer_profile({ order_id: "2R;O", name: "Metformin 500mg", rxnorm: "861007" },
+                       { order_id: "77R;O", name: "Discontinued 5mg", rxnorm: "123456" })
+        answer_active("2R;O")
+
+        assert_equal [ "2R;O" ], Medication.for_patient(1).map(&:order_id)
+      end
+
+      test "a profile that raises an RPC error is not swallowed" do
+        RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1") { |*| raise RpmsRpc::Client::RpcError, "GETRXS failed" }
+
+        assert_raises(RpmsRpc::Client::RpcError) { Medication.for_patient(1) }
       end
     end
   end
