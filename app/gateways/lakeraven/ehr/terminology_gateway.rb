@@ -25,29 +25,43 @@ module Lakeraven
         via.type_ahead(word, max: WORD_LIMIT)
       end
 
+      # What a search found: the grouped concepts, and whether BSTS may have
+      # more matches than it answered.
+      Search = Data.define(:concepts, :may_have_more)
+
       # SNOMED CT concepts whose terms match +text+, one entry per concept in
       # the order each first appears, each with its ICD-10-CM codes and the
       # distinct terms that matched, in reply order:
       # [{ concept_id:, dts_id:, fsn:, preferred_term:, icd: [], terms: [] }].
       #
-      # BSTS answers one row per matching term. A row joins an earlier entry
-      # only when its concept id is present and its dts id, fsn and icd equal
-      # that entry's; otherwise it starts its own entry. No value is changed.
+      # BSTS answers at most SEARCH_LIMIT rows, one per matching term, so a
+      # full reply may have been cut off (+may_have_more+). A row joins an
+      # earlier entry only when its concept id and dts id are present and its
+      # concept id, dts id, fsn, icd and preferred term all equal that
+      # entry's; otherwise it starts its own entry. A blank term is not listed.
       def self.search(text, via: default_provider)
-        via.search(text, max: SEARCH_LIMIT).each_with_object([]) do |row, entries|
+        rows = via.search(text, max: SEARCH_LIMIT)
+        concepts = rows.each_with_object([]) do |row, entries|
           entry = entries.find { |e| same_concept?(e, row) }
           if entry
-            entry[:terms] << row[:term] unless entry[:terms].include?(row[:term])
+            add_term(entry, row[:term])
           else
             entries << { concept_id: row[:concept_id], dts_id: row[:dts_id], fsn: row[:fsn],
-                         preferred_term: row[:preferred_term], icd: row[:icd], terms: [ row[:term] ] }
+                         preferred_term: row[:preferred_term], icd: row[:icd], terms: [] }
+            add_term(entries.last, row[:term])
           end
         end
+        Search.new(concepts: concepts, may_have_more: rows.size >= SEARCH_LIMIT)
       end
 
+      def self.add_term(entry, term)
+        entry[:terms] << term if term.present? && !entry[:terms].include?(term)
+      end
+      private_class_method :add_term
+
       def self.same_concept?(entry, row)
-        row[:concept_id].present? && entry[:concept_id] == row[:concept_id] &&
-          entry[:dts_id] == row[:dts_id] && entry[:fsn] == row[:fsn] && entry[:icd] == row[:icd]
+        row[:concept_id].present? && row[:dts_id].present? &&
+          %i[concept_id dts_id fsn icd preferred_term].all? { |key| entry[key] == row[key] }
       end
       private_class_method :same_concept?
 

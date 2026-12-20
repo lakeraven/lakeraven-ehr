@@ -36,6 +36,11 @@
           "RPMS searched its own terminology; try a shorter or different term.",
           id: "diagnosis-search-none" %>
   <% else %>
+    <% if @may_have_more %>
+      <p id="diagnosis-search-more">
+        RPMS returns its first <%= Lakeraven::EHR::TerminologyGateway::SEARCH_LIMIT %> matching terms, so more concepts may match. Try a longer term.
+      </p>
+    <% end %>
     <table
       id="diagnosis-search-results"
       class="data-table"
@@ -56,13 +61,15 @@
             data-concept-id="<%= concept[:concept_id] %>"
           >
             <th scope="row">
-              <%= link_to concept[:fsn].presence || concept[:preferred_term],
+              <%= link_to concept[:fsn].presence || concept[:preferred_term].presence || "SNOMED CT #{concept[:concept_id]}",
                     diagnosis_concept_path(concept[:dts_id]) %>
-              <ul class="text-sm text-slate-600">
-                <% concept[:terms].each do |term| %>
-                  <li data-term><%= term %></li>
-                <% end %>
-              </ul>
+              <% if concept[:terms].present? %>
+                <ul class="text-sm text-slate-600">
+                  <% concept[:terms].each do |term| %>
+                    <li data-term><%= term %></li>
+                  <% end %>
+                </ul>
+              <% end %>
             </th>
             <td data-snomed><%= concept[:concept_id] %></td>
             <td data-icd><%= concept[:icd].presence&.join(", ") || "None mapped" %></td>

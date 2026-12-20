@@ -28,7 +28,9 @@ module Lakeraven
         end
 
         @rpms_lead = "The search could not be completed."
-        @concepts = TerminologyGateway.search(@query)
+        search = TerminologyGateway.search(@query)
+        @concepts = search.concepts
+        @may_have_more = search.may_have_more
         @words = TerminologyGateway.words_starting(@query)
       end
 
