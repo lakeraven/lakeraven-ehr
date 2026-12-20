@@ -166,9 +166,26 @@ class BackToChartLinkTest < ActionDispatch::IntegrationTest
   test "when the route names another patient than the open one there is no Back to chart link at all" do
     open_patient!(1)
     get "#{MOUNT}/patients/2/screenings"
-    refute_includes [ 500 ], response.status
+    assert_includes html_response_body, "Patient #2 is not open"
     refute_back_to_chart_anywhere!
     refute_includes html_response_body, "#{MOUNT}/patients/1\""
+  end
+
+  test "the link never names a patient other than the open one" do
+    open_patient!(1)
+    other = Lakeraven::EHR::PatientRepository.find(2)
+    assert other, "setup: patient 2 resolves"
+    singleton = Lakeraven::EHR::PatientRepository.singleton_class
+    original = singleton.instance_method(:find)
+    Lakeraven::EHR::PatientRepository.define_singleton_method(:find) { |*_args, **_kw| other }
+    begin
+      get "#{MOUNT}/patients/1/screenings"
+    ensure
+      singleton.send(:remove_method, :find)
+      singleton.send(:define_method, :find, original)
+    end
+    refute_back_to_chart_anywhere!
+    assert_empty Nokogiri::HTML(html_response_body).css("a").select { |a| a["href"].to_s.include?("#{MOUNT}/patients/2") }
   end
 
   test "a closed banner has no Back to chart link" do
