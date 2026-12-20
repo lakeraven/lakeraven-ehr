@@ -247,6 +247,7 @@ module Lakeraven
         "lakeraven/ehr/allergy_intolerances#show",
         "lakeraven/ehr/conditions#show",
         "lakeraven/ehr/medication_requests#show",
+        "lakeraven/ehr/medications#show",
         "lakeraven/ehr/observations#show",
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
@@ -590,6 +591,11 @@ module Lakeraven
           RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, 1,
             with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE",
                       stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
+        } },
+        { path: "/lakeraven-ehr/Medication/1-7R-O", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1",
+            with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", rxnorm: "861007",
+                      ndc: nil, instructions: [], comments: [] } ])
         } },
         { path: "/lakeraven-ehr/Observation/1-8", method: :get },
         { path: "/lakeraven-ehr/ServiceRequest/1-7", method: :get, setup: -> {
