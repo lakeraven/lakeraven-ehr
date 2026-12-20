@@ -12,7 +12,7 @@ module Lakeraven
       # the closed state exists to withhold.
       CLOSED_NOTICE = "A patient record is open, but its details could not be shown."
 
-      attr_reader :demographics, :allergies, :notice
+      attr_reader :demographics, :allergies, :notice, :chart_link_dfn
 
       def self.empty
         new(empty: true, show_clear: false, demographics: nil, allergies: nil)
@@ -58,24 +58,29 @@ module Lakeraven
       private_class_method :unopened_notice
 
       def self.for_chart(patient, allergies)
-        for_patient(patient, allergies: allergies, show_clear: false)
+        for_patient(patient, allergies: allergies, show_clear: false, chart_page: true)
       end
 
-      def self.for_patient(patient, allergies:, show_clear:)
+      # chart_page: the banner sits on that patient's own chart, which has
+      # nothing to link back to. Otherwise the link goes to the displayed
+      # patient only, and only for a canonical positive dfn.
+      def self.for_patient(patient, allergies:, show_clear:, chart_page: false)
         new(
           empty: false,
           show_clear: show_clear,
           demographics: patient && Demographics.from_patient(patient),
-          allergies: allergies
+          allergies: allergies,
+          chart_link_dfn: (Patient.canonical_dfn(patient.dfn) if patient && !chart_page)
         )
       end
 
-      def initialize(empty:, show_clear:, demographics:, allergies:, notice: nil)
+      def initialize(empty:, show_clear:, demographics:, allergies:, notice: nil, chart_link_dfn: nil)
         @empty = empty
         @show_clear = show_clear
         @demographics = demographics
         @allergies = allergies
         @notice = notice
+        @chart_link_dfn = chart_link_dfn
       end
 
       def empty?
