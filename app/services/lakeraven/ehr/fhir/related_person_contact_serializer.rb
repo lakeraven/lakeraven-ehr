@@ -15,9 +15,6 @@ module Lakeraven
           next_of_kin: { record: "next-of-kin", code: "N", display: "Next-of-Kin" }
         }.freeze
 
-        # The record part of each id, which PatientScopedRead prefixes with the dfn.
-        RECORD_IDS = KINDS.values.map { |kind| kind[:record] }.freeze
-
         def self.call(...) = new(...).to_h
 
         def initialize(dfn:, kind:, contact:)
@@ -49,17 +46,20 @@ module Lakeraven
         def relationship
           coding = { system: ROLE_SYSTEM, code: @kind[:code], display: @kind[:display] }
           texts = [ @contact.dig(:relationship, :name), @contact[:other_relationship] ].map { |t| t.to_s.strip }
-          [ { coding: [ coding ] } ] + texts.reject(&:empty?).map { |text| { text: text } }
+          [ { coding: [ coding ] } ] + texts.reject(&:empty?).uniq.map { |text| { text: text } }
         end
 
         def name
-          family, given = value(:name).split(",", 2).map(&:strip)
-          { family: family, given: given.to_s.split.presence, text: value(:name) }.compact
+          text = value(:name)
+          return { text: text } unless text.include?(",")
+
+          family, given = text.split(",", 2).map(&:strip)
+          { family: family.presence, given: given.to_s.split.presence, text: text }.compact
         end
 
         def telecom
-          { home: :phone, work: :phone_work }.filter_map do |use, key|
-            { system: "phone", value: value(key), use: use.to_s } if value(key).present?
+          { phone: nil, phone_work: "work" }.filter_map do |key, use|
+            { system: "phone", value: value(key), use: use }.compact if value(key).present?
           end
         end
 

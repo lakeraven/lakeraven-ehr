@@ -12,7 +12,9 @@ module Lakeraven
 
       include PatientScopedRead
 
-      KINDS = { "emergency-contact" => :emergency, "next-of-kin" => :next_of_kin }.freeze
+      # The serializer's KINDS is the one source of the two records, keyed by
+      # the record part of the id.
+      KINDS = FHIR::RelatedPersonContactSerializer::KINDS.to_h { |kind, info| [ info[:record], kind ] }.freeze
 
       before_action :require_known_record, only: :show
 
