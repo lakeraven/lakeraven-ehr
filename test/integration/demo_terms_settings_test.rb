@@ -11,7 +11,7 @@ class DemoTermsSettingsTest < ActionDispatch::IntegrationTest
   setup do
     Lakeraven::EHR::LoginThrottle.reset!
     config = Lakeraven::EHR.configuration
-    @was = KEYS.to_h { |k| [ k, config.respond_to?(k) ? config.public_send(k) : nil ] }
+    @was = KEYS.to_h { |k| [ k, config.public_send(k) ] }
     config.demo_mode = true
     set_terms(kind: nil, feedback: nil, terms: nil)
   end
@@ -19,7 +19,7 @@ class DemoTermsSettingsTest < ActionDispatch::IntegrationTest
   teardown do
     config = Lakeraven::EHR.configuration
     config.demo_mode = @was[:demo_mode]
-    config.demo_terms_kind = @was[:demo_terms_kind] if config.respond_to?(:demo_terms_kind=)
+    config.demo_terms_kind = @was[:demo_terms_kind]
     config.demo_terms_url = @was[:demo_terms_url]
     config.demo_feedback_url = @was[:demo_feedback_url]
   end
@@ -83,7 +83,7 @@ class DemoTermsSettingsTest < ActionDispatch::IntegrationTest
 
   def set_terms(kind:, feedback:, terms:)
     config = Lakeraven::EHR.configuration
-    config.demo_terms_kind = kind if config.respond_to?(:demo_terms_kind=) || kind
+    config.demo_terms_kind = kind
     config.demo_feedback_url = feedback
     config.demo_terms_url = terms
   end

@@ -8,7 +8,7 @@ module Lakeraven
     # read from ENV when the configuration is built. There is no built-in URL.
     class ConfigurationDemoTermsTest < ActiveSupport::TestCase
       ENV_NAMES = %w[DEMO_TERMS_KIND DEMO_TERMS_URL DEMO_FEEDBACK_URL].freeze
-      BAD_URLS = [ "javascript:alert(1)", "ftp://example.test/x", "/relative", "example.test", "", "https://" ].freeze
+      BAD_URLS = [ "javascript:alert(1)", "ftp://example.test/x", "/relative", "example.test", "", "https://", "https://user:pw@terms.example.test/", "https://terms.example.test@other.example.test/", "data:text/html,hi", "//other.example.test/x" ].freeze
 
       setup do
         @env_was = ENV_NAMES.to_h { |n| [ n, ENV[n] ] }

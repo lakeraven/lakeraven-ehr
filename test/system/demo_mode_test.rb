@@ -35,14 +35,14 @@ class DemoModeTest < ActionDispatch::SystemTestCase
     config = Lakeraven::EHR.configuration
     @demo_mode_was = config.demo_mode
     @terms_was = %i[demo_terms_kind demo_terms_url demo_feedback_url].to_h do |k|
-      [ k, config.respond_to?(k) ? config.public_send(k) : nil ]
+      [ k, config.public_send(k) ]
     end
   end
 
   teardown do
     config = Lakeraven::EHR.configuration
     config.demo_mode = @demo_mode_was
-    config.demo_terms_kind = @terms_was[:demo_terms_kind] if config.respond_to?(:demo_terms_kind=)
+    config.demo_terms_kind = @terms_was[:demo_terms_kind]
     config.demo_terms_url = @terms_was[:demo_terms_url]
     config.demo_feedback_url = @terms_was[:demo_feedback_url]
   end
