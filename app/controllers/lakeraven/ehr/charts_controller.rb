@@ -153,6 +153,12 @@ module Lakeraven
       end
       helper_method :health_summary_allowed?
 
+      # The chart links to the patient's released lab results for a
+      # credential that may read Observation: the check LabResultsController
+      # makes (#1337).
+      def lab_results_allowed? = can_read?(LabResultsController::LAB_RESOURCE)
+      helper_method :lab_results_allowed?
+
       # The chart renders in the engine layout, like every other page with a
       # patient open. The layout asks for the banner and for capabilities.
       # The banner is the chart's own (assign_patient_banner), read from the
