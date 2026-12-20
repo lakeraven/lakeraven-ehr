@@ -62,6 +62,48 @@ module Lakeraven
           assert_equal CapabilityStatement::SOURCES.keys.sort, routed.keys.sort
         end
 
+        test "every served FHIR route shape is one the CapabilityStatement can say" do
+          assert_empty RoutedCapabilities.unclassified(Engine.routes)
+        end
+
+        test "an extra verb on a read path is unclassified and adds nothing" do
+          set = routes_for do
+            resources :patients, path: "Patient", only: %i[show]
+            put "Patient/:dfn", to: "patients#show"
+          end
+
+          assert_equal({ "Patient" => { interactions: %w[read], operations: [] } }, RoutedCapabilities.call(set))
+          assert_equal [ "PUT /Patient/:dfn" ], RoutedCapabilities.unclassified(set)
+        end
+
+        test "a multi-verb route is unclassified and declares nothing" do
+          set = routes_for { match "Patient", to: "patients#index", via: %i[get post] }
+
+          assert_equal({}, RoutedCapabilities.call(set))
+          unclassified = RoutedCapabilities.unclassified(set)
+          assert_equal 1, unclassified.size
+          assert unclassified.first.start_with?("GET|POST /Patient"), unclassified.first
+        end
+
+        test "a GET with a literal second segment is not a read" do
+          set = routes_for { get "Patient/_search", to: "patients#index" }
+
+          assert_equal({}, RoutedCapabilities.call(set))
+          assert_equal [ "GET /Patient/_search" ], RoutedCapabilities.unclassified(set)
+        end
+
+        test "a nested compartment route is unclassified" do
+          set = routes_for { get "Patient/:dfn/Condition", to: "patients#index" }
+
+          assert_equal [ "GET /Patient/:dfn/Condition" ], RoutedCapabilities.unclassified(set)
+        end
+
+        test "an unimplemented route is not reported as unclassified" do
+          set = routes_for { resources :no_such_things, path: "Basic", only: %i[update] }
+
+          assert_equal [], RoutedCapabilities.unclassified(set)
+        end
+
         test "every routed operation is defined and every definition is routed" do
           routed = RoutedCapabilities.call(Engine.routes)
           pairs = routed.flat_map { |type, caps| caps[:operations].map { |op| [ type, op ] } }
