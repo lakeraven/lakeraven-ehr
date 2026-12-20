@@ -80,9 +80,12 @@ module Lakeraven
       # combine with AND. birthdate and gender used to apply only alongside
       # name, and _id discarded every other parameter, so `?birthdate=` alone
       # or `?_id=1&gender=male` returned patients the search had excluded.
-      # Each parameter here is declared in FHIR::SearchCapabilities.
+      # Each parameter here is declared in FHIR::SearchCapabilities. A
+      # parameter applies when its key is in the query string: the before
+      # actions have refused it there if its value is blank, so nothing they
+      # passed as given is then read here as absent.
       def resolve_patient_search
-        results = if params[:_id].present?
+        results = if raw_query.key?("_id")
           # find_by_dfn reads "01" or "1abc" as 1, so the patient is kept only
           # when the id it serves (its DFN, as PatientSerializer writes it) is
           # the value sent.
@@ -94,7 +97,7 @@ module Lakeraven
           Patient.search(params[:name].to_s)
         end
         results = filter_by_identifier(results, *patient_identifier) if params.key?(:identifier)
-        results = filter_by_name(results) if params[:name].present? && (params[:_id].present? || params.key?(:identifier))
+        results = filter_by_name(results) if raw_query.key?("name") && (raw_query.key?("_id") || raw_query.key?("identifier"))
         if params.key?(:birthdate)
           results = results.select { |patient| date_searches_match?(fhir_without_race_ethnicity(patient)) }
         end
@@ -203,6 +206,11 @@ module Lakeraven
       # the query string, so they are not read here. Nor is a request body: a
       # search that carries body parameters (form or JSON) is refused before
       # anything else is read, so the search only ever reads the query string.
+      # A parameter whose name is percent-encoded (`gen%64er=`) is refused, so
+      # every applied key is spelled as sent and is one the log filter
+      # recognises; values stay free to be encoded. A Patient parameter given
+      # as a bare key (`birthdate`, no `=`) has no value to apply, so it is
+      # refused rather than read as absent.
       def refuse_undeclared_search_parameters!
         body = begin
           request.request_parameters
@@ -211,24 +219,41 @@ module Lakeraven
         end
         return refuse_unsupported("request body", body.keys.join(", "), [ "parameters in the query string" ]) if body.any?
 
-        declared = FHIR::SearchCapabilities.search_params_for("Patient").keys + RESULT_PARAMETERS
-        undeclared = raw_query.keys.find { |key| declared.exclude?(key) }
-        return unless undeclared
+        parts = request.query_string.split("&")
+        encoded = parts.map { |part| part.split("=", 2).first }.find { |name| name.include?("%") }
+        return refuse_encoded_parameter_name(encoded) if encoded
 
-        refuse_unsupported(undeclared, Array(raw_query[undeclared]).first.to_s, declared)
+        patient_parameters = FHIR::SearchCapabilities.search_params_for("Patient").keys
+        declared = patient_parameters + RESULT_PARAMETERS
+        undeclared = raw_query.keys.find { |key| declared.exclude?(key) }
+        return refuse_unsupported(undeclared, Array(raw_query[undeclared]).first.to_s, declared) if undeclared
+
+        bare = parts.reject { |part| part.include?("=") }.find { |name| patient_parameters.include?(name) }
+        refuse_search_parameter(bare, "given with a value") if bare
+      end
+
+      def refuse_encoded_parameter_name(name)
+        render_operation_outcome(
+          status: :bad_request,
+          severity: "error",
+          code: "invalid",
+          diagnostics: "Search parameter name #{name.inspect} must not be percent-encoded"
+        )
       end
 
       # A value this filter cannot apply is refused, not skipped: skipping it
       # answers a search the client did not send. birthdate is a date parameter
       # (FHIRSearchBundle), refused there. _id, name and gender are each one
       # value: Rails would keep only the last of a repeat, and a comma list of
-      # ids would be read as one id. A blank _id or name (`name=`, or `name`
-      # with no `=`) is refused, not read as absent. birthdate may repeat (a range).
+      # ids would be read as one id. A blank _id or name (`name=`, or only
+      # whitespace, Unicode whitespace included) is refused, not read as
+      # absent; a bare `name` is refused with the other bare keys. birthdate
+      # may repeat (a range).
       def validate_patient_search_values!
         repeated = SINGLE_VALUED.find { |key| Array(raw_query[key]).length > 1 }
         return refuse_search_parameter(repeated, "given once") if repeated
 
-        blank = %w[_id name].find { |key| raw_query.key?(key) && raw_query[key].to_s.strip.empty? }
+        blank = %w[_id name].find { |key| raw_query.key?(key) && raw_query[key].blank? }
         return refuse_search_parameter(blank, "a non-blank value") if blank
         return refuse_search_parameter("_id", "one id") if params[:_id].to_s.include?(",")
 
