@@ -19,6 +19,9 @@ A deploy pins an immutable `sha-<short>` tag, never `main`.
 | `RAILS_FORCE_SSL` | no | Unset: TLS, terminated in front of the app (a load balancer). Exactly `false` serves plain HTTP, only for an app reachable solely inside a private network; any other value keeps TLS |
 | `RAILS_LOG_LEVEL` | no | Default `info` |
 | `DEMO_MODE` | no | Exactly `1` makes this the public demo: a test-environment banner on every page, and sign-in waits until the visitor accepts the demo's terms (#952). Unset, or any other value, shows neither |
+| `DEMO_TERMS_KIND` | no | Exactly `public` or `reviewer` words the demo terms page for that kind of instance (#1306). Unset, or any other value, uses neutral wording that does not mention published sign-in pairs |
+| `DEMO_TERMS_URL` | no | An absolute `http(s)` URL of the full terms of use. Unset, or not such a URL, shows no link |
+| `DEMO_FEEDBACK_URL` | no | An absolute `http(s)` URL where visitors send feedback. Unset, or not such a URL, shows no feedback line |
 
 The entrypoint runs `bin/rails db:prepare` before the server starts, so a new database is created and loaded, and an existing one is migrated.
 The container listens on 3000 and answers `GET /up` with 200 once the app has booted; the image's `HEALTHCHECK` uses it.
