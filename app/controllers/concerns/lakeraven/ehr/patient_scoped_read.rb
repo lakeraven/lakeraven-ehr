@@ -87,10 +87,19 @@ module Lakeraven
         authorize_patient_search!(read_patient_dfn)
       end
 
+      # A search that is not an `_id` search serves the `patient` compartment,
+      # so it audits as that Patient; an `_id`, `id` or `ien` it does not act
+      # on never names the entity.
       def audit_entity_reference
+        return search_audit_entity_reference if action_name == "index" && !id_search?
         return super unless (action_name == "show" || id_search?) && read_patient_dfn
 
         [ "Patient", read_patient_dfn ]
+      end
+
+      def search_audit_entity_reference
+        patient = sanitize_identifier_for("Patient", patient_compartment_dfn)
+        patient ? [ "Patient", patient ] : [ fhir_resource_type, nil ]
       end
     end
   end

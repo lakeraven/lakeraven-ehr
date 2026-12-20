@@ -223,6 +223,16 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     "Procedure" => -> {
       RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
         with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
+    },
+    # Screenings are this engine's own rows, not an rpms-rpc read (#1021).
+    "QuestionnaireResponse" => -> {
+      Lakeraven::EHR::ScreeningResponse.where(patient_dfn: 1).delete_all
+      Lakeraven::EHR::ScreeningResponse.create!(
+        patient_dfn: "1", encounter_ien: "2090061", instrument_key: "gad-7",
+        answers: Lakeraven::EHR::ScreeningInstrument::GAD7.link_ids.index_with { 1 },
+        total_score: 7, severity_band: "mild", effective_at: Time.utc(2026, 3, 1),
+        source: "clinician", administered_by: "99999", safety_flagged: false
+      )
     }
   }.freeze
 
@@ -456,7 +466,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
   def patient_compartment_types
     %w[AllergyIntolerance Condition MedicationRequest Observation Encounter ServiceRequest Immunization
-       Procedure]
+       Procedure QuestionnaireResponse]
   end
 
   def search_params_for(type, resource)

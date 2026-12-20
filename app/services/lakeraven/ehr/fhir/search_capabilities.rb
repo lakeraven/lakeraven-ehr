@@ -184,6 +184,10 @@ module Lakeraven
             },
             include: { "Observation:patient" => SUBJECT, "Observation:subject" => SUBJECT }
           },
+          "QuestionnaireResponse" => {
+            search: { "patient" => PATIENT_PARAM },
+            sort: { "_id" => ID }
+          },
           "Immunization" => {
             search: {
               "patient" => PATIENT_PARAM,

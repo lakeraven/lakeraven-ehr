@@ -69,6 +69,21 @@ module Lakeraven
         assert_equal "not-found", body["issue"].first["code"]
       end
 
+      test "a patient search with an extra id-like parameter is audited against Patient 1, not that value" do
+        [ { _id: "zzz" }, { id: "zzz" }, { ien: "zzz" } ].each do |extra|
+          AuditEvent.delete_all
+          get "/lakeraven-ehr/Observation", params: { patient: "1" }.merge(extra), headers: @headers
+
+          entries = Array(JSON.parse(response.body)["entry"]).select { |e| e.dig("resource", "resourceType") == "Observation" }
+          next if entries.empty?
+
+          rows = AuditEvent.all.map { |e| [ e.entity_type, e.entity_identifier ] }
+          assert AuditEvent.exists?(entity_type: "Patient", entity_identifier: "1"), "#{extra.inspect}: no Patient/1 audit row: #{rows.inspect}"
+          assert_not AuditEvent.exists?(entity_type: "Observation", entity_identifier: extra.values.first),
+                     "#{extra.inspect}: audited the extra value as an Observation: #{rows.inspect}"
+        end
+      end
+
       test "requires auth" do
         get "/lakeraven-ehr/Observation", params: { patient: "1" }
         assert_response :unauthorized

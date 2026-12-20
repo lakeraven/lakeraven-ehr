@@ -39,6 +39,7 @@ module Lakeraven
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "QuestionnaireResponse" => %w[us-core-questionnaireresponse],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -61,6 +62,8 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "QuestionnaireResponse" =>
+            "PHQ-9 and GAD-7 screenings recorded in this engine (its own database); RPMS holds no scored instruments.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

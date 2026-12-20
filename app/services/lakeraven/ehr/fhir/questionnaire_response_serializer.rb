@@ -14,6 +14,7 @@ module Lakeraven
       # Answer codings come from LOINC answer list LL358-3.
       class QuestionnaireResponseSerializer
         STATUS_COMPLETED = "completed"
+        US_CORE_PROFILE = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-questionnaireresponse"
 
         def initialize(screening_response)
           @r = screening_response
@@ -23,6 +24,7 @@ module Lakeraven
           {
             resourceType: "QuestionnaireResponse",
             id: @r.id&.to_s,
+            meta: { profile: [ US_CORE_PROFILE ] },
             questionnaire: instrument.questionnaire_canonical,
             status: STATUS_COMPLETED,
             subject: { reference: "Patient/#{@r.patient_dfn}" },
