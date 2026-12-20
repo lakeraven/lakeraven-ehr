@@ -248,6 +248,8 @@ module Lakeraven
         "lakeraven/ehr/conditions#show",
         "lakeraven/ehr/medication_requests#show",
         "lakeraven/ehr/observations#show",
+        "lakeraven/ehr/questionnaire_responses#index",
+        "lakeraven/ehr/questionnaire_responses#show",
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
@@ -592,6 +594,24 @@ module Lakeraven
                       stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
         } },
         { path: "/lakeraven-ehr/Observation/1-8", method: :get },
+        { path: "/lakeraven-ehr/QuestionnaireResponse", method: :get, params: { patient: "1" }, setup: -> {
+          Lakeraven::EHR::ScreeningResponse.where(patient_dfn: "1").delete_all
+          Lakeraven::EHR::ScreeningResponse.create!(
+            patient_dfn: "1", encounter_ien: "2090061", instrument_key: "phq-9",
+            answers: Lakeraven::EHR::ScreeningInstrument::PHQ9.link_ids.index_with { |id| id == "44260-8" ? 0 : 1 },
+            total_score: 8, severity_band: "mild", effective_at: Time.utc(2026, 3, 1),
+            source: "clinician", administered_by: "99999", safety_flagged: false
+          )
+        } },
+        { name: "QuestionnaireResponse read", dynamic_path: -> { "/lakeraven-ehr/QuestionnaireResponse/1-#{Lakeraven::EHR::ScreeningResponse.last&.id || 1}" }, method: :get, setup: -> {
+          Lakeraven::EHR::ScreeningResponse.where(patient_dfn: "1").delete_all
+          Lakeraven::EHR::ScreeningResponse.create!(
+            patient_dfn: "1", encounter_ien: "2090061", instrument_key: "phq-9",
+            answers: Lakeraven::EHR::ScreeningInstrument::PHQ9.link_ids.index_with { |id| id == "44260-8" ? 0 : 1 },
+            total_score: 8, severity_band: "mild", effective_at: Time.utc(2026, 3, 1),
+            source: "clinician", administered_by: "99999", safety_flagged: false
+          )
+        } },
         { path: "/lakeraven-ehr/ServiceRequest/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "7", status: "A", purpose: "Cardiology" } ])
         } },
@@ -983,7 +1003,7 @@ module Lakeraven
       # would pass it. These rows have nothing in them that calls for a
       # refusal: a labelled read, search and export file must be SERVED, with
       # the notice on them.
-      PART2_SERVED_ROWS = [ "/lakeraven-ehr/Patient/1", "/lakeraven-ehr/Condition", "exports file show" ].freeze
+      PART2_SERVED_ROWS = [ "/lakeraven-ehr/Patient/1", "/lakeraven-ehr/Condition", "/lakeraven-ehr/QuestionnaireResponse", "exports file show" ].freeze
 
       # The same rows again with the sensitivity code alone and no system
       # (`{ "code" => "SUD" }`): a label that is not 42CFRPart2 is served

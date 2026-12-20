@@ -131,6 +131,12 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
+    Lakeraven::EHR::ScreeningResponse.create!(
+      patient_dfn: "1", encounter_ien: "2090061", instrument_key: "phq-9",
+      answers: Lakeraven::EHR::ScreeningInstrument::PHQ9.link_ids.index_with { |id| id == "44260-8" ? 0 : 1 },
+      total_score: 8, severity_band: "mild", effective_at: Time.utc(2026, 3, 1),
+      source: "clinician", administered_by: "99999", safety_flagged: false
+    )
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
   end
