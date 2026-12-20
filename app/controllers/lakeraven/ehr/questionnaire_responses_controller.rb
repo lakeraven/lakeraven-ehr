@@ -13,12 +13,19 @@ module Lakeraven
       # Only a row that passes its own invariants is served; a row that does
       # not is withheld and logged, never repaired, and never takes the rest
       # of the search down with it. patient_dfn is an integer column; the
-      # compartment's DFN is a String, and one that is not a whole number
-      # names no stored screening.
+      # compartment's DFN is a String, and only a canonical one (the grammar
+      # FHIR::PatientScopedId mints ids from) names a stored screening. "01"
+      # must not reach patient 1 while the audit and the ids carry "01".
       def patient_resources(dfn)
-        return [] unless dfn.to_s.match?(/\A\d+\z/)
+        return [] unless canonical_dfn?(dfn)
 
         ScreeningResponse.for_patient(dfn.to_i).filter_map { |screening| served_resource(screening) }
+      end
+
+      # A DFN is canonical when it survives a round trip through
+      # PatientScopedId unchanged, so this check cannot drift from its FORMAT.
+      def canonical_dfn?(dfn)
+        FHIR::PatientScopedId.patient_dfn(FHIR::PatientScopedId.build(dfn, "0")) == dfn.to_s
       end
 
       def served_resource(screening)
