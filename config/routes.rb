@@ -135,6 +135,7 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :conditions, path: "Condition", only: %i[index show]
     resources :medication_requests, path: "MedicationRequest", only: %i[index show]
     resources :observations, path: "Observation", only: %i[index show]
+    resources :questionnaire_responses, path: "QuestionnaireResponse", only: %i[index show]
     resources :encounters, path: "Encounter", only: %i[index show]
     resources :organizations, path: "Organization", only: %i[show], param: :ien
     resources :locations, path: "Location", only: %i[index show], param: :ien
