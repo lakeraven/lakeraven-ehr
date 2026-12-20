@@ -27,16 +27,30 @@ module Lakeraven
           assert_equal [ [ "C", "Emergency Contact" ], [ "N", "Next-of-Kin" ] ], codings
         end
 
-        test "names split on the comma, no comma is family only" do
+        test "names split on the comma; nothing is invented" do
           assert_equal [ { family: "TESTCONTACT", given: %w[ALEX QUINN], text: "TESTCONTACT,ALEX QUINN" } ],
                        serialize({ name: "TESTCONTACT,ALEX QUINN" })[:name]
-          assert_equal [ { family: "TESTCONTACT", text: "TESTCONTACT" } ], serialize({ name: "TESTCONTACT" })[:name]
+          assert_equal [ { text: "TESTCONTACT" } ], serialize({ name: "TESTCONTACT" })[:name]
+          assert_equal [ { given: [ "ALEX" ], text: ",ALEX" } ], serialize({ name: ",ALEX" })[:name]
+          assert_equal [ { family: "TESTCONTACT", text: "TESTCONTACT," } ], serialize({ name: "TESTCONTACT," })[:name]
         end
 
         test "relationship text is carried without a coding" do
           resource = serialize({ name: "TESTCONTACT,ALEX", relationship: { ien: 22, name: "SPOUSE" },
                                  other_relationship: "FRIEND" })
           assert_equal [ { text: "SPOUSE" }, { text: "FRIEND" } ], resource[:relationship].drop(1)
+        end
+
+        test "repeated relationship text appears once" do
+          resource = serialize({ name: "TESTCONTACT,ALEX", relationship: { ien: 22, name: "SPOUSE" },
+                                 other_relationship: "SPOUSE" })
+          assert_equal [ { text: "SPOUSE" } ], resource[:relationship].drop(1)
+        end
+
+        test "the plain phone records no use" do
+          resource = serialize({ name: "TESTCONTACT,ALEX", phone: "555-555-0100", phone_work: "555-555-0101" })
+          assert_equal [ { system: "phone", value: "555-555-0100" },
+                         { system: "phone", value: "555-555-0101", use: "work" } ], resource[:telecom]
         end
 
         test "telecom and address carry only what is on file" do

@@ -6,7 +6,7 @@ module Lakeraven
   module EHR
     # Pins the CapabilityStatement source of truth for #574 / #647: each IHS
     # capability names the FHIR interactions it owns; Patient read/search stay
-    # available without any IHS capability; registration owns no FHIR interaction.
+    # available without any IHS capability; registration owns the RelatedPerson read of the contacts.
     class FeatureAvailabilityTest < ActiveSupport::TestCase
       include IhsFeatureAvailabilityTestHelper
 
@@ -17,7 +17,7 @@ module Lakeraven
           %w[ServiceRequest read], %w[ServiceRequest search-type]
         ],
         tribal_enrollment: [],
-        bprm_registration: [],
+        bprm_registration: [ %w[RelatedPerson read] ],
         bprm_scheduling: [],
         ihs_immunization: [
           %w[Immunization read], %w[Immunization search-type]

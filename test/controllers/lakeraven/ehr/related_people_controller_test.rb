@@ -66,7 +66,7 @@ module Lakeraven
         assert_equal [ { "text" => "SPOUSE" } ], body["relationship"].drop(1)
         assert_equal [ { "family" => "TESTCONTACT", "given" => %w[ALEX QUINN], "text" => "TESTCONTACT,ALEX QUINN" } ],
                      body["name"]
-        assert_equal [ { "system" => "phone", "value" => "555-555-0100", "use" => "home" },
+        assert_equal [ { "system" => "phone", "value" => "555-555-0100" },
                        { "system" => "phone", "value" => "555-555-0101", "use" => "work" } ], body["telecom"]
         assert_equal [ { "line" => [ "1 TEST ST", "UNIT 2" ], "city" => "TESTVILLE", "state" => "WASHINGTON",
                          "postalCode" => "12345" } ], body["address"]
