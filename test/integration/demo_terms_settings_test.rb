@@ -29,7 +29,7 @@ class DemoTermsSettingsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select "h1", text: "Before you sign in"
     text = css_select(".card").text
-    ["public demonstration", "reviewer", "GitHub", "published sign-in pairs"].each do |bad|
+    [ "public demonstration", "reviewer", "GitHub", "published sign-in pairs" ].each do |bad|
       assert_not_includes text, bad
     end
     assert_includes text, "This is a demonstration instance."
