@@ -6,9 +6,7 @@ module Lakeraven
     class MedicationsController < ApplicationController
       disclosure_surface :fhir_api
 
-      def self.unrouted_reads = %i[index]
-
-      include PatientScopedRead
+      include PatientScopedShow
 
       private
 

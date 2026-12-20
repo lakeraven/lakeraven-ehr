@@ -55,7 +55,13 @@ module Lakeraven
       # make.
       INCLUDE_READERS = {
         "Patient" => ->(id) { Patient.find_by_dfn(id)&.to_fhir },
-        "Practitioner" => ->(id) { Practitioner.find_by_ien(id)&.to_fhir }
+        "Practitioner" => ->(id) { Practitioner.find_by_ien(id)&.to_fhir },
+        "Medication" => lambda { |id|
+          dfn = FHIR::PatientScopedId.patient_dfn(id)
+          medications = dfn ? Medication.for_patient(dfn).map(&:to_fhir) : []
+          medications.map { |medication| medication.merge(id: FHIR::PatientScopedId.build(dfn, medication[:id])) }
+                     .find { |medication| medication[:id] == id }
+        }
       }.freeze
 
       private
@@ -451,14 +457,15 @@ module Lakeraven
       end
 
       # The checks a direct read of the same resource makes: read scope for
-      # its type, and for a Patient the token's own compartment
+      # its type, and for a Patient, or a Medication (whose id names its
+      # patient), the token's own compartment
       # (SmartAuthentication#authorize_patient_context!).
       def may_read_included?(type, id)
         return false unless can_read?(type)
-        return true unless type == "Patient" && patient_context_scope?
+        return true unless %w[Patient Medication].include?(type) && patient_context_scope?
 
         bound = current_token.resource_owner_id.to_s
-        bound.present? && bound == id
+        bound.present? && bound == (type == "Patient" ? id : FHIR::PatientScopedId.patient_dfn(id))
       end
 
       def withheld_include_outcome(withheld)
