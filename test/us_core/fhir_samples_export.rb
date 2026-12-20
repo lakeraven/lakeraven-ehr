@@ -21,7 +21,8 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
 
   # A read by id needs an id the seeds hold.
-  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample" }.freeze
+  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample",
+                     "Provenance" => "1-procedure-1" }.freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.read")

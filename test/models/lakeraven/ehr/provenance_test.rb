@@ -254,6 +254,33 @@ module Lakeraven
         )
         assert_not p.to_fhir.key?(:id)
       end
+
+      # A Provenance derived from RPMS with no entering user or entry date (#1017):
+      # target and author type are known, the author and `recorded` are not.
+      test "an unknown author and date serialize as data-absent-reason, never auto-filled" do
+        unknown = { "extension" => [ { "url" => "http://hl7.org/fhir/StructureDefinition/data-absent-reason",
+                                       "valueCode" => "unknown" } ] }
+        p = Provenance.new(fhir_id: "1-procedure-7001", target_type: "Procedure", target_id: "1-7001",
+                           agent_type: "author")
+        fhir = JSON.parse(p.to_fhir.to_json)
+
+        assert_not fhir.key?("recorded")
+        assert_equal unknown, fhir["_recorded"]
+        assert_equal unknown, fhir.dig("agent", 0, "who")
+        assert_equal "author", fhir.dig("agent", 0, "type", 0, "coding", 0, "code")
+        assert_equal [ "http://hl7.org/fhir/us/core/StructureDefinition/us-core-provenance" ], fhir.dig("meta", "profile")
+        assert_equal "Procedure/1-7001", fhir.dig("target", 0, "reference")
+      end
+
+      test "a known author keeps its reference and recorded date" do
+        at = Time.utc(2026, 3, 10, 12)
+        fhir = JSON.parse(Provenance.new(target_type: "Patient", target_id: "1", agent_type: "author",
+                                         agent_who_type: "Practitioner", agent_who_id: "101", recorded: at).to_fhir.to_json)
+
+        assert_equal "Practitioner/101", fhir.dig("agent", 0, "who", "reference")
+        assert_equal at.iso8601, fhir["recorded"]
+        assert_not fhir.key?("_recorded")
+      end
     end
   end
 end
