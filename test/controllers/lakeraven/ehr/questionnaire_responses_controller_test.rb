@@ -214,6 +214,21 @@ module Lakeraven
         assert_equal [ "1" ], read.map(&:entity_identifier).uniq, "read audit rows: #{read.map { |e| [ e.entity_type, e.entity_identifier ] }.inspect}"
       end
 
+      test "a patient search with an extra id-like parameter is audited against Patient 1, not that value" do
+        [ { _id: "zzz" }, { id: "zzz" }, { ien: "zzz" }, { _id: "2-#{@other.id}" } ].each do |extra|
+          AuditEvent.delete_all
+          get BASE, params: { patient: "1" }.merge(extra), headers: @headers
+
+          entries = Array(JSON.parse(response.body)["entry"]).select { |e| e.dig("resource", "resourceType") == "QuestionnaireResponse" }
+          next if entries.empty?
+
+          rows = AuditEvent.all.map { |e| [ e.entity_type, e.entity_identifier ] }
+          assert AuditEvent.exists?(entity_type: "Patient", entity_identifier: "1"), "#{extra.inspect}: no Patient/1 audit row: #{rows.inspect}"
+          assert_not AuditEvent.exists?(entity_type: "QuestionnaireResponse", entity_identifier: extra.values.first),
+                     "#{extra.inspect}: audited the extra value as a QuestionnaireResponse: #{rows.inspect}"
+        end
+      end
+
       private
 
       def create_screening(dfn, key, answers, total:, band:, source: "clinician", administered_by: "99999")
