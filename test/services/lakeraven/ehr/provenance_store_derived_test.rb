@@ -20,7 +20,8 @@ module Lakeraven
                                 agent_who_type: "Practitioner", agent_who_id: "101")
 
         assert_not stored.to_fhir.key?(:meta)
-        assert_not stored.to_fhir.dig(:agent, 0, :type, 0, :coding, 0).key?(:system)
+        assert_kind_of Hash, stored.to_fhir.dig(:agent, 0, :type)
+        assert_equal "performer", stored.to_fhir.dig(:agent, 0, :type, :coding, 0, :code)
       end
     end
   end

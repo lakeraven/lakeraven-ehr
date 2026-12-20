@@ -194,7 +194,8 @@ module Lakeraven
                            agent_who_type: "Practitioner", agent_who_id: "101",
                            agent_type: "author")
         fhir = p.to_fhir
-        assert_equal "author", fhir[:agent].first[:type]&.first&.dig(:coding, 0, :code)
+        assert_kind_of Hash, fhir[:agent].first[:type]
+        assert_equal "author", fhir[:agent].first.dig(:type, :coding, 0, :code)
       end
 
       test "to_fhir agent_who_type supports Organization" do
@@ -255,21 +256,43 @@ module Lakeraven
         assert_not p.to_fhir.key?(:id)
       end
 
-      # A Provenance derived from RPMS with no entering user or entry date (#1017):
-      # target and author type are known, the author and `recorded` are not.
-      test "an unknown author and date serialize as data-absent-reason, never auto-filled" do
+      # A Provenance derived from RPMS with no entering user or entry date (#1017)
+      # states the author unknown with an explicit flag; it is never inferred.
+      test "a stated-unknown author and date serialize as data-absent-reason, never auto-filled" do
         unknown = { "extension" => [ { "url" => "http://hl7.org/fhir/StructureDefinition/data-absent-reason",
                                        "valueCode" => "unknown" } ] }
         p = Provenance.new(fhir_id: "1-procedure-7001", target_type: "Procedure", target_id: "1-7001",
-                           agent_type: "author")
+                           agent_type: "author", author_unknown: true)
         fhir = JSON.parse(p.to_fhir.to_json)
 
         assert_not fhir.key?("recorded")
         assert_equal unknown, fhir["_recorded"]
         assert_equal unknown, fhir.dig("agent", 0, "who")
-        assert_equal "author", fhir.dig("agent", 0, "type", 0, "coding", 0, "code")
+        assert_kind_of Hash, fhir.dig("agent", 0, "type")
+        assert_equal [ { "system" => "http://terminology.hl7.org/CodeSystem/provenance-participant-type", "code" => "author" } ],
+                     fhir.dig("agent", 0, "type", "coding").map { |c| c.slice("system", "code") }
         assert_equal [ "http://hl7.org/fhir/us/core/StructureDefinition/us-core-provenance" ], fhir.dig("meta", "profile")
         assert_equal "Procedure/1-7001", fhir.dig("target", 0, "reference")
+      end
+
+      test "a missing author without the flag is invalid, auto-fills recorded and gets no US Core markers" do
+        p = Provenance.new(target_type: "Patient", target_id: "1", agent_type: "author")
+
+        assert_not p.valid?
+        assert p.errors[:agent_who_id].any?
+        assert p.recorded.present?
+        fhir = p.to_fhir
+        assert_not fhir.key?(:meta)
+        assert_not fhir.key?(:_recorded)
+      end
+
+      test "assigning an author later to a stated-unknown record leaves recorded or _recorded present" do
+        p = Provenance.new(target_type: "Patient", target_id: "1", agent_type: "author", author_unknown: true)
+        p.agent_who_type = "Practitioner"
+        p.agent_who_id = "101"
+        fhir = p.to_fhir
+
+        assert fhir.key?(:recorded) || fhir.key?(:_recorded)
       end
 
       test "a known author keeps its reference and recorded date" do

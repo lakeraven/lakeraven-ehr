@@ -63,8 +63,10 @@ class FhirProvenanceReadTest < ActionDispatch::IntegrationTest
     assert_equal UNKNOWN, body["_recorded"]
     assert_equal 1, body["agent"].length
     agent = body["agent"].first
+    assert_kind_of Hash, agent["type"], "R4 Provenance.agent.type is 0..1, not an array"
+    assert_not_kind_of Array, agent["type"]
     assert_equal [ { "system" => "http://terminology.hl7.org/CodeSystem/provenance-participant-type", "code" => "author" } ],
-                 agent.dig("type", 0, "coding").map { |c| c.slice("system", "code") }
+                 agent.dig("type", "coding").map { |c| c.slice("system", "code") }
     assert_equal UNKNOWN, agent["who"]
     assert_not agent["who"].key?("reference")
     assert_not agent["who"].key?("display")
@@ -146,5 +148,28 @@ class FhirProvenanceReadTest < ActionDispatch::IntegrationTest
     get "#{ENGINE}/.well-known/smart-configuration"
 
     assert_includes JSON.parse(response.body).fetch("scopes_supported"), "system/Provenance.r"
+  end
+
+  test "a stored Provenance revincluded on a Patient search serves agent.type as an object" do
+    Lakeraven::EHR::ProvenanceStore.instance.add(Lakeraven::EHR::Provenance.new(
+      target_type: "Patient", target_id: "rpms-1", recorded: Time.current, activity: "CREATE",
+      agent_type: "author", agent_who_type: "Practitioner", agent_who_id: "rpms-101"
+    ))
+
+    get "#{ENGINE}/Patient", params: { _id: "1", _revinclude: "Provenance:target" },
+      headers: token_for("patient/Patient.rs patient/Provenance.rs", owner: 1)
+
+    assert_response :ok, response.body
+    included = JSON.parse(response.body)["entry"].select { |e| e.dig("search", "mode") == "include" }
+    assert_not_empty included
+    type = included.first.dig("resource", "agent", 0, "type")
+    assert_kind_of Hash, type
+    assert_equal [ { "system" => "http://terminology.hl7.org/CodeSystem/provenance-participant-type", "code" => "author" } ],
+                 type["coding"].map { |c| c.slice("system", "code") }
+  end
+
+  test "the controller has no index and rate-limits only show" do
+    assert_not_includes Lakeraven::EHR::ProvenancesController.action_methods, "index"
+    assert_equal [ "show" ], Lakeraven::EHR::ProvenancesController.rate_limited_actions
   end
 end
