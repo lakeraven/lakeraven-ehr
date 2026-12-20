@@ -35,7 +35,8 @@ class BackToChartLinkTest < ActionDispatch::IntegrationTest
       rpms.answer(RpmsRpc::Immunization, :forecast, "1", with: [ { vaccine: "Td", status: "DUE NOW", risk_based: false } ])
       rpms.answer(RpmsRpc::Immunization, :forecast, "2", with: [ { vaccine: "Td", status: "DUE NOW", risk_based: false } ])
     end
-    RpmsStandIn.answer(Lakeraven::EHR::TerminologyGateway, :search, with: [ CONCEPT ])
+    RpmsStandIn.answer(Lakeraven::EHR::TerminologyGateway, :search,
+                       with: Lakeraven::EHR::TerminologyGateway::Search.new(concepts: [ CONCEPT ], may_have_more: false))
     RpmsStandIn.answer(Lakeraven::EHR::TerminologyGateway, :words_starting, with: [])
     RpmsStandIn.answer(Lakeraven::EHR::TerminologyGateway, :concept, with: CONCEPT)
     Lakeraven::EHR::ConsentTemplate.install_defaults!
