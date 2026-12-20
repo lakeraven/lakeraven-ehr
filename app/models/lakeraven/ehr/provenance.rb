@@ -10,6 +10,8 @@ module Lakeraven
       VALID_ACTIVITIES = %w[CREATE UPDATE DELETE].freeze
       ACTIVITY_SYSTEM = "http://terminology.hl7.org/CodeSystem/v3-DataOperation"
       PARTICIPANT_TYPE_SYSTEM = "http://terminology.hl7.org/CodeSystem/provenance-participant-type"
+      PARTICIPANT_TYPES = %w[enterer performer author verifier legal attester informant custodian assembler
+                             composer].freeze
       US_CORE_PROFILE = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-provenance"
       UNKNOWN = {
         extension: [ { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" } ]
@@ -25,6 +27,9 @@ module Lakeraven
       attribute :agent_who_id, :string
       attribute :agent_who_type, :string
       attribute :agent_type, :string
+      # The author is stated unknown (#1017): RPMS says what a record is but
+      # not who entered it or when. Never inferred from a missing who.
+      attribute :author_unknown, :boolean, default: false
 
       # Entity tracking (derivation/revision)
       attribute :entity_role, :string
@@ -33,22 +38,14 @@ module Lakeraven
 
       validates :target_type, presence: true
       validates :target_id, presence: true
-      validates :agent_who_id, presence: true, unless: :unknown_author?
+      validates :agent_who_id, presence: true, unless: :author_unknown
       validates :activity, inclusion: { in: VALID_ACTIVITIES }, allow_nil: true
 
       def initialize(attributes = {})
         super
         # A stated-unknown author's record has no recorded date to fill:
         # the clock is when it was served, not when it was recorded.
-        self.recorded ||= Time.current unless unknown_author?
-      end
-
-      # A record derived from RPMS (#1017) knows the author's role but not
-      # who they are. It is serialized as US Core: the role coded in the
-      # participant-type system, the author and an absent recorded date
-      # stated unknown (data-absent-reason), never invented.
-      def unknown_author?
-        agent_who_id.blank? && agent_type.present?
+        self.recorded ||= Time.current unless author_unknown
       end
 
       # -- Activity predicates -----------------------------------------------
@@ -79,10 +76,10 @@ module Lakeraven
         resource = {
           resourceType: "Provenance",
           id: fhir_id,
-          meta: (unknown_author? ? { profile: [ US_CORE_PROFILE ] } : nil),
+          meta: ({ profile: [ US_CORE_PROFILE ] } if author_unknown),
           target: [ { reference: "#{target_type}/#{target_id}" } ],
           recorded: recorded&.iso8601,
-          _recorded: (UNKNOWN if recorded.nil? && unknown_author?),
+          _recorded: (UNKNOWN if author_unknown && recorded.nil?),
           activity: build_activity,
           agent: [ build_agent ]
         }.compact
@@ -102,16 +99,19 @@ module Lakeraven
         }
       end
 
+      # A who assigned after the author was stated unknown is served, not hidden.
       def build_agent
-        return { type: [ { coding: [ { system: PARTICIPANT_TYPE_SYSTEM, code: agent_type } ] } ], who: UNKNOWN } if unknown_author?
+        who = author_unknown && agent_who_id.blank? ? UNKNOWN : { reference: "#{agent_who_type}/#{agent_who_id}" }
+        { type: build_agent_type, who: who }.compact
+      end
 
-        agent = {
-          who: { reference: "#{agent_who_type}/#{agent_who_id}" }
-        }
-        if agent_type.present?
-          agent[:type] = [ { coding: [ { code: agent_type } ] } ]
-        end
-        agent
+      # R4 agent.type is one CodeableConcept. Only a code of the
+      # participant-type code system is claimed in it.
+      def build_agent_type
+        return if agent_type.blank?
+
+        system = PARTICIPANT_TYPE_SYSTEM if PARTICIPANT_TYPES.include?(agent_type)
+        { coding: [ { system: system, code: agent_type }.compact ] }
       end
 
       def build_entity

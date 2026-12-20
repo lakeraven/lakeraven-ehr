@@ -28,7 +28,8 @@ module Lakeraven
 
           type = resource[:resourceType]
           Provenance.new(fhir_id: "#{type.underscore.dasherize}-#{resource[:id]}", target_type: type,
-                         target_id: FHIR::PatientScopedId.build(patient_dfn, resource[:id]), agent_type: "author")
+                         target_id: FHIR::PatientScopedId.build(patient_dfn, resource[:id]),
+                         agent_type: "author", author_unknown: true)
         end
       end
 

@@ -7,7 +7,7 @@ module Lakeraven
     # records exist, so reading one also needs read scope on its target type.
     class ProvenancesController < ApplicationController
       disclosure_surface :fhir_api
-      include PatientScopedRead
+      include PatientScopedRecordRead
 
       TARGET_PREFIX = "procedure-"
 
