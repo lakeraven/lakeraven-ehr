@@ -302,6 +302,18 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "no engine route under a FHIR type has a shape this file cannot classify" do
+    offenders = Lakeraven::EHR::Engine.routes.routes.filter_map do |route|
+      segments = route.path.spec.to_s.delete_suffix("(.:format)").split("/").reject(&:empty?)
+      next unless segments.first&.match?(/\A[A-Z]/)
+      next unless route_kind(route.verb, segments.drop(1)).nil?
+
+      "#{route.verb} #{route.path.spec.to_s.delete_suffix('(.:format)')}"
+    end
+
+    assert_empty offenders, "FHIR routes the capability check cannot classify: #{offenders.join(', ')}"
+  end
+
   test "the declared operations are the routed ones" do
     get METADATA
 
