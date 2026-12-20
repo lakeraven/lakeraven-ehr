@@ -34,7 +34,7 @@ module Lakeraven
       end
 
       test "a concept shows once, with its name, codes and each matching synonym under it" do
-        RpmsStandIn.answer(TerminologyGateway, :search, with: [ TYPE2 ])
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([ TYPE2 ]))
         sign_in_as(PROVIDER)
         get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
         assert_response :ok
@@ -49,7 +49,7 @@ module Lakeraven
 
       test "the heading counts concepts and a sighted user sees it" do
         concepts = (1..18).map { |n| TYPE2.merge(concept_id: "#{n}00", dts_id: n.to_s, terms: [ "Term #{n}" ]) }
-        RpmsStandIn.answer(TerminologyGateway, :search, with: concepts)
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found(concepts))
         sign_in_as(PROVIDER)
         get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
         assert_select "#diagnosis-search-results caption", text: /18 SNOMED CT concepts/
@@ -69,7 +69,7 @@ module Lakeraven
       end
 
       test "no match still says so, with the markup hooks other steps use" do
-        RpmsStandIn.answer(TerminologyGateway, :search, with: [])
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([]))
         sign_in_as(PROVIDER)
         get "#{MOUNT}/diagnosis_search", params: { q: "zzzz" }
         assert_response :ok
@@ -77,13 +77,50 @@ module Lakeraven
       end
 
       test "the words that match stay linked" do
-        RpmsStandIn.answer(TerminologyGateway, :search, with: [ TYPE2 ])
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([ TYPE2 ]))
         sign_in_as(PROVIDER)
         get "#{MOUNT}/diagnosis_search", params: { q: "diab" }
         assert_select "#diagnosis-search-words a", text: "diabetes"
       end
 
+      test "a reply that may be cut off says more concepts may match, and still counts concepts" do
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([ TYPE2 ], may_have_more: true))
+        sign_in_as(PROVIDER)
+        get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
+        assert_response :ok
+        assert_select "#diagnosis-search-more", text: /RPMS returns its first #{TerminologyGateway::SEARCH_LIMIT} matching terms, so more concepts may match\./
+        assert_select "#diagnosis-search-results caption", text: /1 SNOMED CT concept/
+      end
+
+      test "a complete reply has no more-may-match note" do
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([ TYPE2 ]))
+        sign_in_as(PROVIDER)
+        get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
+        assert_response :ok
+        assert_select "#diagnosis-search-more", 0
+      end
+
+      test "a concept with no names is labelled by its own id, never the URL" do
+        RpmsStandIn.answer(TerminologyGateway, :search, with: found([ TYPE2.merge(fsn: "", preferred_term: "") ]))
+        sign_in_as(PROVIDER)
+        get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
+        assert_select "#diagnosis-search-results tr[data-concept-id='44054006'] th a", text: "SNOMED CT 44054006"
+      end
+
+      test "a refused search is a 403 saying RPMS refused it" do
+        RpmsStandIn.answer(TerminologyGateway, :search) { |*| raise RpmsRpc::Client::RpcRefusedError, "RPMS refused this request" }
+        sign_in_as(PROVIDER)
+        get "#{MOUNT}/diagnosis_search", params: { q: "diabetes" }
+        assert_response :forbidden
+        assert_includes response.body, "The search could not be completed."
+        assert_includes response.body, "RPMS refused this request"
+      end
+
       private
+
+      def found(concepts, may_have_more: false)
+        TerminologyGateway::Search.new(concepts: concepts, may_have_more: may_have_more)
+      end
 
       def sign_in_as(keys)
         @clinician_token = clinician_token(scopes: BANNER_SCOPES)
