@@ -253,12 +253,14 @@ class FhirSearchSortIncludeTest < ActionDispatch::IntegrationTest
   test "every declared sort and include is accepted by the resource it is declared on" do
     caps = Lakeraven::EHR::FHIR::SearchCapabilities
     caps::RESOURCES.each_key do |type|
+      # Patient declares no `patient` parameter (it would be refused); its own is _id.
+      scope = type == "Patient" ? { _id: "1" } : { patient: "1" }
       caps.sorts_for(type).each_key do |name|
-        get "/lakeraven-ehr/#{type}", params: { patient: "1", _sort: "-#{name}" }, headers: @headers
+        get "/lakeraven-ehr/#{type}", params: scope.merge(_sort: "-#{name}"), headers: @headers
         assert_response :ok, "#{type} _sort=-#{name}"
       end
       caps.includes_for(type).each_key do |value|
-        get "/lakeraven-ehr/#{type}", params: { patient: "1", _include: value }, headers: @headers
+        get "/lakeraven-ehr/#{type}", params: scope.merge(_include: value), headers: @headers
         assert_response :ok, "#{type} _include=#{value}"
       end
     end

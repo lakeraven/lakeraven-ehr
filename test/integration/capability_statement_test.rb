@@ -47,6 +47,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_empty search_ids("Patient", gender: "other")
       assert_refused("Patient", gender: "M")
     },
+    %w[Patient identifier] => lambda {
+      assert_equal %w[2], search_ids("Patient", identifier: "urn:oid:2.16.840.1.113883.4.349|2")
+      # The baseline SSN index row carries no date of birth, so answer with the full patient.
+      RpmsStandIn.answer(RpmsRpc::Patient, :find_by_ssn) do |ssn|
+        ssn.to_s.delete("^0-9") == "111111111" ? RpmsStandIn::Baseline::PATIENTS[1].merge(dfn: 1) : nil
+      end
+      assert_equal %w[1], search_ids("Patient", identifier: "http://hl7.org/fhir/sid/us-ssn|111-11-1111")
+      assert_refused("Patient", identifier: "http://example.org/mrn|1")
+    },
     %w[Practitioner name] => lambda {
       ids = search_ids("Practitioner", name: "CHEN")
       assert_includes ids, "102"
