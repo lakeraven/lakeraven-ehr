@@ -47,6 +47,8 @@ module Lakeraven
       # A FHIR Specimen. Its id is the specimen's own key, not its position,
       # so a newer specimen in front does not move it; +ordinal+ tells apart
       # specimens whose keys are identical (the nth among them, in list order).
+      # The real RpmsRpc::Lab.results raises when two specimens share a
+      # collection instant, so the ordinal is a defensive tiebreak only.
       # RPMS names a specimen and its accession and says nothing else.
       def to_fhir_specimen(dfn, ordinal: 0)
         {

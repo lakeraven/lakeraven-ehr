@@ -10,17 +10,33 @@ module Lakeraven
       HISTORY_FLOOR = Date.new(1900, 1, 1)
 
       # An RPMS error is never an empty bundle. The message stays in the log.
+      # This handler is declared after ApplicationController's, so Rails tries
+      # it first: a missing RPMS identity is handed back to the parent's answer.
+      # (The other RpmsReadFailure::PASS_THROUGH errors are answered before
+      # this runs: sign-in-again and an exhausted pool by the around_action,
+      # and the unrecorded-access error is no RpmsRpc::Error.)
       rescue_from ::RpmsRpc::Error do |error|
+        next render_no_rpms_identity if error.is_a?(::RpmsRpc::NotConfiguredError)
+
         Rails.logger.error("[rpms] #{controller_path}##{action_name} raised #{error.class}")
-        render_operation_outcome(status: :service_unavailable, severity: "error", code: "transient",
-                                 diagnostics: "RPMS did not answer.")
+        if error.is_a?(::RpmsRpc::Client::RpcRefusedError)
+          render_operation_outcome(status: :forbidden, severity: "error", code: "forbidden",
+                                   diagnostics: "Access to Specimen is not permitted for this user.")
+        else
+          render_operation_outcome(status: :service_unavailable, severity: "error", code: "transient",
+                                   diagnostics: "RPMS did not answer.")
+        end
       end
 
       private
 
       def patient_resources(dfn)
+        # A dfn that is not its own canonical form names no patient, and the
+        # gateway refuses it: answer without asking RPMS.
+        return [] unless Patient.canonical_dfn(dfn) == dfn.to_s
+
         seen = Hash.new(0)
-        LabGateway.released_results(dfn, from: HISTORY_FLOOR, to: Date.today).map do |specimen|
+        LabGateway.released_results(dfn, from: HISTORY_FLOOR, to: SiteTime.today).map do |specimen|
           specimen.to_fhir_specimen(dfn, ordinal: (seen[specimen.record_key] += 1) - 1)
         end
       end
