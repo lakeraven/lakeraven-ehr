@@ -313,6 +313,22 @@ module Lakeraven
         assert_equal "cm", fhir_for("HC", "41.9", "cm")[:valueQuantity][:code]
       end
 
+      test "BP recorded in inches gets no [in_i] code on its components" do
+        bp = fhir_for("BP", "120/80", "in")
+        codes = bp[:component].map { |c| c.dig(:valueQuantity, :code) }
+        assert_not_includes codes, "[in_i]"
+      end
+
+      test "BMI recorded in kg gets no kg code (different dimension)" do
+        assert_not_equal "kg", fhir_for("BMI", "17.2", "kg")[:valueQuantity][:code]
+      end
+
+      test "a recorded unit of the same dimension as the mapped unit gets its UCUM code" do
+        assert_equal "kg", fhir_for("WT", "70", "kg")[:valueQuantity][:code]
+        assert_equal "cm", fhir_for("HT", "170", "cm")[:valueQuantity][:code]
+        assert_equal "[in_i]", fhir_for("HC", "16.5", "in")[:valueQuantity][:code]
+      end
+
       test "percentile types serve the stored value with UCUM %" do
         { "BMIP" => "55", "WLP" => "48", "HCP" => "60" }.each do |type, stored|
           quantity = fhir_for(type, stored, "%")[:valueQuantity]

@@ -16,10 +16,13 @@ module Lakeraven
 
       def measurement(type, value, units, **over)
         { type: type, value: value, units: units, date: WHEN, measurement_ien: 430, visit_ien: 7,
-          entered_in_error: false }.merge(over)
+          entered_in_error: false, date_source: :event }.merge(over)
       end
 
-      def answer(vitals: [], measurements: [])
+      INP = "#{DFN}^HC;BMIP;HCP;WLP^"
+
+      def answer(vitals: [], measurements: [], lines: [])
+        RpmsStandIn.answer(RpmsRpc::DataMapper.latest_measurements, :lines!, INP, with: lines)
         RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, DFN, with: vitals)
         RpmsStandIn.answer(RpmsRpc::Measurement, :latest, DFN, with: measurements)
       end
@@ -68,9 +71,43 @@ module Lakeraven
 
       test "an empty measurement reply (nil) serves the vitals alone" do
         vital = { measurement_ien: 9, type: "O2", value: "98", recorded_date: WHEN }
-        answer(vitals: [ vital ], measurements: nil)
+        answer(vitals: [ vital ], measurements: nil, lines: [])
 
         assert_equal [ vital ], ObservationGateway.for_patient(DFN)
+        call = RpmsStandIn.calls(RpmsRpc::DataMapper.latest_measurements, :lines!).last
+        assert_not_nil call, "lines! was not asked to tell empty from error"
+        assert_equal [ INP ], call[:args]
+      end
+
+      test "a nil latest with an error row (lines! raises) fails closed" do
+        RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, DFN, with: [])
+        RpmsStandIn.answer(RpmsRpc::Measurement, :latest, DFN, with: nil)
+        RpmsStandIn.answer(RpmsRpc::DataMapper.latest_measurements, :lines!, INP) do
+          raise RpmsRpc::Client::RpcError, "-1^refused"
+        end
+
+        assert_raises(RpmsRpc::Client::RpcError) { ObservationGateway.for_patient(DFN) }
+      end
+
+      test "lines! is not asked when latest returns rows" do
+        answer(measurements: [ measurement("HC", "16.5", "in") ])
+        ObservationGateway.for_patient(DFN)
+
+        assert_empty RpmsStandIn.calls(RpmsRpc::DataMapper.latest_measurements, :lines!)
+      end
+
+      test "does not serve a row dated by TIME ENTERED, or one with no date source" do
+        answer(measurements: [ measurement("HC", "16.5", "in", date_source: :entered),
+                               measurement("BMIP", "55", "%", date_source: nil),
+                               measurement("HCP", "60", "%", date_source: :event) ])
+
+        assert_equal [ "HCP" ], ObservationGateway.for_patient(DFN).map { |row| row[:type] }
+      end
+
+      test "serves a row dated by its visit" do
+        answer(measurements: [ measurement("WLP", "48", "%", date_source: :visit) ])
+
+        assert_equal [ "WLP" ], ObservationGateway.for_patient(DFN).map { |row| row[:type] }
       end
 
       test "a vitals read that raises is not swallowed" do
