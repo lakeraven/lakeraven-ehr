@@ -241,6 +241,10 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     "Encounter" => -> {
       RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
         with: [ { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" } ])
+    },
+    "RelatedPerson" => -> {
+      RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+        with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
     }
   ).freeze
 
@@ -542,6 +546,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   # A search hands back the id a read takes (FHIR::PatientScopedId).
   def patient_scoped_read_probe_id(type)
     READ_SEEDS[type]&.call
+    return "1-emergency-contact" if type == "RelatedPerson" # read by id only, no search
+
     search_ids(type, patient: "1").first
   end
 

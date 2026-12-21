@@ -47,7 +47,7 @@ class FhirApiDisclosureSurfaceTest < ActionDispatch::IntegrationTest
     %w[patients practitioners allergy_intolerances conditions medication_requests observations encounters
        locations service_requests immunizations procedures audit_events value_sets]
       .flat_map { |c| [ "#{c}#index", "#{c}#show" ] } +
-    %w[organizations#show medications#show coverage_eligibility_requests#create measures#index measures#import
+    %w[organizations#show related_people#show medications#show coverage_eligibility_requests#create measures#index measures#import
        measure_reports#index value_sets#expand]
   ).freeze
   CLOSED_CONFIGS = [ [ "absent", ABSENT ], [ "bulk_export and ccda only", %i[bulk_export ccda] ] ].freeze

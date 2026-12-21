@@ -21,7 +21,8 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
 
   # A read by id needs an id the seeds hold.
-  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample" }.freeze
+  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample",
+               "RelatedPerson" => "1-emergency-contact" }.freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.read")
@@ -142,6 +143,13 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
+    RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1, with: {
+      emergency: { name: "TESTCONTACT,ALEX QUINN", relationship: { ien: 22, name: "SPOUSE" }, other_relationship: "",
+                   address_line1: "1 TEST ST", address_line2: "UNIT 2", address_line3: "", city: "TESTVILLE",
+                   state: { ien: 48, name: "WASHINGTON" }, zip: "12345", phone: "555-555-0100",
+                   phone_work: "555-555-0101" },
+      next_of_kin: {}
+    })
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
   end
