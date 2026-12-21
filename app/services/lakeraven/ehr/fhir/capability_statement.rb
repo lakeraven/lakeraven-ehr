@@ -64,7 +64,7 @@ module Lakeraven
           "Procedure" => "RPMS, through rpms-rpc.",
           "Goal" =>
             "RPMS patient goals (PATIENT GOALS, BEHOPGAP GETGOAL), through rpms-rpc. " \
-            "Goals a patient has at two facilities under the same goal number reach the engine as one.",
+            "Of two goals with the same goal number at different facilities, only the later-filed one reaches the engine.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

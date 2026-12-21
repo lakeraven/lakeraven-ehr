@@ -17,6 +17,7 @@ module Lakeraven
         "CoverageEligibilityRequest" => "insurance eligibility checks",
         "DiagnosticReport" => "test reports",
         "Encounter" => "visits",
+        "Goal" => "goals",
         "Immunization" => "immunizations",
         "Location" => "clinic locations",
         "Medication" => "medications",
@@ -26,7 +27,6 @@ module Lakeraven
         "Patient" => "names, birth dates and contact details",
         "Practitioner" => "providers' names",
         "Procedure" => "procedures",
-        "Goal" => "goals",
         "Provenance" => "who recorded each entry",
         "ServiceRequest" => "referrals"
       }.freeze
