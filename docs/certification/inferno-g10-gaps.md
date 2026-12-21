@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 10 | 4 | 8 |
+| 10 Single Patient API (US Core 6.1.0) | 10 | 5 | 8 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -69,7 +69,8 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Condition encounter-diagnosis profile | met | V POV rows (`Condition.from_pov_row`, `BGOVPOV RECENT`); live `live_fhir_read_test.rb` | #848 |
 | MedicationRequest: `patient+intent`, `patient+intent+status`, read; Medication by reference | met | `intent` (#852), `status`; read (`PatientScopedRead`); a coded order (RxNorm held in the RPMS medication profile) references a Medication (read, `_include=MedicationRequest:medication`), an uncoded one stays inline; the demo build has no order to read live | #845 |
 | Observation vital-signs profiles: `patient+category`, `patient+code`, `patient+category+date`, read | met | `category`, `code` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
-| Observation pulse oximetry, head circumference, pediatric BMI-for-age, pediatric weight-for-height, OFC percentile | met | RPMS O2 and the V MEASUREMENT types HC, BMIP, WLP, HCP (BGOVMSR LAST), each with its US Core profile in `meta.profile` (`observation.rb`, `observation_gateway.rb`); the percentiles are RPMS's stored values, none computed; CI validates a sample of each; `us-core-vital-signs` stays the one declared `supportedProfile` | #1027 |
+| Observation pulse oximetry | partial | RPMS O2 with LOINC 2708-6 and 59408-5 and the `us-core-pulse-oximetry` profile (`observation.rb`); the must-support `component:FlowRate` and `component:Concentration` are not served (RPMS O2 RATE is not read), so the kit's must-support test fails | #1027 |
+| Observation head circumference, pediatric BMI-for-age, pediatric weight-for-height, OFC percentile | met | the V MEASUREMENT types HC, BMIP, WLP, HCP (BGOVMSR LAST), each with its US Core profile in `meta.profile` (`observation.rb`, `observation_gateway.rb`); the percentiles are RPMS's stored values, none computed; CI validates a sample of each; `us-core-vital-signs` stays the one declared `supportedProfile` | #1027 |
 | Observation pregnancy status, pregnancy intent, occupation | missing | no RPMS source the engine reads: see RPMS limits | #1027, #848 |
 | Observation lab, clinical-result, smoking status, screening-assessment | missing | Observation declares `us-core-vital-signs` only (`capability_statement.rb:41`) | #848 |
 | Encounter: `_id`, `patient`, `date+patient`, read | met | RPMS visits as US Core Encounters, `_id`, `patient`, `date` with prefixes, read; live `live_fhir_read_test.rb` | #846 |
