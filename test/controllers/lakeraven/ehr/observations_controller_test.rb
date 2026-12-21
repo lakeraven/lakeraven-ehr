@@ -92,9 +92,9 @@ module Lakeraven
         resources = JSON.parse(response.body)["entry"].map { |entry| entry["resource"] }
         core = "http://hl7.org/fhir/us/core/StructureDefinition"
         {
-          "9843-4" => "us-core-head-circumference", "59576-9" => "us-core-pediatric-bmi-for-age",
-          "8289-1" => "us-core-head-occipital-frontal-circumference-percentile",
-          "77606-2" => "us-core-pediatric-weight-for-height", "2708-6" => "us-core-pulse-oximetry"
+          "9843-4" => "us-core-head-circumference", "59576-9" => "pediatric-bmi-for-age",
+          "8289-1" => "head-occipital-frontal-circumference-percentile",
+          "77606-2" => "pediatric-weight-for-height", "2708-6" => "us-core-pulse-oximetry"
         }.each do |loinc, profile|
           found = resources.find { |r| r.dig("code", "coding").to_a.any? { |c| c["code"] == loinc } }
           assert found, "no Observation coded LOINC #{loinc}"

@@ -89,6 +89,15 @@ module Lakeraven
         assert_raises(RpmsRpc::Client::RpcError) { ObservationGateway.for_patient(DFN) }
       end
 
+      test "a nil latest then data lines from lines! raises RpcError rather than serving them" do
+        RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, DFN, with: [])
+        RpmsStandIn.answer(RpmsRpc::Measurement, :latest, DFN, with: nil)
+        RpmsStandIn.answer(RpmsRpc::DataMapper.latest_measurements, :lines!, INP,
+                           with: [ "HC^16.5^12/21/2026@02:26^430^7^0" ])
+
+        assert_raises(RpmsRpc::Client::RpcError) { ObservationGateway.for_patient(DFN) }
+      end
+
       test "lines! is not asked when latest returns rows" do
         answer(measurements: [ measurement("HC", "16.5", "in") ])
         ObservationGateway.for_patient(DFN)

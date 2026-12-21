@@ -291,9 +291,9 @@ module Lakeraven
 
       {
         "HC"   => [ "9843-4",  "us-core-head-circumference" ],
-        "BMIP" => [ "59576-9", "us-core-pediatric-bmi-for-age" ],
-        "WLP"  => [ "77606-2", "us-core-pediatric-weight-for-height" ],
-        "HCP"  => [ "8289-1",  "us-core-head-occipital-frontal-circumference-percentile" ]
+        "BMIP" => [ "59576-9", "pediatric-bmi-for-age" ],
+        "WLP"  => [ "77606-2", "pediatric-weight-for-height" ],
+        "HCP"  => [ "8289-1",  "head-occipital-frontal-circumference-percentile" ]
       }.each do |type, (loinc, profile)|
         test "#{type} maps to LOINC #{loinc}, vital-signs, profile #{profile}" do
           units = type == "HC" ? "in" : "%"
