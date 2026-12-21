@@ -36,6 +36,7 @@ module Lakeraven
           "Condition" => %w[us-core-condition-problems-health-concerns us-core-condition-encounter-diagnosis],
           "Encounter" => %w[us-core-encounter],
           "MedicationRequest" => %w[us-core-medicationrequest],
+          "Medication" => %w[us-core-medication],
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
@@ -54,6 +55,8 @@ module Lakeraven
             "RPMS, through rpms-rpc, plus a deployment's supplemental allergy provider when one is configured.",
           "Condition" => "The RPMS problem list and the diagnoses on RPMS visits, through rpms-rpc.",
           "MedicationRequest" => "RPMS, through rpms-rpc.",
+          "Medication" =>
+            "The RPMS pharmacy medication profile, through rpms-rpc: one per order whose RxNorm code RPMS holds.",
           "Observation" =>
             "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
             "when one is configured.",

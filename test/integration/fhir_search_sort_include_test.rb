@@ -268,7 +268,8 @@ class FhirSearchSortIncludeTest < ActionDispatch::IntegrationTest
     caps = Lakeraven::EHR::FHIR::SearchCapabilities
     medication = caps.resource_capabilities("MedicationRequest")
 
-    assert_equal %w[MedicationRequest:patient MedicationRequest:subject], medication[:searchInclude]
+    assert_equal %w[MedicationRequest:patient MedicationRequest:subject MedicationRequest:medication],
+                 medication[:searchInclude]
     assert_equal %w[patient status intent _sort], medication[:searchParam].map { |param| param[:name] }
     sort = medication[:searchParam].find { |param| param[:name] == "_sort" }
     assert_includes sort[:documentation], "status"

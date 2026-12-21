@@ -780,6 +780,7 @@ module Lakeraven
         assign_chart_from_bundle(bundle)
         assign_patient_banner
         assign_chart_actions
+        @visit_chief_complaints = ChartVisitChiefComplaints.for_chart(@patient.dfn, readable: readable?("Encounter"))
         render :show, layout: "lakeraven/ehr/application"
       end
 
