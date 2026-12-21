@@ -246,6 +246,7 @@ module Lakeraven
         "lakeraven/ehr/service_requests#index",
         "lakeraven/ehr/immunizations#index",
         "lakeraven/ehr/procedures#index",
+        "lakeraven/ehr/goals#index",
         "lakeraven/ehr/specimens#index",
         "lakeraven/ehr/allergy_intolerances#show",
         "lakeraven/ehr/conditions#show",
@@ -255,6 +256,7 @@ module Lakeraven
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
+        "lakeraven/ehr/goals#show",
         "lakeraven/ehr/specimens#show",
         "lakeraven/ehr/related_people#show",
         "lakeraven/ehr/encounters#show",
@@ -584,6 +586,7 @@ module Lakeraven
         { path: "/lakeraven-ehr/ServiceRequest", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/Immunization", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/Procedure", method: :get, params: { patient: "1" } },
+        { path: "/lakeraven-ehr/Goal", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/AllergyIntolerance/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1,
             with: { assessed: true, nka: false,
@@ -617,6 +620,10 @@ module Lakeraven
           method: :get, setup: -> { answer_specimen } },
         { path: "/lakeraven-ehr/Procedure/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
+        } },
+        { path: "/lakeraven-ehr/Goal/1-7", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+            with: [ { ien: 7, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
         } },
         { path: "/lakeraven-ehr/RelatedPerson/1-emergency-contact", method: :get, setup: -> {
           RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,

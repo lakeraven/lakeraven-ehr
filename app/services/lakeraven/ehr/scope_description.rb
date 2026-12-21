@@ -17,6 +17,7 @@ module Lakeraven
         "CoverageEligibilityRequest" => "insurance eligibility checks",
         "DiagnosticReport" => "test reports",
         "Encounter" => "visits",
+        "Goal" => "goals",
         "Immunization" => "immunizations",
         "Location" => "clinic locations",
         "Medication" => "medications",

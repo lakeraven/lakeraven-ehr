@@ -158,6 +158,10 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
       { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false, date_source: :event },
       { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false, date_source: :event }
     ])
+    RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1, with: [
+      { ien: 5, goal_number: 1, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day",
+        start_date: Date.new(2026, 11, 16), types: [], reviews: [] }
+    ])
     seed_lab_specimen
     RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1, with: {
       emergency: { name: "TESTCONTACT,ALEX QUINN", relationship: { ien: 22, name: "SPOUSE" }, other_relationship: "",

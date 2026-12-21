@@ -39,6 +39,10 @@ class FhirReadByIdTest < ActionDispatch::IntegrationTest
     "Procedure" => -> {
       RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "41", name: "Office visit" } ])
     },
+    "Goal" => -> {
+      RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+        with: [ { ien: 41, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
+    },
     "ServiceRequest" => -> {
       RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "41", status: "A", purpose: "Cardiology" } ])
     }

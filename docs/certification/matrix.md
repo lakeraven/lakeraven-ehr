@@ -31,7 +31,7 @@ healthit.gov — each row's owner links the exact procedure when the work order 
 | (a)(1) | CPOE medications | `onc/cpoe.feature` (10), `onc/cpoe_audit_trail.feature` (7) | — | procedure walkthrough + cucumber report | implemented |
 | (a)(4)* | Drug-interaction checks | `drug_interactions.feature` (14) | — | procedure walkthrough | implemented (*SED-scoped elective, retained) |
 | (a)(5) | Demographics | `onc/us_core_patient_api.feature` (8), `sdoh_sogi.feature` (6) | #360 (USCDI v3 audit) | USCDI v3 element checklist | implemented, audit open |
-| (a)(14) | Implantable device list | `onc/implantable_device_list.feature` (4) | — | procedure walkthrough | implemented |
+| (a)(14) | Implantable device list | `onc/implantable_device_list.feature` (4) | #331, #1030 | procedure walkthrough | partial: UDI parsing and the GUDID lookup are implemented; no patient's device list is read from RPMS (PATIENT IMPLANTED DEVICES, #9000091: VueCentric's read fails on the build this repo runs (`compose.yml`) and rpms-rpc has no read yet; see `inferno-g10-gaps.md`, RPMS limits) |
 | (b)(1) | Transitions of care (C-CDA) | `onc/transitions_of_care.feature` (10), `care_coordination_interoperability.feature` (6) | #222 | **ETT / HL7 C-CDA validator** | implemented; Direct transport open (see h-row) |
 | (b)(2)* | Clinical reconciliation | `onc/clinical_reconciliation.feature` (8) | #362 | ONC b-2 test-procedure run | implemented, procedure pass open (*elective, near-done) |
 | (b)(10) | EHI export (condition) | `onc/ehi_export.feature` (9) | #229 | completeness manifest + format docs | implemented, docs open |
