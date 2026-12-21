@@ -27,7 +27,8 @@ module Lakeraven
         "Practitioner" => "providers' names",
         "Procedure" => "procedures",
         "Provenance" => "who recorded each entry",
-        "ServiceRequest" => "referrals"
+        "ServiceRequest" => "referrals",
+        "Specimen" => "lab specimens"
       }.freeze
 
       # Types that describe the clinic, not a patient.

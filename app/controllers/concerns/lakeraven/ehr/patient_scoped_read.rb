@@ -18,13 +18,12 @@ module Lakeraven
     # it alone, and the id's patient is the compartment, as for a read.
     module PatientScopedRead
       extend ActiveSupport::Concern
-      include PatientCompartment
+      include PatientScopedShow
 
       included do
-        rate_limit only: %i[index show]
+        rate_limit only: %i[index]
 
         compartment_bound :index, param: :patient, require_param: true
-        before_action :enforce_read_compartment!, only: :show
       end
 
       def index
@@ -34,26 +33,7 @@ module Lakeraven
         render_bundle_egress(resources)
       end
 
-      def show
-        resource = scoped_resources(read_patient_dfn).find { |candidate| candidate[:id] == params[:id] }
-        return render_egress_not_found unless resource
-
-        render_fhir_egress(resource)
-      end
-
       private
-
-      def scoped_resources(dfn)
-        patient_resources(dfn).map { |resource| resource.merge(id: FHIR::PatientScopedId.build(dfn, resource[:id])) }
-      end
-
-      def read_patient_dfn
-        FHIR::PatientScopedId.patient_dfn(id_search? ? params[:_id] : params[:id])
-      end
-
-      def id_search?
-        params[:_id].present? && FHIR::SearchCapabilities.search_params_for(fhir_resource_type).key?("_id")
-      end
 
       # With an `_id` the id names the patient; a `patient` beside it has to
       # name the same one.
@@ -67,30 +47,6 @@ module Lakeraven
         return super if params[:patient].present? || !id_search?
 
         read_patient_dfn
-      end
-
-      def enforce_read_compartment!
-        return render_egress_not_found unless read_patient_dfn
-
-        authorize_patient_search!(read_patient_dfn)
-      end
-
-      def render_egress_not_found
-        render_not_found(fhir_resource_type, params[:id])
-      end
-
-      # A withheld capability refuses the same caller a read would (#659).
-      def authorize_before_unavailable!
-        super
-        return if performed? || action_name != "show" || read_patient_dfn.nil?
-
-        authorize_patient_search!(read_patient_dfn)
-      end
-
-      def audit_entity_reference
-        return super unless (action_name == "show" || id_search?) && read_patient_dfn
-
-        [ "Patient", read_patient_dfn ]
       end
     end
   end

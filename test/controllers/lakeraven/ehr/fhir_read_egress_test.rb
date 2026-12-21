@@ -226,6 +226,7 @@ module Lakeraven
         "lakeraven/ehr/diagnosis_searches#show",    # Terminology: SNOMED CT concepts from RPMS's BSTS, no patient
         "lakeraven/ehr/diagnosis_searches#concept", # Terminology: one concept's detail, no patient
         "lakeraven/ehr/immunization_forecasts#show", # Vaccine names due from RPMS's forecast, or its reason; no Part 2 content; revisit with Part 2 (#494)
+        "lakeraven/ehr/health_summaries#show", # A patient's RPMS health summary as HTML (#1339): RPMS report text carries no Part 2 security label for the seam to act on (labels on ingest are #908); revisit with Part 2 (#494)
         "lakeraven/ehr/measures#index",       # Measure definitions
         "lakeraven/ehr/measures#import"       # Measure definitions
       ].freeze
@@ -245,13 +246,17 @@ module Lakeraven
         "lakeraven/ehr/service_requests#index",
         "lakeraven/ehr/immunizations#index",
         "lakeraven/ehr/procedures#index",
+        "lakeraven/ehr/specimens#index",
         "lakeraven/ehr/allergy_intolerances#show",
         "lakeraven/ehr/conditions#show",
         "lakeraven/ehr/medication_requests#show",
+        "lakeraven/ehr/medications#show",
         "lakeraven/ehr/observations#show",
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
+        "lakeraven/ehr/specimens#show",
+        "lakeraven/ehr/related_people#show",
         "lakeraven/ehr/encounters#show",
         "lakeraven/ehr/coverage_eligibility_requests#create",
         "lakeraven/ehr/measure_reports#index",
@@ -592,6 +597,14 @@ module Lakeraven
             with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE",
                       stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
         } },
+        { path: "/lakeraven-ehr/Medication/1-7R-O", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, "1",
+            with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE",
+                      stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
+          RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1",
+            with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", rxnorm: "861007",
+                      ndc: nil, instructions: [], comments: [] } ])
+        } },
         { path: "/lakeraven-ehr/Observation/1-8", method: :get },
         { path: "/lakeraven-ehr/ServiceRequest/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "7", status: "A", purpose: "Cardiology" } ])
@@ -599,8 +612,15 @@ module Lakeraven
         { path: "/lakeraven-ehr/Immunization/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [ { ien: "7", vaccine_display: "Influenza" } ])
         } },
+        { path: "/lakeraven-ehr/Specimen", method: :get, params: { patient: "1" }, setup: -> { answer_specimen } },
+        { name: "Specimen show", dynamic_path: -> { "/lakeraven-ehr/Specimen/1-#{specimen_fixture.to_fhir_specimen(1)[:id]}" },
+          method: :get, setup: -> { answer_specimen } },
         { path: "/lakeraven-ehr/Procedure/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
+        } },
+        { path: "/lakeraven-ehr/RelatedPerson/1-emergency-contact", method: :get, setup: -> {
+          RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+            with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
         } },
         { path: "/lakeraven-ehr/Encounter/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
@@ -1114,6 +1134,17 @@ module Lakeraven
       end
 
       private
+
+      def specimen_fixture
+        LabSpecimen.new(collected_at: Time.new(2026, 11, 2, 8, 0), released_at: Time.new(2026, 11, 2, 14, 0),
+                        specimen: "BLOOD", accession: "CH 1201 4", area: "CH", results: [])
+      end
+
+      def answer_specimen
+        row = { area: "CH", collected_at: Time.new(2026, 11, 2, 8, 0), specimen: "BLOOD", accession: "CH 1201 4",
+                tests: [], text: [], released_at: Time.new(2026, 11, 2, 14, 0), status: :final }
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [ row ])
+      end
 
       # session_auth rows (screenings) authenticate through the browser session
       # their setup opens; the class's system bearer token would replace it.

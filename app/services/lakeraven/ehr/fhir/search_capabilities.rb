@@ -139,7 +139,9 @@ module Lakeraven
               )
             },
             sort: { "_id" => ID, "status" => STATUS },
-            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT }
+            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT,
+                        "MedicationRequest:medication" => Include.new(paths: [ %i[medicationReference reference] ],
+                                                                      target: "Medication") }
           },
           "Encounter" => {
             search: {
@@ -159,6 +161,9 @@ module Lakeraven
               "code" => Token.new(documentation: "An RCIS referral is SNOMED CT 3457005. #{TOKEN_FORMS}", paths: [ %i[code] ]),
               "authored" => DateParam.new(documentation: "When it was authored. #{DATE_FORMS}", paths: [ %i[authoredOn] ])
             }
+          },
+          "Specimen" => {
+            search: { "_id" => ID_PARAM, "patient" => PATIENT_OR_ID_PARAM }
           },
           "Procedure" => {
             search: {
