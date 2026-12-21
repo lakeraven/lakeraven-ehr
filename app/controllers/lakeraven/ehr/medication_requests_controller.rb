@@ -12,7 +12,14 @@ module Lakeraven
       private
 
       def patient_resources(dfn)
-        MedicationRequest.for_patient(dfn).map { |row| MedicationRequest.from_rpms_row(row, patient_dfn: dfn).to_fhir }
+        rows = MedicationRequest.for_patient(dfn)
+        medications = Medication.for_orders(dfn, rows).index_by(&:order_id)
+        rows.map do |row|
+          request = MedicationRequest.from_rpms_row(row, patient_dfn: dfn)
+          coded = medications[row[:order_id].to_s.strip]
+          request.medication_reference = FHIR::PatientScopedId.build(dfn, coded.ien) if coded
+          request.to_fhir
+        end
       end
     end
   end

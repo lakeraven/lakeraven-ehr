@@ -47,7 +47,7 @@ class FhirApiDisclosureSurfaceTest < ActionDispatch::IntegrationTest
     %w[patients practitioners allergy_intolerances conditions medication_requests observations encounters
        locations service_requests immunizations procedures audit_events value_sets]
       .flat_map { |c| [ "#{c}#index", "#{c}#show" ] } +
-    %w[organizations#show coverage_eligibility_requests#create measures#index measures#import
+    %w[organizations#show medications#show coverage_eligibility_requests#create measures#index measures#import
        measure_reports#index value_sets#expand]
   ).freeze
   CLOSED_CONFIGS = [ [ "absent", ABSENT ], [ "bulk_export and ccda only", %i[bulk_export ccda] ] ].freeze
@@ -140,6 +140,28 @@ class FhirApiDisclosureSurfaceTest < ActionDispatch::IntegrationTest
         "#{verb} #{path} #{value.equal?(ABSENT) ? :absent : value.inspect} token=#{headers.any?} -> #{response.status}"
       end
       assert_empty wrong
+    end
+  end
+
+  test "Medication is read by id only: no search route is drawn, open or closed" do
+    [ ABSENT, %i[fhir_api] ].each do |value|
+      configure(value)
+      assert_raises(ActionController::RoutingError, value.inspect) { EHR::Engine.routes.recognize_path("/Medication") }
+    end
+    configure(%i[fhir_api])
+    assert_equal "show", EHR::Engine.routes.recognize_path("/Medication/1-2R-O")[:action]
+    setup_smart_auth(scopes: "system/*.read")
+    get "#{BASE}/Medication", headers: @headers
+    assert_response :not_found
+  end
+
+  test "Medication read is not routed while fhir_api is closed" do
+    setup_smart_auth(scopes: "system/*.read")
+    CLOSED_CONFIGS.each do |label, value|
+      configure(value)
+      get "#{BASE}/Medication/1-2R-O", headers: @headers
+      assert_response :not_found, label
+      assert host_answered?, label
     end
   end
 
