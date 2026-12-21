@@ -8,9 +8,10 @@ module Lakeraven
       disclosure_surface :fhir_api
       rate_limit only: %i[index show]
 
-      SEARCH_PARAMETERS = %w[practitioner _count _offset _format].freeze
-      ID_FORMAT = /\A([1-9]\d*)-([1-9]\d*)\z/
-      PRACTITIONER_FORMAT = %r{\A(?:Practitioner/)?([1-9]\d*)\z}
+      SEARCH_PARAMETERS = %w[practitioner _count _offset _format _elements].freeze
+      NUMBER = PractitionerDivisionRole::POSITIVE_WHOLE_NUMBER
+      ID_FORMAT = /\A(#{NUMBER})-(#{NUMBER})\z/
+      PRACTITIONER_FORMAT = %r{\A(?:Practitioner/)?(#{NUMBER})\z}
 
       # `practitioner` is required: RPMS has no list of every role.
       def index
@@ -19,7 +20,11 @@ module Lakeraven
           return refuse_unsupported(unsupported.first, request.query_parameters[unsupported.first].to_s, SEARCH_PARAMETERS)
         end
 
-        match = PRACTITIONER_FORMAT.match(params[:practitioner].to_s)
+        given = Array(raw_query["practitioner"])
+        return render_missing_practitioner if given.all?(&:blank?)
+        return refuse_search_parameter("practitioner", "given once") if given.length > 1
+
+        match = PRACTITIONER_FORMAT.match(given.first.to_s)
         return refuse_search_parameter("practitioner", "Practitioner/<n> or <n>, n a positive whole number") unless match
 
         render_bundle(PractitionerGateway.roles(match[1]).map(&:to_fhir))
@@ -31,6 +36,13 @@ module Lakeraven
         return render_not_found("PractitionerRole", params[:id]) unless role
 
         render_fhir(role.to_fhir)
+      end
+
+      private
+
+      def render_missing_practitioner
+        render_operation_outcome(status: :bad_request, severity: "error", code: "required",
+          diagnostics: "Search parameter 'practitioner' is required")
       end
     end
   end

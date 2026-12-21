@@ -7,6 +7,11 @@ module Lakeraven
     # only what RPMS gave: no specialty, telecom, endpoint, location, active or
     # period, and no US Core profile claim (it cannot yet meet pd-1).
     class PractitionerDivisionRole
+      # One rule for every duz and division ien: a positive whole number of at
+      # most 15 digits.
+      POSITIVE_WHOLE_NUMBER = /[1-9]\d{0,14}/
+      POSITIVE_WHOLE_NUMBER_FORMAT = /\A#{POSITIVE_WHOLE_NUMBER}\z/
+
       attr_reader :duz, :division_ien, :division_name, :provider_class
 
       def initialize(duz:, division_ien:, division_name:, provider_class: nil)

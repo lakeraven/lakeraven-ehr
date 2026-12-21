@@ -21,16 +21,19 @@ module Lakeraven
 
         # One role per division (INSTITUTION) the user may sign on to, from
         # RpmsRpc::Practitioner.roles. A division with no positive whole ien or
-        # no name is not a usable Organization and is left out.
+        # no name is not a usable Organization and is left out; a repeated ien gives
+        # one role, the first.
         def roles(duz)
-          return [] unless duz.to_s.match?(/\A[1-9]\d*\z/)
+          return [] unless duz.to_s.match?(PractitionerDivisionRole::POSITIVE_WHOLE_NUMBER_FORMAT)
 
           attrs = RpmsRpc::Practitioner.roles(duz.to_i)
           return [] if attrs.nil?
 
+          seen = Set.new
           Array(attrs[:divisions]).filter_map do |division|
             ien = division[:ien]
-            next unless ien.to_s.match?(/\A[1-9]\d*\z/) && division[:name].present?
+            next unless ien.to_s.match?(PractitionerDivisionRole::POSITIVE_WHOLE_NUMBER_FORMAT) && division[:name].present?
+            next unless seen.add?(ien.to_i)
 
             PractitionerDivisionRole.new(duz: duz.to_i, division_ien: ien.to_i, division_name: division[:name],
                                          provider_class: attrs[:provider_class].presence)
