@@ -78,10 +78,10 @@ module Lakeraven
       test "search serves HC, BMIP, HCP, WLP and pulse oximetry with their codes and profiles" do
         taken = Time.new(2026, 10, 5, 9, 30)
         rows = [
-          { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false },
-          { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false },
-          { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false },
-          { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false }
+          { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false, date_source: :event },
+          { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false, date_source: :event },
+          { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false, date_source: :event },
+          { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false, date_source: :event }
         ]
         RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, 1,
                            with: [ { measurement_ien: 9, type: "O2", value: "98", recorded_date: taken } ])

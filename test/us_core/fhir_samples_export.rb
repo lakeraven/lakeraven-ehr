@@ -147,10 +147,10 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
                        with: RpmsStandIn::Baseline::VITALS.map(&:dup) +
                              [ { measurement_ien: 20, type: "O2", value: "97", recorded_date: taken, display: "97" } ])
     RpmsStandIn.answer(RpmsRpc::Measurement, :latest, 1, with: [
-      { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false },
-      { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false },
-      { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false },
-      { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false }
+      { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false, date_source: :event },
+      { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false, date_source: :event },
+      { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false, date_source: :event },
+      { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false, date_source: :event }
     ])
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
