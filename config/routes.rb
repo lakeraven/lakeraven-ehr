@@ -138,6 +138,7 @@ Lakeraven::EHR::Engine.routes.draw do
     # No create: registration is AG's, on the front desk's screens (#542).
     resources :patients, path: "Patient", only: %i[index show], param: :dfn
     resources :practitioners, path: "Practitioner", only: %i[index show], param: :ien
+    resources :practitioner_roles, path: "PractitionerRole", only: %i[index show]
     resources :allergy_intolerances, path: "AllergyIntolerance", only: %i[index show]
     resources :conditions, path: "Condition", only: %i[index show]
     resources :medication_requests, path: "MedicationRequest", only: %i[index show]

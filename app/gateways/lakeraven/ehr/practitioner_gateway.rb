@@ -19,6 +19,24 @@ module Lakeraven
           Practitioner.new(**attrs.slice(*known))
         end
 
+        # One role per division (INSTITUTION) the user may sign on to, from
+        # RpmsRpc::Practitioner.roles. A division with no positive whole ien or
+        # no name is not a usable Organization and is left out.
+        def roles(duz)
+          return [] unless duz.to_s.match?(/\A[1-9]\d*\z/)
+
+          attrs = RpmsRpc::Practitioner.roles(duz.to_i)
+          return [] if attrs.nil?
+
+          Array(attrs[:divisions]).filter_map do |division|
+            ien = division[:ien]
+            next unless ien.to_s.match?(/\A[1-9]\d*\z/) && division[:name].present?
+
+            PractitionerDivisionRole.new(duz: duz.to_i, division_ien: ien.to_i, division_name: division[:name],
+                                         provider_class: attrs[:provider_class].presence)
+          end
+        end
+
         # ORWU NEWPERS answers a page of the NEW PERSON name index starting
         # AT the text (NP1^ORWU1: "ORFROM=Starting name for this set"), not
         # the names that match it, so keep only names that begin with it, as
