@@ -52,6 +52,13 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_includes ids, "102"
       refute_includes ids, "101"
     },
+    %w[PractitionerRole practitioner] => lambda {
+      assert_equal %w[101-1 101-2], search_ids("PractitionerRole", practitioner: "Practitioner/101")
+      assert_equal %w[101-1 101-2], search_ids("PractitionerRole", practitioner: "101")
+      assert_empty search_ids("PractitionerRole", practitioner: "102")
+      assert_refused("PractitionerRole", {})
+      assert_refused("PractitionerRole", practitioner: "abc")
+    },
     %w[Observation category] => lambda {
       refute_empty search_ids("Observation", patient: "1", category: "vital-signs")
       assert_empty search_ids("Observation", patient: "1", category: "laboratory")
@@ -226,6 +233,10 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     }
   }.freeze
 
+  PRACTITIONER_ROLES = { duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
+                         divisions: [ { ien: 1, name: "Example Health Center" }, { ien: 2, name: "Sample Valley Clinic" } ],
+                         user_classes: [] }.freeze
+
   READ_SEEDS = PATIENT_SEEDS.merge(
     "AllergyIntolerance" => -> {
       RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1, with: { assessed: true, nka: false, allergies: [
@@ -246,6 +257,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
   setup do
     setup_smart_auth(scopes: "system/*.*")
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: PRACTITIONER_ROLES)
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 102, with: nil)
     # The engine ships no ValueSets: a host contributes them as JSON files.
     @valueset_dir = Dir.mktmpdir
     File.write(File.join(@valueset_dir, "capability-probe.json"),
@@ -478,6 +491,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     required = Array(resource["searchParam"]).any? do |param|
       param["name"] == "patient" && param["documentation"].start_with?("Required")
     end
+    return { practitioner: "101" } if type == "PractitionerRole"
+
     required ? { patient: "1" } : {}
   end
 
@@ -517,6 +532,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   def read_probe_id(type)
     case type
     when "Practitioner" then "101"
+    when "PractitionerRole" then "101-1"
     when "AuditEvent"
       Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                          entity_type: "Patient", entity_identifier: "1").id

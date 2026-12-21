@@ -57,6 +57,31 @@ module Lakeraven
         assert_equal 0, practitioners.length
       end
 
+      # === roles ===
+
+      test "roles builds one role per usable division from RpmsRpc::Practitioner.roles" do
+        RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: {
+          duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
+          divisions: [ { ien: 1, name: "Example Health Center" }, { ien: 3, name: nil } ], user_classes: []
+        })
+
+        roles = PractitionerGateway.roles(101)
+
+        assert_equal 1, roles.length
+        fhir = roles.first.to_fhir.deep_stringify_keys
+        assert_equal "PractitionerRole", fhir["resourceType"]
+        assert_equal "101-1", fhir["id"]
+        assert_equal "Practitioner/101", fhir.dig("practitioner", "reference")
+        assert_equal "Organization/1", fhir.dig("organization", "reference")
+        assert_equal [ { "text" => "PHYSICIAN" } ], fhir["code"]
+      end
+
+      test "roles is empty when RPMS answers nil" do
+        RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 102, with: nil)
+
+        assert_equal [], PractitionerGateway.roles(102)
+      end
+
       # === FHIR compatibility ===
 
       test "practitioner from gateway has FHIR-compatible attributes" do

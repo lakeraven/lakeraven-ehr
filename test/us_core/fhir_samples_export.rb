@@ -21,7 +21,7 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
 
   # A read by id needs an id the seeds hold.
-  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample" }.freeze
+  READ_IDS = { "Practitioner" => "101", "PractitionerRole" => "101-1", "ValueSet" => "us-core-sample" }.freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.read")
@@ -129,6 +129,7 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     case type
     when "Patient" then { _id: "1" }
     when "Practitioner" then { name: "MARTINEZ" }
+    when "PractitionerRole" then { practitioner: "101" }
     when "Location" then { name: "CLINIC" }
     when "AuditEvent" then { patient: "Patient/1" }
     when "Measure", "MeasureReport", "ValueSet" then {}
@@ -139,6 +140,10 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   # The demo chart has no referrals and no audit trail: add one of each so
   # ServiceRequest and AuditEvent are sampled with content.
   def seed_beyond_the_demo_chart
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: {
+      duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
+      divisions: [ { ien: 1, name: "Example Health Center" } ], user_classes: []
+    })
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
