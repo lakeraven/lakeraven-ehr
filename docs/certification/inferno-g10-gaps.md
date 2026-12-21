@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 9 | 6 | 8 |
+| 10 Single Patient API (US Core 6.1.0) | 10 | 7 | 9 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -69,7 +69,10 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Condition encounter-diagnosis profile | met | V POV rows (`Condition.from_pov_row`, `BGOVPOV RECENT`); live `live_fhir_read_test.rb` | #848 |
 | MedicationRequest: `patient+intent`, `patient+intent+status`, read; Medication by reference | met | `intent` (#852), `status`; read (`PatientScopedRead`); a coded order (RxNorm held in the RPMS medication profile) references a Medication (read, `_include=MedicationRequest:medication`), an uncoded one stays inline; the demo build has no order to read live | #845 |
 | Observation vital-signs profiles: `patient+category`, `patient+code`, `patient+category+date`, read | met | `category`, `code` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
-| Observation lab, clinical-result, smoking status, screening-assessment, occupation, pregnancy, pediatric vitals | missing | Observation declares `us-core-vital-signs` only (`capability_statement.rb:41`) | #848 |
+| Observation pulse oximetry | partial | RPMS O2 with LOINC 2708-6 and 59408-5 and the `us-core-pulse-oximetry` profile (`observation.rb`); the must-support `component:FlowRate` and `component:Concentration` are not served (RPMS O2 RATE is not read), so the kit's must-support test fails | #1027 |
+| Observation head circumference, pediatric BMI-for-age, pediatric weight-for-height, OFC percentile | met | the V MEASUREMENT types HC, BMIP, WLP, HCP (BGOVMSR LAST), each with its US Core profile in `meta.profile` (`observation.rb`, `observation_gateway.rb`); the percentiles are RPMS's stored values, none computed; CI validates a sample of each; `us-core-vital-signs` stays the one declared `supportedProfile` | #1027 |
+| Observation pregnancy status, pregnancy intent, occupation | missing | no RPMS source the engine reads: see RPMS limits | #1027, #848 |
+| Observation lab, clinical-result, smoking status, screening-assessment | missing | Observation declares `us-core-vital-signs` only (`capability_statement.rb:41`) | #848 |
 | Encounter: `_id`, `patient`, `date+patient`, read | met | RPMS visits as US Core Encounters, `_id`, `patient`, `date` with prefixes, read; live `live_fhir_read_test.rb` | #846 |
 | Immunization, Procedure: `patient`, (`patient+date`), read | met | `patient` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
 | ServiceRequest: `_id`, `patient`, `patient+category`, `patient+code`, `patient+category+authored`, read | met | `_id`, `patient`, `category`, `code`, `authored` with prefixes, read (`PatientScopedRead`); the demo build has no referral to read live | #846 |
@@ -143,7 +146,9 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
   A specimen RPMS gives no name has no `type`, which `us-core-specimen` requires (1..1); that is one reason the profile is not declared yet.
 - To recapture the registry: `bin/cloud_rpms up` in rpms-rpc with `RPMS_TAG=` the build, sign on as the synthetic provider, and list `registry_names` in `CIAV VUECENTRIC` the way `RpmsRpc::CiaClient#served_rpcs` does; the names above are read from that list, not from FOIA source.
 - Lab result Observations: need the lab profile declared and validated (#848).
-- Occupation, pregnancy intent: no known RPMS field (#331, #848).
+- Pregnancy status, pregnancy intent, occupation (#1027): the MEASUREMENT TYPE file (#9999999.07) has no such type (its 83 types read live on bcer-9.0-20261124-60d39b6-ydb-demo, 2026-12-21), and neither the vitals read (ORQQVI VITALS) nor the measurement read (BGOVMSR LAST) returns one.
+  The REPRODUCTIVE FACTORS file (#9000017) exists on that build, empty, and no rpms-rpc read serves it; a pregnancy-status read needs one there first.
+  The kit's searches for these three profiles (`patient`+`code`) get an empty Bundle, so their tests skip ("No Observation resources appear to be available") and those groups cannot pass.
 - Implantable devices (#1030): RPMS keeps them in PATIENT IMPLANTED DEVICES (#9000091, `^AUPNPDEV`), one entry per implant with its category, patient, implant date and status, and one row per device in its DEVICE subfile (#9000091.4): DEVICE (.01, meant for the device identifier), SERIAL # (.03), LOT_BATCH (.04), MANUFACTURED DATE (.05), EXPIRATION DATE (.06), ID ISSUING AGENCY (8.01) and UDI (9.01, the carrier as entered). VueCentric files and reads them through the `BEHOIMP` RPCs (BEH 1.1 patches 073001 and 073003), all registered under CIAV VUECENTRIC. Read on build `bcer-9.0-20261124-60d39b6-ydb-demo` (this repo's `compose.yml` default) on 2026-12-21:
   - The demo build has no implant on file (`^AUPNPDEV` holds no entry), so on that build there is nothing to serve from the seed data.
   - `BEHOIMP PTDEVLST`, VueCentric's list read, fails for any patient with an implant: `COMMENTS^BEHOIMP1` has no quit before the label `DEVICES(TIEN)`, and YottaDB refuses to fall through into a label with a formal list (`%YDB-E-FALLINTOFLST` at `COMMENTS+12^BEHOIMP1`). Seen after filing two synthetic implants with `BEHOIMP SAVE` in a disposable container. It answers only for a patient with none. The fall-through is unconditional in the code, and the list walks `AC`, a plain index on PATIENT (.02) like `C` (both are `^AUPNPDEV("AC"|"C",patient,entry)` sets in the DD), so it holds for every entry of any status, not only the two active ones filed here. `BEHOIMP1` is byte-identical in `bcer-9.0-20261201-80fce9e-ydb`, the only published bcer release on 2026-12-21.
