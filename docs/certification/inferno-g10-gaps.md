@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 9 | 5 | 8 |
+| 10 Single Patient API (US Core 6.1.0) | 9 | 6 | 8 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -40,7 +40,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | OpenID Connect: `openid-configuration`, JWKS, RS256 `id_token`, `fhirUser` resolves | missing | none routed | #841 |
 | Token refresh with and without `scope`; invalid refresh refused | missing | no refresh tokens (`BackendServicesController::TOKEN_LIFETIME` 5 min, no `refresh_token`) | #840 |
 | Request without a token gets 401 | met | `SmartAuthentication#authenticate_smart_token!`; `test/controllers/lakeraven/ehr/smart_auth_test.rb` | |
-| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 13 types not routed | #849 |
+| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 12 types not routed | #849 |
 
 ### 2 Standalone Patient App, limited access
 
@@ -62,7 +62,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 
 | Requirement | State | Evidence | Issue |
 |---|---|---|---|
-| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 13 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
+| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 14 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
 | Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | partial | read and `_id`/`name`/`birthdate`/`gender` (`search_capabilities.rb:60-75`); `identifier` resolves SSN only and is undeclared | #846 |
 | AllergyIntolerance: `patient`, read | met | search and read (`PatientScopedRead`); `clinical-status` added in #852; `fhir_read_by_id_test.rb`, live `live_fhir_read_test.rb` | #845 |
 | Condition (problems/health concerns): `patient`, `patient+category`, read | met | `patient`, `category` and `clinical-status` (#852); read (`PatientScopedRead`) | #845 |
@@ -74,7 +74,8 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Immunization, Procedure: `patient`, (`patient+date`), read | met | `patient` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
 | ServiceRequest: `_id`, `patient`, `patient+category`, `patient+code`, `patient+category+authored`, read | met | `_id`, `patient`, `category`, `code`, `authored` with prefixes, read (`PatientScopedRead`); the demo build has no referral to read live | #846 |
 | Location `name`, `address`; Organization, Practitioner read | partial | reads served; Location `name` (start of name, `DDR LISTER`), live `live_fhir_read_test.rb`; `#44` holds no address to search | #846 |
-| CarePlan, CareTeam, Goal | missing | models exist, not routed | #330, #334 |
+| Goal: `patient`, read | partial | served from RPMS PATIENT GOALS (#9000093) through `BEHOPGAP GETGOAL` (`RpmsRpc::PatientGoal.for_patient`); `goals_controller.rb`, `Goal.from_rpms_row`; a deleted, unset or unnamed goal is not served; two goals with the same goal number at different facilities: the later-filed one replaces the earlier, even when it is deleted (GETGOAL keys its reply by goal number); a patient whose last goal has no reason cannot be read (the pinned rpms-rpc parser raises; fails closed); the demo build holds no goal for a panel patient, so no live engine read yet; the gem's read is proven live on bcer-9.0-20261124-60d39b6-ydb (rpms-rpc `test/live/patient_goal_live_test.rb`); US Core validation is the CI job; `goals_controller_test.rb` | #1029 |
+| CarePlan, CareTeam | missing | RPMS sources found in the registry, no rpms-rpc read yet; see RPMS limits below | #1029, #330 |
 | Coverage | missing | not routed as FHIR Coverage | #239 |
 | Implantable Device | missing | not routed; RPMS keeps implants in #9000091, but VueCentric's read fails on the build this repo runs (`compose.yml`) and rpms-rpc has no read yet (see RPMS limits) | #331, #334, #1030 |
 | DiagnosticReport (lab, note), DocumentReference | missing | not routed | #249, #334 |
@@ -149,6 +150,11 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
   - FileMan reads (`DDR LISTER` on #9000091 by its `C` patient index, and on #9000091.4 within an entry) return those fields as the provider persona. rpms-rpc has no read of either yet: no `BEHOIMP`, `AUPNPDEV` or `9000091` in its `lib/` at the pin `7a74e2f` or at its main `6d2dd40`.
   - When the device identifier is not sent, `BEHOIMP SAVE` files the text `Not Provided` in DEVICE (.01); it can also file a bare number there from an `IEN` tag, and the UDI may be empty. DEVICE is free text and nothing validates it. A reader takes .01 as a device identifier only when ID ISSUING AGENCY (8.01) is present and .01 is well formed for it (for GS1, 14 digits), and, when the UDI holds a device identifier, only when the two agree; otherwise it serves none. It never invents a UDI. Serial, lot and dates come from their own stored fields; a production identifier that is neither stored nor in the UDI stays empty, and a UDI is never filled in from them.
   - Serving US Core Implantable Device needs that read in rpms-rpc first (its own PR, then a pin past its merge), or a build whose `BEHOIMP PTDEVLST` answers. Until then `Device.for_patient` answers `[]` because no `DeviceGateway` exists (`device.rb`, `rescue NameError`): that empty list means not read, not no devices, and must not be served. One caller already takes it as an answer: the device rule in `ClinicalDecisionSupportService#evaluate_devices` raises no device alert on it, so no device alert means not checked. The next slice does not bump the pin to an unmerged rpms-rpc commit, does not patch `BEHOIMP1` or add M code of its own, and parses no more of a UDI than `UdiParser` reads.
+- CarePlan and CareTeam (#1029): both have an RPMS source in the REMOTE PROCEDURE (#8994) registry of build bcer-9.0-20261124-60d39b6-ydb, captured from the running broker on 2026-12-21; neither has an rpms-rpc read at the engine's pin (7a74e2f), so each needs one there first.
+  - CarePlan: `BGOCPLAN GET` (GET^BGOCPLAN) answers a problem's care-plan (C) and goal (G) entries, one problem at a time. The demo build holds no CARE PLAN (#9000092) entries.
+  - CareTeam: `BEHOPTPC GETBDP` (GETBDP^BEHOPTPC, ALLDP^BDPAPI) answers the patient's designated providers, one row per category with the provider's name and #200 IEN. rpms-rpc reads it only for the chart banner's primary-provider name. `ORWPT1 PRCARE` and `SC PRIMARY CARE TEAM` are also registered. The demo build has no designated providers.
+  - Goal is served from PATIENT GOALS only; the problem-level goals `BGOCPLAN GET` returns are not read yet.
+- Goal (#1029): BEHOPGAP GETGOAL keys its reply by goal number, which RPMS numbers per facility, so of two goals with the same goal number at different facilities the later-filed one replaces the earlier, even when it is deleted or not set (then neither is served); a full read needs another path in rpms-rpc (PATIENT GOALS by its AC index). The pinned rpms-rpc PatientGoal parser raises when the last goal in the reply has no reason, because the trailing empty line does not arrive; every Goal read for that patient then fails, until rpms-rpc accepts missing trailing lines and the engine's pin moves.
 
 ## Runbook: running the kit against a deployed stack
 

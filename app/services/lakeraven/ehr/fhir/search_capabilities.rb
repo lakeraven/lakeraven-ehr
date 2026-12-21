@@ -171,6 +171,11 @@ module Lakeraven
               "date" => DateParam.new(documentation: "When it was performed. #{DATE_FORMS}", paths: [ %i[performedDateTime] ])
             }
           },
+          "Goal" => {
+            search: {
+              "patient" => PATIENT_PARAM
+            }
+          },
           "Observation" => {
             search: {
               "patient" => PATIENT_PARAM,

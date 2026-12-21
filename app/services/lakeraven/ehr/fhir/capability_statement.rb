@@ -40,6 +40,7 @@ module Lakeraven
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "Goal" => %w[us-core-goal],
           "RelatedPerson" => %w[us-core-relatedperson],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
@@ -65,6 +66,9 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "Goal" =>
+            "RPMS patient goals (PATIENT GOALS, BEHOPGAP GETGOAL), through rpms-rpc. " \
+            "Of two goals with the same goal number at different facilities, only the later-filed one reaches the engine.",
           "Specimen" => "Released lab specimens from RPMS (ORWLRR INTERIMG), through rpms-rpc.",
           "RelatedPerson" =>
             "The emergency contact and next of kin on the RPMS patient record, through rpms-rpc. " \

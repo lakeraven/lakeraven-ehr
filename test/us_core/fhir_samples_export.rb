@@ -148,6 +148,10 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
+    RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1, with: [
+      { ien: 5, goal_number: 1, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day",
+        start_date: Date.new(2026, 11, 16), types: [], reviews: [] }
+    ])
     seed_lab_specimen
     RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1, with: {
       emergency: { name: "TESTCONTACT,ALEX QUINN", relationship: { ien: 22, name: "SPOUSE" }, other_relationship: "",
