@@ -139,7 +139,9 @@ module Lakeraven
               )
             },
             sort: { "_id" => ID, "status" => STATUS },
-            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT }
+            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT,
+                        "MedicationRequest:medication" => Include.new(paths: [ %i[medicationReference reference] ],
+                                                                      target: "Medication") }
           },
           "Encounter" => {
             search: {

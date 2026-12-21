@@ -36,9 +36,11 @@ module Lakeraven
           "Condition" => %w[us-core-condition-problems-health-concerns us-core-condition-encounter-diagnosis],
           "Encounter" => %w[us-core-encounter],
           "MedicationRequest" => %w[us-core-medicationrequest],
+          "Medication" => %w[us-core-medication],
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "RelatedPerson" => %w[us-core-relatedperson],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -54,6 +56,8 @@ module Lakeraven
             "RPMS, through rpms-rpc, plus a deployment's supplemental allergy provider when one is configured.",
           "Condition" => "The RPMS problem list and the diagnoses on RPMS visits, through rpms-rpc.",
           "MedicationRequest" => "RPMS, through rpms-rpc.",
+          "Medication" =>
+            "The RPMS pharmacy medication profile, through rpms-rpc: one per order whose RxNorm code RPMS holds.",
           "Observation" =>
             "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
             "when one is configured.",
@@ -62,6 +66,9 @@ module Lakeraven
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
           "Specimen" => "Released lab specimens from RPMS (ORWLRR INTERIMG), through rpms-rpc.",
+          "RelatedPerson" =>
+            "The emergency contact and next of kin on the RPMS patient record, through rpms-rpc. " \
+            "Read by id only: <dfn>-emergency-contact and <dfn>-next-of-kin.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

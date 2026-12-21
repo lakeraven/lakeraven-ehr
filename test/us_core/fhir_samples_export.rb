@@ -21,7 +21,8 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
 
   # A read by id needs an id the seeds hold.
-  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample" }.freeze
+  READ_IDS = { "Practitioner" => "101", "ValueSet" => "us-core-sample",
+               "RelatedPerson" => "1-emergency-contact" }.freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.read")
@@ -79,8 +80,19 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     return @audit_event.id if type == "AuditEvent"
     return READ_IDS.fetch(type) if READ_IDS.key?(type)
     return "1" if %w[Patient Organization Location].include?(type)
+    return first_medication_reference_id if type == "Medication"
 
     first_match_id(type)
+  end
+
+  # Medication has no search: its id is the first medicationReference patient 1's
+  # MedicationRequest search serves.
+  def first_medication_reference_id
+    get "#{ENGINE}/MedicationRequest", params: search_params("MedicationRequest"), headers: @headers
+    assert_response :ok, "search MedicationRequest: #{response.body}"
+    reference = JSON.parse(response.body).fetch("entry").filter_map { |e| e.dig("resource", "medicationReference", "reference") }.first
+    assert reference, "no MedicationRequest carries a medicationReference"
+    reference.delete_prefix("Medication/")
   end
 
   # A patient-scoped type's id comes from what its search serves.
@@ -137,6 +149,13 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
     seed_lab_specimen
+    RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1, with: {
+      emergency: { name: "TESTCONTACT,ALEX QUINN", relationship: { ien: 22, name: "SPOUSE" }, other_relationship: "",
+                   address_line1: "1 TEST ST", address_line2: "UNIT 2", address_line3: "", city: "TESTVILLE",
+                   state: { ien: 48, name: "WASHINGTON" }, zip: "12345", phone: "555-555-0100",
+                   phone_work: "555-555-0101" },
+      next_of_kin: {}
+    })
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
   end

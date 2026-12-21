@@ -254,6 +254,10 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     "Encounter" => -> {
       RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
         with: [ { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" } ])
+    },
+    "RelatedPerson" => -> {
+      RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+        with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
     }
   ).freeze
 
@@ -325,6 +329,21 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     end
 
     assert_empty offenders, "FHIR routes the capability check cannot classify: #{offenders.join(', ')}"
+  end
+
+  test "Medication is declared with the read interaction only, and the US Core profile" do
+    get METADATA
+
+    medication = declared_resources["Medication"]
+    assert medication, "Medication must be declared"
+    assert_equal %w[read], medication["interaction"].map { |i| i["code"] }
+    assert_includes Array(medication["supportedProfile"]),
+                    "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication"
+    assert_includes Lakeraven::EHR::FHIR::CapabilityStatement::US_CORE_PROFILES.fetch("Medication").then { |v| Array(v) },
+                    "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication"
+    refute medication.key?("searchParam"), "Medication has no search, so no search parameters"
+    assert Lakeraven::EHR::FHIR::CapabilityStatement::SOURCES["Medication"].present?, "Medication needs a SOURCES entry"
+    assert medication["documentation"].present?, "Medication states where its data comes from"
   end
 
   test "the declared operations are the routed ones" do
@@ -520,13 +539,28 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
                                          entity_type: "Patient", entity_identifier: "1").id
     when "ValueSet" then "capability-probe"
     when "Patient", "Organization", "Location" then "1"
+    when "Medication" then medication_read_probe_id
     else patient_scoped_read_probe_id(type)
     end
+  end
+
+  # Medication has no search: the id a read takes is the one a MedicationRequest
+  # references (#1023).
+  def medication_read_probe_id
+    READ_SEEDS["MedicationRequest"].call
+    RpmsStandIn.answer(RpmsRpc::Medication, :profile, 1, with: [
+      { order_id: "11R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", rxnorm: "861007",
+        instructions: [], comments: [] }
+    ])
+    search_resources("MedicationRequest", patient: "1")
+      .filter_map { |r| r.dig("medicationReference", "reference") }.first.to_s.delete_prefix("Medication/")
   end
 
   # A search hands back the id a read takes (FHIR::PatientScopedId).
   def patient_scoped_read_probe_id(type)
     READ_SEEDS[type]&.call
+    return "1-emergency-contact" if type == "RelatedPerson" # read by id only, no search
+
     search_ids(type, patient: "1").first
   end
 
