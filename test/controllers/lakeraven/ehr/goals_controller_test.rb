@@ -57,6 +57,17 @@ module Lakeraven
           assert_no_match(/Walk 30|Wrong patient|Unset goal/, response.body, id)
         end
       end
+
+      test "an RPMS read failure is not a searchset Bundle" do
+        RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1) { |*, **| raise ::RpmsRpc::Client::RpcError, "GETGOAL failed" }
+        begin
+          get "/lakeraven-ehr/Goal", params: { patient: "1" }, headers: @headers
+          assert_not response.successful?, "an unreadable goal list must not look like an empty one"
+          assert_no_match(/searchset/, response.body)
+        rescue ::RpmsRpc::Client::RpcError
+          pass
+        end
+      end
     end
   end
 end
