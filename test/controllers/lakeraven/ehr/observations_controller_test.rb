@@ -73,6 +73,39 @@ module Lakeraven
         get "/lakeraven-ehr/Observation", params: { patient: "1" }
         assert_response :unauthorized
       end
+
+      # #1027: stored measurement types and pulse oximetry, through the same search.
+      test "search serves HC, BMIP, HCP, WLP and pulse oximetry with their codes and profiles" do
+        taken = Time.new(2026, 10, 5, 9, 30)
+        rows = [
+          { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false },
+          { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false },
+          { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false },
+          { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false }
+        ]
+        RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, 1,
+                           with: [ { measurement_ien: 9, type: "O2", value: "98", recorded_date: taken } ])
+        RpmsStandIn.answer(RpmsRpc::Measurement, :latest, 1, with: rows)
+
+        get "/lakeraven-ehr/Observation", params: { patient: "1" }, headers: @headers
+        assert_response :ok
+        resources = JSON.parse(response.body)["entry"].map { |entry| entry["resource"] }
+        core = "http://hl7.org/fhir/us/core/StructureDefinition"
+        {
+          "9843-4" => "us-core-head-circumference", "59576-9" => "us-core-pediatric-bmi-for-age",
+          "8289-1" => "us-core-head-occipital-frontal-circumference-percentile",
+          "77606-2" => "us-core-pediatric-weight-for-height", "2708-6" => "us-core-pulse-oximetry"
+        }.each do |loinc, profile|
+          found = resources.find { |r| r.dig("code", "coding").to_a.any? { |c| c["code"] == loinc } }
+          assert found, "no Observation coded LOINC #{loinc}"
+          assert_includes found.dig("meta", "profile"), "#{core}/#{profile}"
+        end
+
+        get "/lakeraven-ehr/Observation", params: { patient: "1", code: "http://loinc.org|59408-5" }, headers: @headers
+        assert_response :ok
+        found = JSON.parse(response.body)["entry"].to_a
+        assert_equal 1, found.size, "code=59408-5 should find the pulse-oximetry Observation"
+      end
     end
   end
 end

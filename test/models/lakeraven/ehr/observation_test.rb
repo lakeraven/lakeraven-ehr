@@ -278,6 +278,61 @@ module Lakeraven
         assert_nil pain_fhir[:valueQuantity][:code]
         assert_nil pain_fhir[:valueQuantity][:system]
       end
+
+      # #1027: US Core 6.1.0 profiles for the measurement types RPMS stores.
+      US_CORE = "http://hl7.org/fhir/us/core/StructureDefinition"
+      UCUM = "http://unitsofmeasure.org"
+      WHEN_1027 = Time.new(2026, 10, 5, 9, 30)
+
+      def fhir_for(type, value, units)
+        row = { measurement_ien: 430, type: type, value: value, units: units, recorded_date: WHEN_1027 }
+        Observation.from_vital_hashes([ row ], patient_dfn: "1").first.to_fhir
+      end
+
+      {
+        "HC"   => [ "9843-4",  "us-core-head-circumference" ],
+        "BMIP" => [ "59576-9", "us-core-pediatric-bmi-for-age" ],
+        "WLP"  => [ "77606-2", "us-core-pediatric-weight-for-height" ],
+        "HCP"  => [ "8289-1",  "us-core-head-occipital-frontal-circumference-percentile" ]
+      }.each do |type, (loinc, profile)|
+        test "#{type} maps to LOINC #{loinc}, vital-signs, profile #{profile}" do
+          units = type == "HC" ? "in" : "%"
+          fhir = fhir_for(type, "16.5", units)
+
+          assert_includes fhir.dig(:code, :coding).to_a.map { |c| [ c[:system], c[:code] ] }, [ "http://loinc.org", loinc ]
+          assert_includes fhir.dig(:meta, :profile), "#{US_CORE}/#{profile}"
+          assert_equal "vital-signs", fhir.dig(:category, 0, :coding, 0, :code)
+        end
+      end
+
+      test "HC serves the recorded value unchanged with UCUM [in_i] for inches and cm for cm" do
+        inches = fhir_for("HC", "16.5", "in")[:valueQuantity]
+        assert_equal 16.5, inches[:value].to_f
+        assert_equal UCUM, inches[:system]
+        assert_equal "[in_i]", inches[:code]
+        assert_equal "cm", fhir_for("HC", "41.9", "cm")[:valueQuantity][:code]
+      end
+
+      test "percentile types serve the stored value with UCUM %" do
+        { "BMIP" => "55", "WLP" => "48", "HCP" => "60" }.each do |type, stored|
+          quantity = fhir_for(type, stored, "%")[:valueQuantity]
+          assert_equal stored.to_f, quantity[:value].to_f, type
+          assert_equal "%", quantity[:code], type
+          assert_equal UCUM, quantity[:system], type
+        end
+      end
+
+      %w[O2 POX].each do |type|
+        test "#{type} pulse oximetry carries LOINC 2708-6 and 59408-5, its profile and code %" do
+          fhir = fhir_for(type, "98", nil)
+
+          codes = fhir[:code][:coding].select { |c| c[:system] == "http://loinc.org" }.map { |c| c[:code] }
+          assert_includes codes, "2708-6"
+          assert_includes codes, "59408-5"
+          assert_includes fhir.dig(:meta, :profile), "#{US_CORE}/us-core-pulse-oximetry"
+          assert_equal "%", fhir[:valueQuantity][:code]
+        end
+      end
     end
   end
 end

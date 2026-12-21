@@ -142,6 +142,16 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
+    taken = Time.new(2026, 10, 5, 9, 30)
+    RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, 1,
+                       with: RpmsStandIn::Baseline::VITALS.map(&:dup) +
+                             [ { measurement_ien: 20, type: "O2", value: "97", recorded_date: taken, display: "97" } ])
+    RpmsStandIn.answer(RpmsRpc::Measurement, :latest, 1, with: [
+      { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false },
+      { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false },
+      { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false },
+      { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false }
+    ])
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
   end
