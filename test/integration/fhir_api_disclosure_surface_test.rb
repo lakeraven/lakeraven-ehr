@@ -45,7 +45,7 @@ class FhirApiDisclosureSurfaceTest < ActionDispatch::IntegrationTest
   OTHER_SURFACES = %w[exports export_files ccda_imports transitions_of_care].freeze
   EXPECTED = (
     %w[patients practitioners allergy_intolerances conditions medication_requests observations encounters
-       locations service_requests immunizations procedures audit_events value_sets]
+       locations service_requests immunizations procedures goals audit_events value_sets]
       .flat_map { |c| [ "#{c}#index", "#{c}#show" ] } +
     %w[organizations#show coverage_eligibility_requests#create measures#index measures#import
        measure_reports#index value_sets#expand]

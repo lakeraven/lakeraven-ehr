@@ -54,6 +54,14 @@ module Lakeraven
         assert_equal "See, add, change and remove patients' visits", ScopeDescription.for("user/Encounter.cruds")
         assert_equal "See providers' names", ScopeDescription.for("user/Practitioner.rs")
       end
+
+      test "describes goals" do
+        assert_includes ScopeDescription.for("user/Goal.rs"), "goals"
+      end
+
+      test "chart read includes Goal" do
+        assert_includes SessionScopePolicy::CHART_READ_TYPES, "Goal"
+      end
     end
   end
 end

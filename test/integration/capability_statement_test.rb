@@ -220,6 +220,10 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
           instructions: [], comments: [] }
       ])
     },
+    "Goal" => -> {
+      RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+        with: [ { ien: 5, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
+    },
     "Procedure" => -> {
       RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
         with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
@@ -286,6 +290,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     get METADATA
 
     assert_equal routed.keys.sort, declared_resources.keys.sort
+  end
+
+  test "Goal is declared with read, search-type, patient and the US Core profile" do
+    get METADATA
+
+    goal = declared_resources.fetch("Goal")
+    assert_equal %w[read search-type], goal["interaction"].map { |i| i["code"] }.sort
+    assert_includes goal["searchParam"].map { |param| param["name"] }, "patient"
+    assert_equal [ "http://hl7.org/fhir/us/core/StructureDefinition/us-core-goal" ], goal["supportedProfile"]
   end
 
   test "the declared interactions are the routed ones" do
@@ -456,7 +469,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
   def patient_compartment_types
     %w[AllergyIntolerance Condition MedicationRequest Observation Encounter ServiceRequest Immunization
-       Procedure]
+       Procedure Goal]
   end
 
   def search_params_for(type, resource)
