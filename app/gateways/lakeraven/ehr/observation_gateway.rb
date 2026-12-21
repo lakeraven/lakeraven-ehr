@@ -20,18 +20,26 @@ module Lakeraven
       # Fail closed: only a listed type, stated not entered in error, with a date.
       def self.measurement_rows(dfn)
         rows = RpmsRpc::Measurement.latest(dfn, types: MEASUREMENT_TYPES)
-        # rpms-rpc maps BGOVMSR LAST's empty reply to nil, so nil cannot signal
-        # failure here; a broker failure still raises through the vitals read.
+        # rpms-rpc's fetch_many_or_nil maps both an empty reply and an error row
+        # to nil, so lines! (which returns [] for the one and raises for the
+        # other) tells them apart.
+        rows ||= RpmsRpc::DataMapper.latest_measurements.lines!(latest_input(dfn))
         Array(rows).select { |row| servable_measurement?(row) }.map do |row|
           { measurement_ien: row[:measurement_ien], type: row[:type], value: row[:value],
             units: row[:units], recorded_date: row[:date] }
         end
       end
 
-      def self.servable_measurement?(row)
-        MEASUREMENT_TYPES.include?(row[:type]) && row[:entered_in_error] == false && row[:date].present?
+      def self.latest_input(dfn)
+        [ dfn.to_i, MEASUREMENT_TYPES.join(";"), "" ].join("^")
       end
-      private_class_method :measurement_rows, :servable_measurement?
+
+      # :entered is the .07 save time, not when it was measured.
+      def self.servable_measurement?(row)
+        MEASUREMENT_TYPES.include?(row[:type]) && row[:entered_in_error] == false && row[:date].present? &&
+          %i[event visit].include?(row[:date_source])
+      end
+      private_class_method :measurement_rows, :latest_input, :servable_measurement?
     end
   end
 end

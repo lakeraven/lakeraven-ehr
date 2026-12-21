@@ -86,6 +86,10 @@ module Lakeraven
       # RPMS's plain text for a UCUM unit. The value is never converted.
       RPMS_UNIT_UCUM = { "in" => "[in_i]", "cm" => "cm", "lb" => "[lb_av]", "kg" => "kg" }.freeze
 
+      # The kind of quantity each aliased UCUM unit measures. An RPMS alias
+      # becomes its UCUM code only for a type whose mapped unit is the same kind.
+      UNIT_KIND = { "[in_i]" => :length, "cm" => :length, "[lb_av]" => :mass, "kg" => :mass }.freeze
+
       # The unit as a clinician reads it, for each UCUM code the map uses.
       # FHIR keeps the UCUM code; only the chart shows these (#976).
       DISPLAY_UNITS = {
@@ -207,7 +211,8 @@ module Lakeraven
 
       # Recorded text when the row states it. A blank (or absent) units
       # field is not a unit; the map's UCUM unit is the fallback. The
-      # recorded text is display-only — it never becomes valueQuantity.code.
+      # recorded text is display-only here; quantity_hash decides whether
+      # it also becomes valueQuantity.code.
       def self.stated_vital_unit(hash, mapping)
         recorded = if hash.key?(:units)
           hash[:units]
@@ -323,10 +328,11 @@ module Lakeraven
         quantity_hash(number)
       end
 
-      # code and system come from the UCUM map only when the recorded unit
-      # is blank or equals that map unit. Other recorded text is the unit
-      # alone — never a code that disagrees with it ("Celsius" must not
-      # carry [degF]). A blank recorded unit with a map unit takes unit,
+      # code and system come from the UCUM map when the recorded unit is
+      # blank or equals that map unit, or when it is an RPMS alias ("in",
+      # "kg") of the same kind of quantity as the type's mapped unit. Other
+      # recorded text is the unit alone — never a code that disagrees with
+      # it ("Celsius" must not carry [degF]; BP in "in" gets no [in_i]). A blank recorded unit with a map unit takes unit,
       # code, and system from the map. A survey score has no vital mapping;
       # its unit attribute is already the UCUM code ("{score}"), so unit,
       # code, and system are that same text. Omit all three when both the
@@ -334,10 +340,10 @@ module Lakeraven
       def quantity_hash(number)
         recorded = unit.presence
         mapped = mapped_ucum_unit
-        recorded = RPMS_UNIT_UCUM[recorded] if vital_sign? && RPMS_UNIT_UCUM.key?(recorded)
+        recorded = RPMS_UNIT_UCUM[recorded] if vital_sign? && same_kind_alias?(recorded, mapped)
         fields = { value: number }
 
-        if recorded && RPMS_UNIT_UCUM.value?(recorded)
+        if recorded && RPMS_UNIT_UCUM.value?(recorded) && UNIT_KIND[recorded] == UNIT_KIND[mapped]
           fields.merge!(unit: recorded, code: recorded, system: UCUM_SYSTEM)
         elsif mapped && (recorded.nil? || recorded == mapped)
           fields[:unit] = mapped
@@ -352,6 +358,11 @@ module Lakeraven
         end
 
         fields
+      end
+
+      def same_kind_alias?(recorded, mapped)
+        alias_code = RPMS_UNIT_UCUM[recorded]
+        alias_code && UNIT_KIND[alias_code] && UNIT_KIND[alias_code] == UNIT_KIND[mapped]
       end
 
       def mapped_ucum_unit
