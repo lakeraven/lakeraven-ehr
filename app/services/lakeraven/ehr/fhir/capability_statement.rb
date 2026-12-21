@@ -65,6 +65,7 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "Specimen" => "Released lab specimens from RPMS (ORWLRR INTERIMG), through rpms-rpc.",
           "RelatedPerson" =>
             "The emergency contact and next of kin on the RPMS patient record, through rpms-rpc. " \
             "Read by id only: <dfn>-emergency-contact and <dfn>-next-of-kin.",

@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 9 | 4 | 7 |
+| 10 Single Patient API (US Core 6.1.0) | 9 | 5 | 8 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -40,7 +40,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | OpenID Connect: `openid-configuration`, JWKS, RS256 `id_token`, `fhirUser` resolves | missing | none routed | #841 |
 | Token refresh with and without `scope`; invalid refresh refused | missing | no refresh tokens (`BackendServicesController::TOKEN_LIFETIME` 5 min, no `refresh_token`) | #840 |
 | Request without a token gets 401 | met | `SmartAuthentication#authenticate_smart_token!`; `test/controllers/lakeraven/ehr/smart_auth_test.rb` | |
-| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 14 types not routed | #849 |
+| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 13 types not routed | #849 |
 
 ### 2 Standalone Patient App, limited access
 
@@ -62,7 +62,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 
 | Requirement | State | Evidence | Issue |
 |---|---|---|---|
-| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 12 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
+| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 13 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
 | Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | partial | read and `_id`/`name`/`birthdate`/`gender` (`search_capabilities.rb:60-75`); `identifier` resolves SSN only and is undeclared | #846 |
 | AllergyIntolerance: `patient`, read | met | search and read (`PatientScopedRead`); `clinical-status` added in #852; `fhir_read_by_id_test.rb`, live `live_fhir_read_test.rb` | #845 |
 | Condition (problems/health concerns): `patient`, `patient+category`, read | met | `patient`, `category` and `clinical-status` (#852); read (`PatientScopedRead`) | #845 |
@@ -78,7 +78,9 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Coverage | missing | not routed as FHIR Coverage | #239 |
 | Implantable Device | missing | not routed; RPMS UDI source unknown | #331, #334 |
 | DiagnosticReport (lab, note), DocumentReference | missing | not routed | #249, #334 |
-| MedicationDispense, QuestionnaireResponse, RelatedPerson, Specimen, PractitionerRole | missing | not routed | #849, #367 |
+| Specimen: `_id`, `patient`, read | partial | released lab specimens from `ORWLRR INTERIMG` (`RpmsRpc::Lab.results`, `LabGateway.released_results`), `_id` and `patient`, read (`PatientScopedRead`); `type` is RPMS's specimen name as text, with no SNOMED CT code; `us-core-specimen` is not declared until the CI validator passes it; `test/controllers/lakeraven/ehr/specimens_controller_test.rb` | #1024, #849 |
+| MedicationDispense | missing | not routed; no structured fill record to serve (RPMS limits, below) | #1024, #849 |
+| QuestionnaireResponse, RelatedPerson, PractitionerRole | missing | not routed | #849, #367 |
 | `_revinclude=Provenance:target` on every profile search; Provenance read | missing | declared on Patient only (`search_capabilities.rb:74`); no Provenance route | #847 |
 | Must-support coverage across the test patients (USCDI v3 elements) | partial | CI validates the served types against US Core 6.1.0 (`.github/workflows/ci.yml` job "US Core 6.1.0 validation"), but validation is not must-support coverage | #360, #564 |
 | Reference resolution | met | Patient, Practitioner, Organization, Location, Encounter readable; live `live_fhir_read_test.rb` | #845 |
@@ -127,8 +129,19 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 
 Some US Core data has no RPMS source the engine reads today. Each is recorded in its issue, not worked around with our own M code:
 - Provenance: RPMS keeps none; it is derived from the entering user, facility and date (#847).
-- MedicationDispense: pharmacy is out of scope for this deployment (#849).
-- Specimen, lab results: need an RPMS lab read in rpms-rpc (#848, #849).
+- MedicationDispense (#1024): the REMOTE PROCEDURE (#8994) registry of the pinned build, `bcer-9.0-20261124-60d39b6-ydb-demo` (compose.yml's default), was captured live on 2026-12-20 with the pinned rpms-rpc's paged `DDR LISTER` in `CIAV VUECENTRIC` (5,592 names).
+  It registers no `PSO` RPC; the medication reads it does register are `BEHORXFN GETRXS`, `APSPFNC GETRXS`, `ORWPS ACTIVE`, `ORWPS DETAIL`, `ORWPS MEDHIST`, `ORQQPS LIST` and `ORQQPS DETAIL`, and rpms-rpc reads none of them as one record per fill.
+  The pinned rpms-rpc (7a74e2f) sends `BEHORXFN GETRXS` (`Medication.profile`), which gives each prescription's last fill date, quantity and days supply, not each fill; `ORWPS DETAIL` and `ORQQPS DETAIL` answer the prescription as report text.
+  A MedicationDispense built from the last fill would invent its status and lose every earlier fill, so none is served.
+  On the pinned build, of synthetic DFNs 1 to 12 only DFN 2 has outpatient prescriptions (two), and neither records a fill, so there is also nothing to read live.
+  Serving it needs an rpms-rpc read of the PRESCRIPTION (#52) fills through a registered RPC first.
+  The test kit's MedicationDispense searches get a 404 (the type is not routed or declared), so that group cannot pass.
+- Specimen (#1024): served from `ORWLRR INTERIMG`, registered on the same captured registry. Only a released specimen is served (`LabGateway.released_results`: final, with a released date; INTERIMG itself lists a chemistry specimen only once its report is completed), and RPMS gives the specimen's name, not a SNOMED CT code.
+  A search or read walks the patient's whole lab history, one `ORWLRR INTERIMG` call (and one audit row) per specimen, because RPMS has no read of one specimen by an id the engine can hold; a patient with a long history makes a slow read, which fails as an error, never as fewer specimens.
+  `RpmsRpc::Lab.results` raises when a step does not move older (two specimens collected at the same instant), so such a patient's Specimen search and read answer 503 every time until rpms-rpc steps past it.
+  A specimen RPMS gives no name has no `type`, which `us-core-specimen` requires (1..1); that is one reason the profile is not declared yet.
+- To recapture the registry: `bin/cloud_rpms up` in rpms-rpc with `RPMS_TAG=` the build, sign on as the synthetic provider, and list `registry_names` in `CIAV VUECENTRIC` the way `RpmsRpc::CiaClient#served_rpcs` does; the names above are read from that list, not from FOIA source.
+- Lab result Observations: need the lab profile declared and validated (#848).
 - Implantable device UDI, occupation, pregnancy intent: no known RPMS field (#331, #848).
 
 ## Runbook: running the kit against a deployed stack
