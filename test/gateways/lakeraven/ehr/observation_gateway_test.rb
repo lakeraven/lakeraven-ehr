@@ -66,8 +66,16 @@ module Lakeraven
         assert_equal [ "WLP" ], ObservationGateway.for_patient(DFN).map { |row| row[:type] }
       end
 
-      test "raises when the measurement read failed rather than serving vitals alone" do
-        answer(vitals: [ { measurement_ien: 9, type: "O2", value: "98", recorded_date: WHEN } ], measurements: nil)
+      test "an empty measurement reply (nil) serves the vitals alone" do
+        vital = { measurement_ien: 9, type: "O2", value: "98", recorded_date: WHEN }
+        answer(vitals: [ vital ], measurements: nil)
+
+        assert_equal [ vital ], ObservationGateway.for_patient(DFN)
+      end
+
+      test "a vitals read that raises is not swallowed" do
+        RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, DFN) { raise RpmsRpc::Client::RpcError, "refused" }
+        RpmsStandIn.answer(RpmsRpc::Measurement, :latest, DFN, with: [])
 
         assert_raises(RpmsRpc::Client::RpcError) { ObservationGateway.for_patient(DFN) }
       end
