@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 9 | 5 | 6 |
+| 10 Single Patient API (US Core 6.1.0) | 9 | 5 | 7 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -74,7 +74,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Immunization, Procedure: `patient`, (`patient+date`), read | met | `patient` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
 | ServiceRequest: `_id`, `patient`, `patient+category`, `patient+code`, `patient+category+authored`, read | met | `_id`, `patient`, `category`, `code`, `authored` with prefixes, read (`PatientScopedRead`); the demo build has no referral to read live | #846 |
 | Location `name`, `address`; Organization, Practitioner read | partial | reads served; Location `name` (start of name, `DDR LISTER`), live `live_fhir_read_test.rb`; `#44` holds no address to search | #846 |
-| Goal: `patient`, read | met | RPMS PATIENT GOALS (#9000093) through `BEHOPGAP GETGOAL` (`RpmsRpc::PatientGoal.for_patient`); `goals_controller.rb`, `Goal.from_rpms_row`; a deleted, unset or unnamed goal is not served; `goals_controller_test.rb` | #1029 |
+| Goal: `patient`, read | partial | served from RPMS PATIENT GOALS (#9000093) through `BEHOPGAP GETGOAL` (`RpmsRpc::PatientGoal.for_patient`); `goals_controller.rb`, `Goal.from_rpms_row`; a deleted, unset or unnamed goal is not served; goals at two facilities sharing a goal number reach the engine as one (GETGOAL keys its reply by goal number); the demo build holds no goal for a panel patient, so no live engine read yet; the gem's read is proven live on bcer-9.0-20261124-60d39b6-ydb (rpms-rpc `test/live/patient_goal_live_test.rb`); US Core validation is the CI job; `goals_controller_test.rb` | #1029 |
 | CarePlan, CareTeam | missing | RPMS sources found in the registry, no rpms-rpc read yet; see RPMS limits below | #1029, #330 |
 | Coverage | missing | not routed as FHIR Coverage | #239 |
 | Implantable Device | missing | not routed; RPMS UDI source unknown | #331, #334 |
@@ -135,6 +135,7 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
   - CarePlan: `BGOCPLAN GET` (GET^BGOCPLAN) answers a problem's care-plan (C) and goal (G) entries, one problem at a time. The demo build holds no CARE PLAN (#9000092) entries.
   - CareTeam: `BEHOPTPC GETBDP` (GETBDP^BEHOPTPC, ALLDP^BDPAPI) answers the patient's designated providers, one row per category with the provider's name and #200 IEN. rpms-rpc reads it only for the chart banner's primary-provider name. `ORWPT1 PRCARE` and `SC PRIMARY CARE TEAM` are also registered. The demo build has no designated providers.
   - Goal is served from PATIENT GOALS only; the problem-level goals `BGOCPLAN GET` returns are not read yet.
+- Goal (#1029): BEHOPGAP GETGOAL keys its reply by goal number, which RPMS numbers per facility, so a patient's goals at two facilities that share a number arrive as one; a full read needs another path in rpms-rpc (PATIENT GOALS by its AC index).
 
 ## Runbook: running the kit against a deployed stack
 
