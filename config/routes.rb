@@ -81,6 +81,10 @@ Lakeraven::EHR::Engine.routes.draw do
   get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
     constraints: { dfn: /\d+/ }
 
+  # The patient's RPMS health summary, by type (#1339). Read only.
+  get "patients/:dfn/health_summary", to: "health_summaries#show", as: :patient_health_summary,
+    constraints: { dfn: /\d+/ }
+
   # A patient's released lab results from RPMS (#1337). Read only.
   get "patients/:dfn/labs", to: "lab_results#index", as: :patient_lab_results, constraints: { dfn: /\d+/ }
 
@@ -137,6 +141,7 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :allergy_intolerances, path: "AllergyIntolerance", only: %i[index show]
     resources :conditions, path: "Condition", only: %i[index show]
     resources :medication_requests, path: "MedicationRequest", only: %i[index show]
+    resources :medications, path: "Medication", only: %i[show]
     resources :observations, path: "Observation", only: %i[index show]
     resources :encounters, path: "Encounter", only: %i[index show]
     resources :organizations, path: "Organization", only: %i[show], param: :ien
@@ -145,6 +150,8 @@ Lakeraven::EHR::Engine.routes.draw do
     resources :immunizations, path: "Immunization", only: %i[index show]
     resources :procedures, path: "Procedure", only: %i[index show]
     resources :goals, path: "Goal", only: %i[index show]
+    resources :specimens, path: "Specimen", only: %i[index show]
+    resources :related_people, path: "RelatedPerson", only: %i[show]
     resources :coverage_eligibility_requests, path: "CoverageEligibilityRequest", only: %i[create]
     resources :measures, path: "Measure", only: %i[index]
     resources :measure_reports, path: "MeasureReport", only: %i[index]
