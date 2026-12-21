@@ -78,7 +78,8 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Coverage | missing | not routed as FHIR Coverage | #239 |
 | Implantable Device | missing | not routed; RPMS UDI source unknown | #331, #334 |
 | DiagnosticReport (lab, note), DocumentReference | missing | not routed | #249, #334 |
-| MedicationDispense, QuestionnaireResponse, RelatedPerson, Specimen, PractitionerRole | missing | not routed | #849, #367 |
+| MedicationDispense, QuestionnaireResponse, RelatedPerson, Specimen | missing | not routed | #849 |
+| PractitionerRole | partial | read and `practitioner` search served (one role per INSTITUTION, `RpmsRpc::Practitioner.roles`); no US Core profile declared: no telecom or endpoint source for pd-1; `specialty` search refused (no coded specialty) | #1031, #367 |
 | `_revinclude=Provenance:target` on every profile search; Provenance read | missing | declared on Patient only (`search_capabilities.rb:74`); no Provenance route | #847 |
 | Must-support coverage across the test patients (USCDI v3 elements) | partial | CI validates the served types against US Core 6.1.0 (`.github/workflows/ci.yml` job "US Core 6.1.0 validation"), but validation is not must-support coverage | #360, #564 |
 | Reference resolution | met | Patient, Practitioner, Organization, Location, Encounter readable; live `live_fhir_read_test.rb` | #845 |
