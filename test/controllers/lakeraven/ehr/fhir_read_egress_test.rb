@@ -236,6 +236,7 @@ module Lakeraven
         "lakeraven/ehr/charts#show",
         "lakeraven/ehr/screenings#index",
         "lakeraven/ehr/screenings#show",
+        "lakeraven/ehr/lab_results#index", # Released lab results (#1337): can hold Part 2 content (a drug screen), shown only from Observations passed through filter_fhir_for_egress
         "lakeraven/ehr/allergy_intolerances#index",
         "lakeraven/ehr/conditions#index",
         "lakeraven/ehr/medication_requests#index",
@@ -667,6 +668,51 @@ module Lakeraven
             )
           }
         },
+        # Released lab results (#1337). The HTML page renders only the
+        # Observations that come back from the filter; html_marker is the
+        # test name its one released result is shown under.
+        { path: "/lakeraven-ehr/patients/1/labs", method: :get, session_auth: true, html_marker: "GLUCOSE",
+          setup: -> {
+            scopes = "user/Patient.read user/Observation.read"
+            app = Doorkeeper::Application.find_or_create_by!(name: Lakeraven::EHR::SmartAuthentication::BROWSER_SSO_APP_NAME) do |a|
+              a.redirect_uri = "https://example.test/callback"
+              a.scopes = scopes
+              a.confidential = true
+            end
+
+            token = Doorkeeper::AccessToken.create!(
+              application: app,
+              scopes: scopes,
+              resource_owner_id: "99999",
+              expires_in: 3600
+            )
+            token.update_column(:browser_session, true) if token.has_attribute?(:browser_session)
+
+            post "/lakeraven-ehr/test_session", params: {
+              duz: "99999", user_type: "provider",
+              smart_token: token.plaintext_token || token.token
+            }
+
+            # The patient-context POST needs a real CSRF token, as for screenings.
+            @forgery_was = ActionController::Base.allow_forgery_protection if @forgery_was.nil?
+            ActionController::Base.allow_forgery_protection = true
+            get "/lakeraven-ehr/login"
+            csrf_token = css_select("meta[name=csrf-token]").first&.[]("content")
+
+            post "/lakeraven-ehr/patients/1/context", params: { authenticity_token: csrf_token }
+
+            # One released chemistry specimen, collected inside the page's
+            # default last-90-days window (relative to the real today).
+            collected = (Date.today - 10).to_time.change(hour: 8)
+            RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [
+              { area: "CH", collected_at: collected, specimen_ien: 72, specimen: "SERUM", accession: "CH 1 1",
+                provider: "PROVIDER,TEST",
+                tests: [ { test_ien: 175, name: "GLUCOSE", value: "182", flag: "H", units: "mg/dL", range: "70-110", loinc: "2345-7" } ],
+                text: [ "Report Released Date/Time: #{collected.strftime('%m/%d/%Y')}" ],
+                released_at: collected + 6.hours, status: :final }
+            ])
+          }
+        },
         { name: "screenings show", dynamic_path: -> { "/lakeraven-ehr/patients/1/screenings/#{(Lakeraven::EHR::ScreeningResponse.last&.id || 1)}" }, method: :get, session_auth: true,
           setup: -> {
             app = Doorkeeper::Application.find_or_create_by!(name: Lakeraven::EHR::SmartAuthentication::BROWSER_SSO_APP_NAME) do |a|
@@ -871,9 +917,11 @@ module Lakeraven
           }
 
           if is_html
+            # What the row's seeded data shows on the page (screenings: "Mild").
+            marker = endpoint[:html_marker] || "Mild"
             call_proc.call
             assert_response :success
-            assert_includes response.body, "Mild", "Expected seeded data (mild) to appear before filtering"
+            assert_includes response.body, marker, "Expected seeded data (#{marker}) to appear before filtering"
 
             calls = 0
             stub_egress_filter(->(payload) {
@@ -885,7 +933,7 @@ module Lakeraven
 
             assert_response :success, "Expected successful response but got #{response.status}. Body: #{response.body}"
             assert_operator calls, :>=, 1, "HTML endpoint must invoke Part2EgressFilter"
-            refute_includes response.body, "Mild", "Expected clinical content to be removed when filter returns empty bundle"
+            refute_includes response.body, marker, "Expected clinical content to be removed when filter returns empty bundle"
           else
             marker = { "resourceType" => "Basic", "id" => "FILTER-MARKER" }
             marker_ndjson = "{\"resourceType\":\"Basic\",\"id\":\"FILTER-MARKER\"}\n"

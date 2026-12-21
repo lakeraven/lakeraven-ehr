@@ -81,6 +81,9 @@ Lakeraven::EHR::Engine.routes.draw do
   get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
     constraints: { dfn: /\d+/ }
 
+  # A patient's released lab results from RPMS (#1337). Read only.
+  get "patients/:dfn/labs", to: "lab_results#index", as: :patient_lab_results, constraints: { dfn: /\d+/ }
+
   # Find a diagnosis by its clinical term, from RPMS's SNOMED CT (BSTS).
   # Terminology is not patient data, so it is not under a patient.
   get "diagnosis_search", to: "diagnosis_searches#show", as: :diagnosis_search

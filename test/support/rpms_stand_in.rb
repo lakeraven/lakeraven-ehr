@@ -20,8 +20,9 @@ require_relative "rpms_stand_in/connection"
 #
 # A call nothing answers runs the real code against RpmsStandIn::Connection,
 # which records it and answers nothing on file. The answers hold only while
-# that connection is RpmsRpc.client: a test that scopes a client of its own
-# gets the real code on its client.
+# that connection is RpmsRpc.client (directly, or inside the AuditedBroker an
+# audited read wraps it in): a test that scopes a client of its own gets the
+# real code on its client.
 #
 # A pass here is evidence about the engine's logic only. What RPMS answers is
 # proven by the @live Cucumber profile against the RPMS image.
@@ -112,8 +113,20 @@ module RpmsStandIn
       entry.value
     end
 
+    # The engine's audited reads scope Lakeraven::EHR::AuditedBroker.wrap(
+    # RpmsRpc.client) around the call, so the client in use is then an
+    # AuditedBroker around this connection. An audited wrapper around the
+    # stand-in connection is still that connection: the stand-in answers for
+    # it. AuditedBroker keeps the client it wraps in @client and has no reader
+    # for it; test support reads the ivar rather than adding app API. A
+    # different client, wrapped or not, still gets the real code.
     def on_stand_in_connection?
-      (RpmsRpc.scoped_client || RpmsRpc.configuration.client).equal?(@connection)
+      unwrap_audited(RpmsRpc.scoped_client || RpmsRpc.configuration.client).equal?(@connection)
+    end
+
+    def unwrap_audited(client)
+      client = client.instance_variable_get(:@client) while client.is_a?(Lakeraven::EHR::AuditedBroker)
+      client
     end
 
     def normalize(args) = args.map { |arg| arg.is_a?(Integer) ? arg.to_s : arg }
