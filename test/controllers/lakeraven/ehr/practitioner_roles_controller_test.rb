@@ -162,6 +162,87 @@ module Lakeraven
         assert_empty Array(resource["supportedProfile"])
       end
 
+      # --- round 2 amendments (#1031) ---
+
+      test "search honours _elements and marks the entries SUBSETTED" do
+        get BASE, params: { practitioner: "101", _elements: "id" }, headers: @headers
+
+        assert_response :ok
+        body = JSON.parse(response.body)
+        assert_equal "Bundle", body["resourceType"]
+        assert_equal 2, body["entry"].length
+        body["entry"].each do |entry|
+          resource = entry["resource"]
+          assert resource.key?("id")
+          assert resource.key?("resourceType")
+          assert_not resource.key?("organization")
+          assert_includes resource.dig("meta", "tag").map { |tag| tag["code"] }, "SUBSETTED"
+        end
+      end
+
+      test "a repeated practitioner is refused without calling RPMS" do
+        get "#{BASE}?practitioner=101&practitioner=102", headers: @headers
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        assert_empty RpmsStandIn.calls(RpmsRpc::Practitioner, :roles)
+      end
+
+      test "a practitioner longer than 15 digits is refused without calling RPMS" do
+        get BASE, params: { practitioner: "9" * 16 }, headers: @headers
+
+        assert_response :bad_request
+        assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"]
+        assert_empty RpmsStandIn.calls(RpmsRpc::Practitioner, :roles)
+      end
+
+      test "a 15 digit practitioner is well-formed" do
+        RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, ("9" * 15).to_i, with: nil)
+
+        get BASE, params: { practitioner: "9" * 15 }, headers: @headers
+
+        assert_response :ok
+        assert_equal 0, JSON.parse(response.body)["total"]
+      end
+
+      test "read of an id with a duz or division over 15 digits is 404 without calling RPMS" do
+        [ "#{'9' * 16}-1", "101-#{'9' * 16}" ].each do |id|
+          get "#{BASE}/#{id}", headers: @headers
+
+          assert_response :not_found, id
+          assert_equal "OperationOutcome", JSON.parse(response.body)["resourceType"], id
+        end
+        assert_empty RpmsStandIn.calls(RpmsRpc::Practitioner, :roles)
+      end
+
+      test "a missing practitioner is a required issue and a malformed one is a 400" do
+        get BASE, headers: @headers
+
+        assert_response :bad_request
+        assert_equal "required", JSON.parse(response.body).dig("issue", 0, "code")
+
+        get BASE, params: { practitioner: "abc" }, headers: @headers
+        assert_response :bad_request
+      end
+
+      test "system/PractitionerRole.r alone cannot search" do
+        teardown_smart_auth
+        setup_smart_auth(scopes: "system/PractitionerRole.r")
+
+        get BASE, params: { practitioner: "101" }, headers: @headers
+
+        assert_response :forbidden
+      end
+
+      test "system/PractitionerRole.s alone cannot read by id" do
+        teardown_smart_auth
+        setup_smart_auth(scopes: "system/PractitionerRole.s")
+
+        get "#{BASE}/101-1", headers: @headers
+
+        assert_response :forbidden
+      end
+
       private
 
       def empty_paths(node, path = "")
