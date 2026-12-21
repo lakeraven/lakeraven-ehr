@@ -55,7 +55,7 @@ module Lakeraven
       # grant is emitted as its own scope, below, so it is not folded into
       # this read string.
       CHART_READ_TYPES = %w[
-        Patient Practitioner Organization Location Encounter
+        Patient Practitioner PractitionerRole Organization Location Encounter
         Observation Condition AllergyIntolerance MedicationRequest Medication
         Procedure Immunization DiagnosticReport CarePlan Provenance
       ].freeze

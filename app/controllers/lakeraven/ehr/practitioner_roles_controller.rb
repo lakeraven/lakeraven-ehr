@@ -20,7 +20,11 @@ module Lakeraven
           return refuse_unsupported(unsupported.first, request.query_parameters[unsupported.first].to_s, SEARCH_PARAMETERS)
         end
 
+        # Bracket forms (`practitioner[]`, `practitioner[a]`) are a practitioner
+        # given in a shape this search does not take: malformed, not missing.
+        bracketed = raw_query.keys.any? { |key| key.start_with?("practitioner[") }
         given = Array(raw_query["practitioner"])
+        return refuse_search_parameter("practitioner", "given once as Practitioner/<n> or <n>") if bracketed
         return render_missing_practitioner if given.all?(&:blank?)
         return refuse_search_parameter("practitioner", "given once") if given.length > 1
 

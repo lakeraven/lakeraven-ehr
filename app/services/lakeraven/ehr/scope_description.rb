@@ -25,13 +25,14 @@ module Lakeraven
         "Organization" => "the clinic's details",
         "Patient" => "names, birth dates and contact details",
         "Practitioner" => "providers' names",
+        "PractitionerRole" => "providers' roles at each clinic",
         "Procedure" => "procedures",
         "Provenance" => "who recorded each entry",
         "ServiceRequest" => "referrals"
       }.freeze
 
       # Types that describe the clinic, not a patient.
-      CLINIC_RECORDS = %w[Location Organization Practitioner].freeze
+      CLINIC_RECORDS = %w[Location Organization Practitioner PractitionerRole].freeze
 
       def self.for(scope) = new(scope).to_s
 
