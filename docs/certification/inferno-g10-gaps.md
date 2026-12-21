@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 9 | 4 | 7 |
+| 10 Single Patient API (US Core 6.1.0) | 9 | 5 | 6 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -62,7 +62,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 
 | Requirement | State | Evidence | Issue |
 |---|---|---|---|
-| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 12 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
+| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 13 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
 | Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | partial | read and `_id`/`name`/`birthdate`/`gender` (`search_capabilities.rb:60-75`); `identifier` resolves SSN only and is undeclared | #846 |
 | AllergyIntolerance: `patient`, read | met | search and read (`PatientScopedRead`); `clinical-status` added in #852; `fhir_read_by_id_test.rb`, live `live_fhir_read_test.rb` | #845 |
 | Condition (problems/health concerns): `patient`, `patient+category`, read | met | `patient`, `category` and `clinical-status` (#852); read (`PatientScopedRead`) | #845 |
@@ -74,7 +74,8 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | Immunization, Procedure: `patient`, (`patient+date`), read | met | `patient` and `date` with prefixes; read (`PatientScopedRead`) | #845 |
 | ServiceRequest: `_id`, `patient`, `patient+category`, `patient+code`, `patient+category+authored`, read | met | `_id`, `patient`, `category`, `code`, `authored` with prefixes, read (`PatientScopedRead`); the demo build has no referral to read live | #846 |
 | Location `name`, `address`; Organization, Practitioner read | partial | reads served; Location `name` (start of name, `DDR LISTER`), live `live_fhir_read_test.rb`; `#44` holds no address to search | #846 |
-| CarePlan, CareTeam, Goal | missing | models exist, not routed | #330, #334 |
+| Goal: `patient`, read | met | RPMS PATIENT GOALS (#9000093) through `BEHOPGAP GETGOAL` (`RpmsRpc::PatientGoal.for_patient`); `goals_controller.rb`, `Goal.from_rpms_row`; a deleted, unset or unnamed goal is not served; `goals_controller_test.rb` | #1029 |
+| CarePlan, CareTeam | missing | RPMS sources found in the registry, no rpms-rpc read yet; see RPMS limits below | #1029, #330 |
 | Coverage | missing | not routed as FHIR Coverage | #239 |
 | Implantable Device | missing | not routed; RPMS UDI source unknown | #331, #334 |
 | DiagnosticReport (lab, note), DocumentReference | missing | not routed | #249, #334 |
@@ -130,6 +131,10 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
 - MedicationDispense: pharmacy is out of scope for this deployment (#849).
 - Specimen, lab results: need an RPMS lab read in rpms-rpc (#848, #849).
 - Implantable device UDI, occupation, pregnancy intent: no known RPMS field (#331, #848).
+- CarePlan and CareTeam (#1029): both have an RPMS source in the REMOTE PROCEDURE (#8994) registry of build bcer-9.0-20261124-60d39b6-ydb, captured from the running broker on 2026-12-21; neither has an rpms-rpc read at the engine's pin (7a74e2f), so each needs one there first.
+  - CarePlan: `BGOCPLAN GET` (GET^BGOCPLAN) answers a problem's care-plan (C) and goal (G) entries, one problem at a time. The demo build holds no CARE PLAN (#9000092) entries.
+  - CareTeam: `BEHOPTPC GETBDP` (GETBDP^BEHOPTPC, ALLDP^BDPAPI) answers the patient's designated providers, one row per category with the provider's name and #200 IEN. rpms-rpc reads it only for the chart banner's primary-provider name. `ORWPT1 PRCARE` and `SC PRIMARY CARE TEAM` are also registered. The demo build has no designated providers.
+  - Goal is served from PATIENT GOALS only; the problem-level goals `BGOCPLAN GET` returns are not read yet.
 
 ## Runbook: running the kit against a deployed stack
 

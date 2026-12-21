@@ -26,6 +26,7 @@ module Lakeraven
         "Patient" => "names, birth dates and contact details",
         "Practitioner" => "providers' names",
         "Procedure" => "procedures",
+        "Goal" => "goals",
         "Provenance" => "who recorded each entry",
         "ServiceRequest" => "referrals"
       }.freeze

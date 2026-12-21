@@ -39,6 +39,7 @@ module Lakeraven
           "Observation" => %w[us-core-vital-signs],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "Goal" => %w[us-core-goal],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -61,6 +62,7 @@ module Lakeraven
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "Goal" => "RPMS patient goals (PATIENT GOALS, BEHOPGAP GETGOAL), through rpms-rpc.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",
