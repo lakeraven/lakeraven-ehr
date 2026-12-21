@@ -50,9 +50,9 @@ module Lakeraven
         "8302-2"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-body-height",
         "39156-5" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-bmi",
         "9843-4"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-head-circumference",
-        "59576-9" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-pediatric-bmi-for-age",
-        "77606-2" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-pediatric-weight-for-height",
-        "8289-1"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-head-occipital-frontal-circumference-percentile"
+        "59576-9" => "http://hl7.org/fhir/us/core/StructureDefinition/pediatric-bmi-for-age",
+        "77606-2" => "http://hl7.org/fhir/us/core/StructureDefinition/pediatric-weight-for-height",
+        "8289-1"  => "http://hl7.org/fhir/us/core/StructureDefinition/head-occipital-frontal-circumference-percentile"
       }.freeze
 
       # Map ORQQVI VITALS type strings to LOINC codes and UCUM units.

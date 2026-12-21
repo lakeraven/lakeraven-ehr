@@ -23,7 +23,14 @@ module Lakeraven
         # rpms-rpc's fetch_many_or_nil maps both an empty reply and an error row
         # to nil, so lines! (which returns [] for the one and raises for the
         # other) tells them apart.
-        rows ||= RpmsRpc::DataMapper.latest_measurements.lines!(latest_input(dfn))
+        if rows.nil?
+          lines = RpmsRpc::DataMapper.latest_measurements.lines!(latest_input(dfn))
+          if lines.present?
+            raise RpmsRpc::Client::RpcError,
+                  "BGOVMSR LAST: reply was not consistent between the two calls"
+          end
+          rows = []
+        end
         Array(rows).select { |row| servable_measurement?(row) }.map do |row|
           { measurement_ien: row[:measurement_ien], type: row[:type], value: row[:value],
             units: row[:units], recorded_date: row[:date] }
