@@ -136,8 +136,9 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
   On the pinned build, of synthetic DFNs 1 to 12 only DFN 2 has outpatient prescriptions (two), and neither records a fill, so there is also nothing to read live.
   Serving it needs an rpms-rpc read of the PRESCRIPTION (#52) fills through a registered RPC first.
   The test kit's MedicationDispense searches get a 404 (the type is not routed or declared), so that group cannot pass.
-- Specimen (#1024): served from `ORWLRR INTERIMG`, registered on the same captured registry. It lists a specimen only once its report is completed, so a pending specimen is not served, and RPMS gives the specimen's name, not a SNOMED CT code.
+- Specimen (#1024): served from `ORWLRR INTERIMG`, registered on the same captured registry. Only a released specimen is served (`LabGateway.released_results`: final, with a released date; INTERIMG itself lists a chemistry specimen only once its report is completed), and RPMS gives the specimen's name, not a SNOMED CT code.
   A search or read walks the patient's whole lab history, one `ORWLRR INTERIMG` call (and one audit row) per specimen, because RPMS has no read of one specimen by an id the engine can hold; a patient with a long history makes a slow read, which fails as an error, never as fewer specimens.
+  `RpmsRpc::Lab.results` raises when a step does not move older (two specimens collected at the same instant), so such a patient's Specimen search and read answer 503 every time until rpms-rpc steps past it.
   A specimen RPMS gives no name has no `type`, which `us-core-specimen` requires (1..1); that is one reason the profile is not declared yet.
 - To recapture the registry: `bin/cloud_rpms up` in rpms-rpc with `RPMS_TAG=` the build, sign on as the synthetic provider, and list `registry_names` in `CIAV VUECENTRIC` the way `RpmsRpc::CiaClient#served_rpcs` does; the names above are read from that list, not from FOIA source.
 - Lab result Observations: need the lab profile declared and validated (#848).
