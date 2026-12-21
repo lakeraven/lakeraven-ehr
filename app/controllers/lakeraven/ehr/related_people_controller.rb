@@ -8,9 +8,7 @@ module Lakeraven
     class RelatedPeopleController < ApplicationController
       disclosure_surface :fhir_api
 
-      def self.patient_scoped_actions = %i[show]
-
-      include PatientScopedRead
+      include PatientScopedShow
 
       # The serializer's KINDS is the one source of the two records, keyed by
       # the record part of the id.
@@ -26,7 +24,7 @@ module Lakeraven
         render_egress_not_found unless KINDS.key?(record)
       end
 
-      # Resources carry the record part only; PatientScopedRead prefixes the dfn.
+      # Resources carry the record part only; PatientScopedShow prefixes the dfn.
       def patient_resources(dfn)
         contacts = PatientProfileGateway.contacts(dfn)
         KINDS.filter_map do |record, kind|

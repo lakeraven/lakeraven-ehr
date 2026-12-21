@@ -11,6 +11,11 @@ module Lakeraven
     class ChiefComplaintGateway
       def self.valid_text?(text) = ::RpmsRpc::ChiefComplaint.valid_text?(text)
 
+      def self.for_visit(visit_ien)
+        CapabilityGuard.ensure!(:pcc_screens)
+        ::RpmsRpc::ChiefComplaint.for_visit(visit_ien)
+      end
+
       def self.record(visit_ien, text)
         CapabilityGuard.ensure!(:pcc_screens)
         ::RpmsRpc::ChiefComplaint.record(visit_ien, text)

@@ -80,8 +80,19 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     return @audit_event.id if type == "AuditEvent"
     return READ_IDS.fetch(type) if READ_IDS.key?(type)
     return "1" if %w[Patient Organization Location].include?(type)
+    return first_medication_reference_id if type == "Medication"
 
     first_match_id(type)
+  end
+
+  # Medication has no search: its id is the first medicationReference patient 1's
+  # MedicationRequest search serves.
+  def first_medication_reference_id
+    get "#{ENGINE}/MedicationRequest", params: search_params("MedicationRequest"), headers: @headers
+    assert_response :ok, "search MedicationRequest: #{response.body}"
+    reference = JSON.parse(response.body).fetch("entry").filter_map { |e| e.dig("resource", "medicationReference", "reference") }.first
+    assert reference, "no MedicationRequest carries a medicationReference"
+    reference.delete_prefix("Medication/")
   end
 
   # A patient-scoped type's id comes from what its search serves.
