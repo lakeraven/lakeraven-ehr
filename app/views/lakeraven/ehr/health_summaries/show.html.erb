@@ -1,0 +1,51 @@
+<% page_title "Health summary" %>
+
+<%= page_header "Health summary",
+      [ "This patient's health summary, as RPMS prints it for the type chosen." ] %>
+
+<% if @summary_types.present? %>
+  <%= form_with url: patient_health_summary_path(dfn: params[:dfn]),
+        method: :get,
+        local: true,
+        id: "health-summary-type-picker",
+        class: "card flex flex-wrap items-end gap-4" do %>
+    <%= form_field :type, "Summary type" do |aria| %>
+      <%= select_tag :type,
+            options_for_select(@summary_types, @summary_type),
+            include_blank: (@summary_type.nil? ? "Choose a type" : false),
+            id: "type",
+            aria: aria %>
+    <% end %>
+    <%= submit_tag "Show summary",
+          name: nil,
+          class: "button-secondary" %>
+  <% end %>
+<% end %>
+
+<% if @unreadable %>
+  <%= alert_box :error,
+        "This patient's health summary could not be read from RPMS, so none is shown.",
+        (@refused ? "RPMS refused the request: this user is not permitted to read it." : "Try again in a moment, or read the summary in RPMS."),
+        id: "health-summary-unreadable" %>
+<% elsif @unknown_type %>
+  <%= alert_box :error,
+        "That health summary type is not defined at this site, so no summary is shown.",
+        "Choose one of the site's types.",
+        id: "health-summary-unknown-type" %>
+<% elsif @summary.nil? %>
+  <%= empty_state "Choose a health summary type to see this patient's summary.",
+        id: "health-summary-choose-type" %>
+<% else %>
+  <div
+    id="health-summary"
+    data-summary-type="<%= @summary[:type] %>"
+  >
+    <h2><%= @summary[:type] %></h2>
+    <% @summary[:sections].each do |section| %>
+      <section class="health-summary-section card">
+        <h3 class="mt-0"><%= section[:name] %></h3>
+        <pre class="whitespace-pre-wrap"><%= section[:content] %></pre>
+      </section>
+    <% end %>
+  </div>
+<% end %>

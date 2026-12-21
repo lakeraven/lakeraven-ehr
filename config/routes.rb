@@ -81,6 +81,10 @@ Lakeraven::EHR::Engine.routes.draw do
   get "patients/:dfn/immunizations/due", to: "immunization_forecasts#show", as: :patient_immunization_forecast,
     constraints: { dfn: /\d+/ }
 
+  # The patient's RPMS health summary, by type (#1339). Read only.
+  get "patients/:dfn/health_summary", to: "health_summaries#show", as: :patient_health_summary,
+    constraints: { dfn: /\d+/ }
+
   # A patient's released lab results from RPMS (#1337). Read only.
   get "patients/:dfn/labs", to: "lab_results#index", as: :patient_lab_results, constraints: { dfn: /\d+/ }
 
