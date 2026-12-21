@@ -42,6 +42,11 @@ module Lakeraven
                                 user_scopes: USER, contexts: %w[patient]).granted
       end
 
+      test "a user holding PractitionerRole read is granted it like Practitioner" do
+        user = SessionScopePolicy.scope_string(security_keys: [], options: [ "CIAV VUECENTRIC" ])
+        assert_equal %w[user/PractitionerRole.rs], granted("user/PractitionerRole.rs", user: user)
+      end
+
       test "scopes it does not understand are dropped" do
         assert_equal [], granted("openid fhirUser offline_access system/*.rs user/Observation.rs?category=vital-signs")
       end
@@ -53,6 +58,12 @@ module Lakeraven
         assert_equal "See this patient's medication orders", ScopeDescription.for("patient/MedicationRequest.rs")
         assert_equal "See, add, change and remove patients' visits", ScopeDescription.for("user/Encounter.cruds")
         assert_equal "See providers' names", ScopeDescription.for("user/Practitioner.rs")
+      end
+
+      test "PractitionerRole is a clinic record, not a patient's" do
+        text = ScopeDescription.for("user/PractitionerRole.rs")
+        assert_not_includes text, "patients'"
+        assert_includes text, "roles"
       end
     end
   end

@@ -243,6 +243,20 @@ module Lakeraven
         assert_response :forbidden
       end
 
+      # --- round 3 amendments (#1031) ---
+
+      test "a bracketed practitioner parameter is malformed, not missing" do
+        [ "?practitioner[]=101", "?practitioner[a]=101" ].each do |query|
+          get "#{BASE}#{query}", headers: @headers
+
+          assert_response :bad_request, query
+          body = JSON.parse(response.body)
+          assert_equal "OperationOutcome", body["resourceType"], query
+          assert_not_equal "required", body.dig("issue", 0, "code"), query
+        end
+        assert_empty RpmsStandIn.calls(RpmsRpc::Practitioner, :roles)
+      end
+
       private
 
       def empty_paths(node, path = "")

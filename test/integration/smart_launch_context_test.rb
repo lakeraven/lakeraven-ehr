@@ -177,6 +177,27 @@ class SmartLaunchContextTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # #1031: PractitionerRole is directory data like Practitioner; a launched app
+  # is narrowed to the user's session scopes, so it must be among them.
+  test "a launched user token reads and searches PractitionerRole" do
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: {
+      duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
+      divisions: [ { ien: 1, name: "Example Health Center" } ], user_classes: []
+    })
+    with_rpms do
+      authorize(scope: "user/PractitionerRole.rs")
+      sign_in
+      assert_redirected_to "#{BASE}/oauth/authorize/approval"
+      follow_redirect!
+      assert_select "#granted-scopes li", minimum: 1, message: "PractitionerRole must be grantable to a launched app"
+      body = approve_and_swap
+
+      assert_includes body["scope"].split, "user/PractitionerRole.rs"
+      assert_equal 200, read(body["access_token"], "PractitionerRole/101-1")
+      assert_equal 200, read(body["access_token"], "PractitionerRole?practitioner=101")
+    end
+  end
+
   test "the smart_style_url answers JSON" do
     get "#{BASE}/smart/style"
 
