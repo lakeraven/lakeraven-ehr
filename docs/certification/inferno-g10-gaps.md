@@ -137,6 +137,9 @@ Some US Core data has no RPMS source the engine reads today. Each is recorded in
   Serving it needs an rpms-rpc read of the PRESCRIPTION (#52) fills through a registered RPC first.
   The test kit's MedicationDispense searches get a 404 (the type is not routed or declared), so that group cannot pass.
 - Specimen (#1024): served from `ORWLRR INTERIMG`, registered on the same captured registry. It lists a specimen only once its report is completed, so a pending specimen is not served, and RPMS gives the specimen's name, not a SNOMED CT code.
+  A search or read walks the patient's whole lab history, one `ORWLRR INTERIMG` call (and one audit row) per specimen, because RPMS has no read of one specimen by an id the engine can hold; a patient with a long history makes a slow read, which fails as an error, never as fewer specimens.
+  A specimen RPMS gives no name has no `type`, which `us-core-specimen` requires (1..1); that is one reason the profile is not declared yet.
+- To recapture the registry: `bin/cloud_rpms up` in rpms-rpc with `RPMS_TAG=` the build, sign on as the synthetic provider, and list `registry_names` in `CIAV VUECENTRIC` the way `RpmsRpc::CiaClient#served_rpcs` does; the names above are read from that list, not from FOIA source.
 - Lab result Observations: need the lab profile declared and validated (#848).
 - Implantable device UDI, occupation, pregnancy intent: no known RPMS field (#331, #848).
 
