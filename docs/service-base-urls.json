@@ -61,6 +61,11 @@
             "postalCode": "00000",
             "country": "US"
           }
+        ],
+        "endpoint": [
+          {
+            "reference": "Endpoint/example-endpoint-a"
+          }
         ]
       }
     },
@@ -117,6 +122,11 @@
             "state": "EX",
             "postalCode": "00000",
             "country": "US"
+          }
+        ],
+        "endpoint": [
+          {
+            "reference": "Endpoint/example-endpoint-b"
           }
         ]
       }
