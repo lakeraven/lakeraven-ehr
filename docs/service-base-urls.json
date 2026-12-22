@@ -1,0 +1,125 @@
+{
+  "resourceType": "Bundle",
+  "id": "service-base-urls",
+  "meta": {
+    "lastUpdated": "2026-01-01T00:00:00Z"
+  },
+  "type": "collection",
+  "timestamp": "2026-01-01T00:00:00Z",
+  "entry": [
+    {
+      "fullUrl": "https://directory.example.org/fhir/Endpoint/example-endpoint-a",
+      "resource": {
+        "resourceType": "Endpoint",
+        "id": "example-endpoint-a",
+        "status": "test",
+        "connectionType": {
+          "system": "http://terminology.hl7.org/CodeSystem/endpoint-connection-type",
+          "code": "hl7-fhir-rest"
+        },
+        "name": "Example Clinic A FHIR R4 API (template entry)",
+        "managingOrganization": {
+          "reference": "Organization/example-org-a"
+        },
+        "payloadType": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/endpoint-payload-type",
+                "code": "any"
+              }
+            ]
+          }
+        ],
+        "payloadMimeType": [
+          "application/fhir+json"
+        ],
+        "address": "https://ehr-a.example.org/lakeraven-ehr"
+      }
+    },
+    {
+      "fullUrl": "https://directory.example.org/fhir/Organization/example-org-a",
+      "resource": {
+        "resourceType": "Organization",
+        "id": "example-org-a",
+        "identifier": [
+          {
+            "system": "https://directory.example.org/fhir/sid/organization",
+            "value": "EXAMPLE-ORG-A"
+          }
+        ],
+        "active": true,
+        "name": "Example Clinic A (template entry)",
+        "address": [
+          {
+            "use": "work",
+            "line": [
+              "100 Example Road"
+            ],
+            "city": "Exampleville",
+            "state": "EX",
+            "postalCode": "00000",
+            "country": "US"
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "https://directory.example.org/fhir/Endpoint/example-endpoint-b",
+      "resource": {
+        "resourceType": "Endpoint",
+        "id": "example-endpoint-b",
+        "status": "test",
+        "connectionType": {
+          "system": "http://terminology.hl7.org/CodeSystem/endpoint-connection-type",
+          "code": "hl7-fhir-rest"
+        },
+        "name": "Example Clinic B FHIR R4 API (template entry)",
+        "managingOrganization": {
+          "reference": "Organization/example-org-b"
+        },
+        "payloadType": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/endpoint-payload-type",
+                "code": "any"
+              }
+            ]
+          }
+        ],
+        "payloadMimeType": [
+          "application/fhir+json"
+        ],
+        "address": "https://ehr-b.example.org/lakeraven-ehr"
+      }
+    },
+    {
+      "fullUrl": "https://directory.example.org/fhir/Organization/example-org-b",
+      "resource": {
+        "resourceType": "Organization",
+        "id": "example-org-b",
+        "identifier": [
+          {
+            "system": "https://directory.example.org/fhir/sid/organization",
+            "value": "EXAMPLE-ORG-B"
+          }
+        ],
+        "active": true,
+        "name": "Example Clinic B (template entry)",
+        "address": [
+          {
+            "use": "work",
+            "line": [
+              "200 Sample Street"
+            ],
+            "city": "Sampletown",
+            "state": "EX",
+            "postalCode": "00000",
+            "country": "US"
+          }
+        ]
+      }
+    }
+  ]
+}
