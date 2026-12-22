@@ -46,7 +46,7 @@ module Lakeraven
         params = { patient: "1", category: "laboratory" } if params.empty?
         get "/lakeraven-ehr/Observation", params: params, headers: @headers
         assert_response :ok, response.body
-        parse.fetch("entry", []).map { |e| e["resource"] }
+        parse.fetch("entry", []).reject { |e| e.dig("search", "mode") == "outcome" }.map { |e| e["resource"] }
       end
 
       def lab_category?(obs)
