@@ -57,6 +57,13 @@ module Lakeraven
         assert_match(/not shown/, issue["diagnostics"])
       end
 
+      test "a pending report is not served but adds one incomplete outcome" do
+        answer_labs([ row(collected: Time.new(2026, 10, 1, 8), tests: [ GLUCOSE ], released_at: nil).merge(status: :pending) ])
+        matches, outcomes = search
+        assert_empty matches
+        assert_equal "Some lab reports or results are not shown here.", outcomes.sole["issue"].sole["diagnostics"]
+      end
+
       test "an Observation id does not move when a sibling test appears in front" do
         before = search.first.sole["id"]
         answer_labs([ row(collected: Time.new(2026, 10, 1, 8, 30), tests: [ GLUCOSE.merge(name: "SODIUM"), GLUCOSE ]) ])

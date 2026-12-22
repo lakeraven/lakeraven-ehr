@@ -33,15 +33,19 @@ module Lakeraven
       #
       # +via+ is a provider answering +results+ (a test's fake); without one
       # the read runs on RpmsRpc::Lab through an audited client.
-      def self.released_results(dfn, from:, to: Date.today, via: nil)
+      #
+      # +on_unreleased+, when given, is called (with no arguments, never the
+      # row) once if any row was left out as not released.
+      def self.released_results(dfn, from:, to: Date.today, via: nil, on_unreleased: nil)
         dfn = dfn.to_s
         raise ArgumentError, "Lab results need a patient's canonical dfn" unless Patient.canonical_dfn(dfn) == dfn
 
         answer = via ? via.results(dfn, from: from, to: to) : audited_results(dfn, from: from, to: to)
         raise UnexpectedAnswer, "Lab results returned #{answer.class}, not a list" unless answer.is_a?(Array)
 
-        answer.select { |row| released?(row) }
-              .each_with_index
+        released = answer.select { |row| released?(row) }
+        on_unreleased&.call if released.size < answer.size
+        released.each_with_index
               .sort_by { |row, index| [ -instant(row[:collected_at]).to_r, index ] }
               .each_with_index
               .map { |(row, _), position| specimen(row, position) }

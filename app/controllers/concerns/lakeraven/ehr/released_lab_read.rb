@@ -41,8 +41,10 @@ module Lakeraven
         return [] unless Patient.canonical_dfn(dfn) == dfn.to_s
 
         seen = Hash.new(0)
-        specimens = LabGateway.released_results(dfn, from: lab_history_from, to: SiteTime.today)
-        @labs_omitted = specimens.any?(&:omits_from_fhir?)
+        unreleased = false
+        specimens = LabGateway.released_results(dfn, from: lab_history_from, to: SiteTime.today,
+                                                     on_unreleased: -> { unreleased = true })
+        @labs_omitted = unreleased || specimens.any?(&:omits_from_fhir?)
         specimens.map { |specimen| [ specimen, (seen[specimen.record_key] += 1) - 1 ] }
       end
 

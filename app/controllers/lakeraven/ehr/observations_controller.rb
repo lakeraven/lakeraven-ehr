@@ -59,8 +59,8 @@ module Lakeraven
         (bounds.max.to_date - LAB_FROM_MARGIN).clamp(HISTORY_FLOOR, SiteTime.today)
       end
 
-      # A search that read labs and left a text-only report or a withheld test
-      # out says so, without saying what.
+      # A search that read labs and left a text-only report, a withheld test or
+      # an unreleased specimen out says so, without saying what.
       def fhir_include_entries(page)
         return super unless @labs_omitted
 
@@ -68,7 +68,7 @@ module Lakeraven
           resource: {
             resourceType: "OperationOutcome",
             issue: [ { severity: "warning", code: "incomplete",
-                       diagnostics: "Some released lab reports or results are not shown here." } ]
+                       diagnostics: "Some lab reports or results are not shown here." } ]
           },
           search: { mode: "outcome" }
         } ]
