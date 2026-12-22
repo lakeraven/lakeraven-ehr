@@ -39,6 +39,33 @@ class IhsFeatureFhirAvailabilityTest < ActionDispatch::IntegrationTest
     refute_empty rpc_calls_since(before), "expected ServiceRequest search to reach RpmsRpc.client on rpms"
   end
 
+  test "GET RelatedPerson returns not-supported without bprm_registration and makes no broker call" do
+    before = RpmsRpc.client.received_calls.length
+    with_restricted_backend do
+      get "/lakeraven-ehr/RelatedPerson/1-emergency-contact", headers: @headers
+      assert_fhir_feature_unavailable(response, capability: :bprm_registration)
+      assert_no_rpc_calls_since(before)
+    end
+  end
+
+  test "GET RelatedPerson on rpms reaches RpmsRpc.client so the guard assertion can fail" do
+    before = RpmsRpc.client.received_calls.length
+    # The fake broker has no contacts reply, so the read raises once it has asked.
+    assert_raises(RpmsRpc::Client::ConnectionError) do
+      get "/lakeraven-ehr/RelatedPerson/1-emergency-contact", headers: @headers
+    end
+    refute_empty rpc_calls_since(before), "expected RelatedPerson read to reach RpmsRpc.client on rpms"
+  end
+
+  test "GET metadata on a restricted backend does not list RelatedPerson" do
+    with_restricted_backend do
+      get "/lakeraven-ehr/metadata", headers: @headers
+      assert_response :ok
+      types = JSON.parse(response.body).dig("rest", 0, "resource").map { |r| r["type"] }
+      refute_includes types, "RelatedPerson"
+    end
+  end
+
   test "GET Immunization returns not-supported without ihs_immunization and makes no broker call" do
     before = RpmsRpc.client.received_calls.length
     with_restricted_backend do

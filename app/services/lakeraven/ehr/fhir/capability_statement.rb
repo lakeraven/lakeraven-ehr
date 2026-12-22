@@ -37,9 +37,11 @@ module Lakeraven
           "Encounter" => %w[us-core-encounter],
           "MedicationRequest" => %w[us-core-medicationrequest],
           "Medication" => %w[us-core-medication],
-          "Observation" => %w[us-core-vital-signs],
+          "Observation" => %w[us-core-vital-signs us-core-observation-lab],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
+          "Goal" => %w[us-core-goal],
+          "RelatedPerson" => %w[us-core-relatedperson],
           "ServiceRequest" => %w[us-core-servicerequest]
         }.transform_values { |names| names.map { |name| "#{US_CORE}/#{name}" }.freeze }.freeze
 
@@ -59,12 +61,20 @@ module Lakeraven
           "Medication" =>
             "The RPMS pharmacy medication profile, through rpms-rpc: one per order whose RxNorm code RPMS holds.",
           "Observation" =>
-            "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
-            "when one is configured.",
+            "Vital signs and released lab results from RPMS (ORWLRR INTERIMG), through rpms-rpc, plus a " \
+            "deployment's supplemental observation provider when one is configured. Unverified lab results are not listed. " \
+            "Text-only lab reports and tests marked pending or canc are not listed.",
           "Encounter" => "RPMS visits, through rpms-rpc.",
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",
           "Procedure" => "RPMS, through rpms-rpc.",
+          "Goal" =>
+            "RPMS patient goals (PATIENT GOALS, BEHOPGAP GETGOAL), through rpms-rpc. " \
+            "Of two goals with the same goal number at different facilities, only the later-filed one reaches the engine.",
+          "Specimen" => "Released lab specimens from RPMS (ORWLRR INTERIMG), through rpms-rpc.",
+          "RelatedPerson" =>
+            "The emergency contact and next of kin on the RPMS patient record, through rpms-rpc. " \
+            "Read by id only: <dfn>-emergency-contact and <dfn>-next-of-kin.",
           "AuditEvent" => "This server's own audit log.",
           "Measure" => "Measure definitions shipped with the engine.",
           "MeasureReport" => "Not served yet: a search always returns an empty Bundle.",

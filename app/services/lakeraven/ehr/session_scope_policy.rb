@@ -57,7 +57,7 @@ module Lakeraven
       CHART_READ_TYPES = %w[
         Patient Practitioner PractitionerRole Organization Location Encounter
         Observation Condition AllergyIntolerance MedicationRequest Medication
-        Procedure Immunization DiagnosticReport CarePlan Provenance
+        Procedure Immunization DiagnosticReport CarePlan Provenance Goal Specimen
       ].freeze
 
       # In-clinic consent (#793). The chart option may read a signed consent

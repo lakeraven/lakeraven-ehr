@@ -163,6 +163,12 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_equal %w[1-11], search_ids("ServiceRequest", _id: "1-11")
       assert_empty search_ids("ServiceRequest", _id: "1-12")
     },
+    %w[Specimen _id] => lambda {
+      PATIENT_SEEDS.fetch("Specimen").call
+      id = search_ids("Specimen", patient: "1").first
+      assert_equal [ id ], search_ids("Specimen", _id: id)
+      assert_empty search_ids("Specimen", _id: "1-no-such-record")
+    },
     %w[ServiceRequest category] => lambda {
       RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
       assert_equal %w[1-11], search_ids("ServiceRequest", patient: "1", category: "http://snomed.info/sct|3457005")
@@ -227,9 +233,20 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
           instructions: [], comments: [] }
       ])
     },
+    "Goal" => -> {
+      RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+        with: [ { ien: 5, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
+    },
     "Procedure" => -> {
       RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
         with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
+    },
+    # RpmsRpc::Lab.results as LabGateway.released_results reads it (#1024).
+    "Specimen" => -> {
+      RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [
+        { area: "CH", collected_at: Time.new(2026, 11, 2, 8, 0), specimen_ien: 72, specimen: "BLOOD", accession: "CH 1201 4",
+          provider: "PROVIDER,TEST", tests: [], text: [], released_at: Time.new(2026, 11, 2, 14, 0), status: :final }
+      ])
     }
   }.freeze
 
@@ -252,6 +269,10 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     "Encounter" => -> {
       RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
         with: [ { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" } ])
+    },
+    "RelatedPerson" => -> {
+      RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+        with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
     }
   ).freeze
 
@@ -299,6 +320,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     get METADATA
 
     assert_equal routed.keys.sort, declared_resources.keys.sort
+  end
+
+  test "Goal is declared with read, search-type, patient and the US Core profile" do
+    get METADATA
+
+    goal = declared_resources.fetch("Goal")
+    assert_equal %w[read search-type], goal["interaction"].map { |i| i["code"] }.sort
+    assert_includes goal["searchParam"].map { |param| param["name"] }, "patient"
+    assert_equal [ "http://hl7.org/fhir/us/core/StructureDefinition/us-core-goal" ], goal["supportedProfile"]
   end
 
   test "the declared interactions are the routed ones" do
@@ -484,7 +514,7 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
   def patient_compartment_types
     %w[AllergyIntolerance Condition MedicationRequest Observation Encounter ServiceRequest Immunization
-       Procedure]
+       Procedure Goal Specimen]
   end
 
   def search_params_for(type, resource)
@@ -558,6 +588,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   # A search hands back the id a read takes (FHIR::PatientScopedId).
   def patient_scoped_read_probe_id(type)
     READ_SEEDS[type]&.call
+    return "1-emergency-contact" if type == "RelatedPerson" # read by id only, no search
+
     search_ids(type, patient: "1").first
   end
 

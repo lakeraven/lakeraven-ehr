@@ -65,6 +65,14 @@ module Lakeraven
         assert_not_includes text, "patients'"
         assert_includes text, "roles"
       end
+
+      test "describes goals" do
+        assert_includes ScopeDescription.for("user/Goal.rs"), "goals"
+      end
+
+      test "chart read includes Goal" do
+        assert_includes SessionScopePolicy::CHART_READ_TYPES, "Goal"
+      end
     end
   end
 end

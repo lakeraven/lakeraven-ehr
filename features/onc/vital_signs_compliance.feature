@@ -44,5 +44,6 @@ Feature: Vital Signs US Core Compliance
     Then the response status should be 200
     And each vital sign observation should reference a US Core profile
     # DFN 4 has temperature, pulse, respiration, blood pressure and pulse
-    # oximetry on file (RPMS types TMP, PU, RS, BP, O2).
-    And the vital sign observations should have LOINC codes "8310-5, 8867-4, 9279-1, 85354-9, 2708-6"
+    # oximetry on file (RPMS types TMP, PU, RS, BP, O2). Pulse oximetry
+    # carries 59408-5 beside 2708-6 as US Core requires.
+    And the vital sign observations should have LOINC codes "8310-5, 8867-4, 9279-1, 85354-9, 2708-6, 59408-5"

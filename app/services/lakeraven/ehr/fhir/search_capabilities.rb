@@ -168,10 +168,18 @@ module Lakeraven
               "authored" => DateParam.new(documentation: "When it was authored. #{DATE_FORMS}", paths: [ %i[authoredOn] ])
             }
           },
+          "Specimen" => {
+            search: { "_id" => ID_PARAM, "patient" => PATIENT_OR_ID_PARAM }
+          },
           "Procedure" => {
             search: {
               "patient" => PATIENT_PARAM,
               "date" => DateParam.new(documentation: "When it was performed. #{DATE_FORMS}", paths: [ %i[performedDateTime] ])
+            }
+          },
+          "Goal" => {
+            search: {
+              "patient" => PATIENT_PARAM
             }
           },
           "Observation" => {

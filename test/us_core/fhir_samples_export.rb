@@ -21,7 +21,8 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   ENGINE = "/lakeraven-ehr"
 
   # A read by id needs an id the seeds hold.
-  READ_IDS = { "Practitioner" => "101", "PractitionerRole" => "101-1", "ValueSet" => "us-core-sample" }.freeze
+  READ_IDS = { "Practitioner" => "101", "PractitionerRole" => "101-1", "ValueSet" => "us-core-sample",
+               "RelatedPerson" => "1-emergency-contact" }.freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.read")
@@ -98,7 +99,11 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
   def first_match_id(type)
     get "#{ENGINE}/#{type}", params: search_params(type), headers: @headers
     assert_response :ok, "search #{type}: #{response.body}"
-    JSON.parse(response.body).fetch("entry").first.dig("resource", "id")
+    entries = JSON.parse(response.body).fetch("entry", [])
+    match = entries.find { |entry| entry.dig("search", "mode") == "match" }
+    flunk "search #{type} returned no match to read: seed one" unless match
+
+    match.dig("resource", "id")
   end
 
   def fetch(type, interaction, path, params = {})
@@ -137,8 +142,9 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     end
   end
 
-  # The demo chart has no referrals and no audit trail: add one of each so
-  # ServiceRequest and AuditEvent are sampled with content.
+  # The demo chart has no referrals, no audit trail and no lab results: add
+  # one of each (a released lab specimen) so ServiceRequest, AuditEvent and
+  # Specimen are sampled with content.
   def seed_beyond_the_demo_chart
     RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: {
       duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
@@ -147,8 +153,43 @@ class USCoreSamplesExport < ActionDispatch::IntegrationTest
     RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [
       { ien: "1001", patient_dfn: 1, status: "active", date: Date.new(2026, 1, 15), provider: "MARTINEZ,SARAH" }
     ])
+    taken = Time.new(2026, 10, 5, 9, 30)
+    RpmsStandIn.answer(RpmsRpc::Vital, :for_patient, 1,
+                       with: RpmsStandIn::Baseline::VITALS.map(&:dup) +
+                             [ { measurement_ien: 20, type: "O2", value: "97", recorded_date: taken, display: "97" } ])
+    RpmsStandIn.answer(RpmsRpc::Measurement, :latest, 1, with: [
+      { type: "HC", value: "16.5", units: "in", date: taken, measurement_ien: 430, entered_in_error: false, date_source: :event },
+      { type: "BMIP", value: "55", units: "%", date: taken, measurement_ien: 431, entered_in_error: false, date_source: :event },
+      { type: "HCP", value: "60", units: "%", date: taken, measurement_ien: 432, entered_in_error: false, date_source: :event },
+      { type: "WLP", value: "48", units: "%", date: taken, measurement_ien: 433, entered_in_error: false, date_source: :event }
+    ])
+    RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1, with: [
+      { ien: 5, goal_number: 1, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day",
+        start_date: Date.new(2026, 11, 16), types: [], reviews: [] }
+    ])
+    seed_lab_specimen
+    RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1, with: {
+      emergency: { name: "TESTCONTACT,ALEX QUINN", relationship: { ien: 22, name: "SPOUSE" }, other_relationship: "",
+                   address_line1: "1 TEST ST", address_line2: "UNIT 2", address_line3: "", city: "TESTVILLE",
+                   state: { ien: 48, name: "WASHINGTON" }, zip: "12345", phone: "555-555-0100",
+                   phone_work: "555-555-0101" },
+      next_of_kin: {}
+    })
     @audit_event = Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                        entity_type: "Patient", entity_identifier: "1")
+  end
+
+  # RpmsRpc::Lab.results answers what was collected in the asked range.
+  def seed_lab_specimen
+    collected = Time.new(2026, 11, 2, 8, 0)
+    row = { area: "CH", collected_at: collected, specimen_ien: 72, specimen: "SERUM", accession: "CH 1201 4",
+            provider: "PROVIDER,TEST",
+            tests: [ { test_ien: 175, name: "GLUCOSE", value: "90", flag: nil, units: "mg/dL", range: "70-110",
+                       loinc: "2345-7" } ],
+            text: [], released_at: collected + 6.hours, status: :final }
+    RpmsStandIn.answer(RpmsRpc::Lab, :results, 1) do |_dfn, from:, to: Date.today|
+      [ row ].select { |r| r[:collected_at].to_date.between?(from.to_date, to.to_date) }.map(&:dup)
+    end
   end
 
   def write(file, body)

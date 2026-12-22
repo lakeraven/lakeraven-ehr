@@ -17,6 +17,7 @@ module Lakeraven
         "CoverageEligibilityRequest" => "insurance eligibility checks",
         "DiagnosticReport" => "test reports",
         "Encounter" => "visits",
+        "Goal" => "goals",
         "Immunization" => "immunizations",
         "Location" => "clinic locations",
         "Medication" => "medications",
@@ -28,7 +29,8 @@ module Lakeraven
         "PractitionerRole" => "providers' roles at each clinic",
         "Procedure" => "procedures",
         "Provenance" => "who recorded each entry",
-        "ServiceRequest" => "referrals"
+        "ServiceRequest" => "referrals",
+        "Specimen" => "lab specimens"
       }.freeze
 
       # Types that describe the clinic, not a patient.
