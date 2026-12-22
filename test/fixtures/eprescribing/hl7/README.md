@@ -68,11 +68,15 @@ Use a throwaway container: the scripts write globals directly.
    `/dev/null`. The messages land in `/tmp/zz/*.hl7`.
 
 `zzset` sets up: an SPI for the demo prescriber `PROFILE,MD` (who already has the example NPI
-`1234567893` and DEA `AP1234563`); synthetic address, phone and, for the child, birth date and
-SSN on two demo patients; a test pharmacy in APSP PHARMACY LIST (#9009033.9, NCPDP ID
+`1234567893` and DEA `AP1234563`); synthetic address and phone on two demo patients, and for the
+child only a new birth date and SSN (the adult keeps the demo build's SSN `666010101`); a test pharmacy in APSP PHARMACY LIST (#9009033.9, NCPDP ID
 `9999999`); a compound, schedule IV version of one demo drug; the child's weight and height; and
 prescriptions 9001 and 9002, copied from the demo's seeded prescription. Allergies come from the
 demo build.
+
+Values left as the demo build has them include the facility (`DEMO IHS CLINIC`, `123 ELM STREET`,
+`ANYWHERE`), the patient and prescriber names, and the drug data: the compound's ingredient in
+RXC-2 carries the public product NDC the demo's lisinopril entry holds.
 
 No HLO process is started, so the messages stay queued and are never transmitted.
 
@@ -106,7 +110,8 @@ an MSH header and `MSA|CA|<MSH-10 of the message>`.
 - MSA-1 `CA` is success; any other code marks the message in error.
 
 **Application response**, a separate message to RPMS's HLO listener, addressed to application
-`APSP RPMS`: `ORP^O10`, version 2.5, handled by `ARSP^APSPES11`.
+`APSP RPMS`: `ORP^O10`, version 2.5. The application entry names `ARSP^APSPES1`, which calls
+`ARSP^APSPES11`.
 
 | Field | Use |
 |---|---|
