@@ -37,7 +37,7 @@ module Lakeraven
           "Encounter" => %w[us-core-encounter],
           "MedicationRequest" => %w[us-core-medicationrequest],
           "Medication" => %w[us-core-medication],
-          "Observation" => %w[us-core-vital-signs],
+          "Observation" => %w[us-core-vital-signs us-core-observation-lab],
           "Immunization" => %w[us-core-immunization],
           "Procedure" => %w[us-core-procedure],
           "Goal" => %w[us-core-goal],
@@ -60,8 +60,8 @@ module Lakeraven
           "Medication" =>
             "The RPMS pharmacy medication profile, through rpms-rpc: one per order whose RxNorm code RPMS holds.",
           "Observation" =>
-            "Vital signs from RPMS, through rpms-rpc, plus a deployment's supplemental observation provider " \
-            "when one is configured.",
+            "Vital signs and released lab results from RPMS (ORWLRR INTERIMG), through rpms-rpc, plus a " \
+            "deployment's supplemental observation provider when one is configured. Unverified lab results are not listed.",
           "Encounter" => "RPMS visits, through rpms-rpc.",
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",

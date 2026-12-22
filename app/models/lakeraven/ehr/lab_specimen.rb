@@ -13,6 +13,12 @@ module Lakeraven
     # the lab page shows only the Observations that came back through the
     # Part 2 egress seam.
     class LabSpecimen
+      US_CORE_LAB_PROFILE = "http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-lab"
+      WITHHELD_VALUES = %w[pending canc].freeze
+      DATA_ABSENT_UNKNOWN = {
+        coding: [ { system: "http://terminology.hl7.org/CodeSystem/data-absent-reason", code: "unknown" } ]
+      }.freeze
+
       attr_reader :collected_at, :released_at, :specimen, :specimen_ien, :accession, :area, :report_text, :results,
                   :position
 
@@ -41,6 +47,24 @@ module Lakeraven
             id: "#{id_prefix}-#{index + 1}", dfn: dfn,
             collected_at: collected_at, released_at: released_at, specimen: specimen
           )
+        end
+      end
+
+      # The US Core laboratory Observations the FHIR API serves (#1025). Unlike
+      # to_fhir_resources, the ids leave out the list position, so a newer
+      # specimen in front does not move them (+ordinal+ as for
+      # to_fhir_specimen). A result whose value is only a pending or canc
+      # placeholder is no result and is withheld; one with no value says so.
+      def to_fhir_lab_observations(dfn, ordinal: 0)
+        results.each_with_index.filter_map do |result, index|
+          next if WITHHELD_VALUES.include?(result.value.to_s.strip.downcase)
+
+          key = [ record_key, ordinal, index, result.name, result.loinc ].join("|")
+          observation = result.to_fhir_observation(
+            id: "lab-#{Digest::SHA256.hexdigest(key)[0, 24]}", dfn: dfn,
+            collected_at: collected_at, released_at: released_at, specimen: specimen
+          ).merge(meta: { profile: [ US_CORE_LAB_PROFILE ] })
+          result.value.blank? ? observation.merge(dataAbsentReason: DATA_ABSENT_UNKNOWN) : observation
         end
       end
 
