@@ -79,7 +79,9 @@ module Lakeraven
       end
 
       test "patient+code and category+date filter laboratory Observations" do
-        assert_equal 1, lab_obs(patient: "1", category: "laboratory", code: "http://loinc.org|2345-7").size
+        coded = lab_obs(patient: "1", category: "laboratory", code: "http://loinc.org|2345-7")
+        assert_equal [ "2345-7", "2345-7" ], coded.map { |r| r.dig("code", "coding", 0, "code") }
+        assert_empty lab_obs(patient: "1", category: "laboratory", code: "http://loinc.org|718-7")
         oct = lab_obs(patient: "1", category: "laboratory", date: "2026-10-01")
         assert_equal 1, oct.size
         assert_equal Time.new(2026, 10, 1, 8, 30).iso8601, oct.first["effectiveDateTime"]

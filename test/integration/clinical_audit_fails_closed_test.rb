@@ -450,7 +450,10 @@ class ClinicalAuditFailsClosedTest < ActionDispatch::IntegrationTest
 
     get "/lakeraven-ehr/Observation", params: { patient: "1" }, headers: @headers
 
-    assert_equal 1, Lakeraven::EHR::AuditEvent.count
+    # The lab read (#1025) also records the RPC it ran, as its own row.
+    rpc_rows = Lakeraven::EHR::AuditEvent.where(entity_type: "RemoteProcedure")
+    assert_equal 1, rpc_rows.count
+    assert_equal 1, Lakeraven::EHR::AuditEvent.count - rpc_rows.count
   end
 
   private
