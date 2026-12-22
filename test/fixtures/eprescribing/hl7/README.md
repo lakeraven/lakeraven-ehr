@@ -1,7 +1,9 @@
 # RPMS e-prescribing HL7 fixtures
 
 Outbound messages RPMS's pharmacy package built for e-prescribing, for the gateway's HL7
-listener (#708). All data is synthetic. RPMS wrote every message; none was typed or edited.
+listener (#708). RPMS wrote every message; none was typed or edited. There is no real patient,
+prescriber or pharmacy data: the values are synthetic test values or the demo build's synthetic
+seed data. The one real-world code is a public drug product NDC (see "Trigger steps").
 
 | File | Routine / entry point | What it is |
 |---|---|---|
@@ -67,7 +69,7 @@ Use a throwaway container: the scripts write globals directly.
    `ydb_lvnullsubs=2`, `ydb_zquit_anyway=1`, `ydb_ztrap_form=popadaptive`, and stdin from
    `/dev/null`. The messages land in `/tmp/zz/*.hl7`.
 
-`zzset` sets up: an SPI for the demo prescriber `PROFILE,MD` (who already has the example NPI
+`zzset` sets up: synthetic clinic and facility phone numbers; an SPI for the demo prescriber `PROFILE,MD` (who already has the example NPI
 `1234567893` and DEA `AP1234563`); synthetic address and phone on two demo patients, and for the
 child only a new birth date and SSN (the adult keeps the demo build's SSN `666010101`); a test pharmacy in APSP PHARMACY LIST (#9009033.9, NCPDP ID
 `9999999`); a compound, schedule IV version of one demo drug; the child's weight and height; and
@@ -75,7 +77,7 @@ prescriptions 9001 and 9002, copied from the demo's seeded prescription. Allergi
 demo build.
 
 Values left as the demo build has them include the facility (`DEMO IHS CLINIC`, `123 ELM STREET`,
-`ANYWHERE`), the patient and prescriber names, and the drug data: the compound's ingredient in
+`ANYWHERE`, `IL`, `99999`), the patient and prescriber names, and the drug data: the compound's ingredient in
 RXC-2 carries the public product NDC the demo's lisinopril entry holds.
 
 No HLO process is started, so the messages stay queued and are never transmitted.
