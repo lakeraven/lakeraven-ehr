@@ -14,7 +14,7 @@ The runbook for running the kit is at the end.
 | 1 Standalone Patient App (full access) | 4 | 3 | 2 |
 | 2 Standalone Patient App (limited access) | 0 | 0 | 2 |
 | 3 EHR Practitioner App | 2 | 2 | 0 |
-| 10 Single Patient API (US Core 6.1.0) | 10 | 7 | 9 |
+| 10 Single Patient API (US Core 6.1.0) | 10 | 9 | 9 |
 | Multi-Patient API (Bulk Data) | 3 | 1 | 4 |
 | 9 Additional authorization tests | 7 | 1 | 2 |
 | 11 Visual inspection and attestation | 1 | 0 | 6 |
@@ -40,7 +40,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | OpenID Connect: `openid-configuration`, JWKS, RS256 `id_token`, `fhirUser` resolves | missing | none routed | #841 |
 | Token refresh with and without `scope`; invalid refresh refused | missing | no refresh tokens (`BackendServicesController::TOKEN_LIFETIME` 5 min, no `refresh_token`) | #840 |
 | Request without a token gets 401 | met | `SmartAuthentication#authenticate_smart_token!`; `test/controllers/lakeraven/ehr/smart_auth_test.rb` | |
-| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 12 types not routed | #849 |
+| Unrestricted access: a patient search succeeds for every USCDI type | partial | a launched token reads on its user's connection; 9 types not routed | #849 |
 
 ### 2 Standalone Patient App, limited access
 
@@ -62,7 +62,7 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 
 | Requirement | State | Evidence | Issue |
 |---|---|---|---|
-| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 14 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
+| CapabilityStatement: FHIR 4.0.1, JSON, US Core IG, every USCDI type claimed | partial | `app/services/lakeraven/ehr/fhir/capability_statement.rb:24-25,129-130`; 17 of 26 types claimed; `test/integration/capability_statement_test.rb` | #849, #334 |
 | Patient: read; `_id`, `identifier`, `name`, `birthdate+name`, `gender+name` | partial | read and `_id`/`name`/`birthdate`/`gender` (`search_capabilities.rb:60-75`); `identifier` resolves SSN only and is undeclared | #846 |
 | AllergyIntolerance: `patient`, read | met | search and read (`PatientScopedRead`); `clinical-status` added in #852; `fhir_read_by_id_test.rb`, live `live_fhir_read_test.rb` | #845 |
 | Condition (problems/health concerns): `patient`, `patient+category`, read | met | `patient`, `category` and `clinical-status` (#852); read (`PatientScopedRead`) | #845 |
@@ -84,7 +84,8 @@ Evidence is file:line on `main`; tests are named where they prove the behaviour.
 | DiagnosticReport (lab, note), DocumentReference | missing | not routed | #249, #334 |
 | Specimen: `_id`, `patient`, read | partial | released lab specimens from `ORWLRR INTERIMG` (`RpmsRpc::Lab.results`, `LabGateway.released_results`), `_id` and `patient`, read (`PatientScopedRead`); `type` is RPMS's specimen name as text, with no SNOMED CT code; `us-core-specimen` is not declared until the CI validator passes it; `test/controllers/lakeraven/ehr/specimens_controller_test.rb` | #1024, #849 |
 | MedicationDispense | missing | not routed; no structured fill record to serve (RPMS limits, below) | #1024, #849 |
-| QuestionnaireResponse, RelatedPerson | missing | not routed | #849, #367 |
+| QuestionnaireResponse | missing | not routed | #849, #367 |
+| RelatedPerson | partial | read by id only (`<dfn>-emergency-contact`, `<dfn>-next-of-kin`), with backend capability `bprm_registration`; no search, and no launch grants it; `related_people_controller_test.rb` | #1022, #849 |
 | PractitionerRole | partial | read and `practitioner` search served (one role per INSTITUTION, `RpmsRpc::Practitioner.roles`); no US Core profile declared: no telecom or endpoint source for pd-1; `specialty` search refused (no coded specialty) | #1031, #367 |
 | `_revinclude=Provenance:target` on every profile search; Provenance read | missing | declared on Patient only (`search_capabilities.rb:74`); no Provenance route | #847 |
 | Must-support coverage across the test patients (USCDI v3 elements) | partial | CI validates the served types against US Core 6.1.0 (`.github/workflows/ci.yml` job "US Core 6.1.0 validation"), but validation is not must-support coverage | #360, #564 |
