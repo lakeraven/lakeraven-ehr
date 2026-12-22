@@ -61,7 +61,8 @@ module Lakeraven
             "The RPMS pharmacy medication profile, through rpms-rpc: one per order whose RxNorm code RPMS holds.",
           "Observation" =>
             "Vital signs and released lab results from RPMS (ORWLRR INTERIMG), through rpms-rpc, plus a " \
-            "deployment's supplemental observation provider when one is configured. Unverified lab results are not listed.",
+            "deployment's supplemental observation provider when one is configured. Unverified lab results are not listed. " \
+            "Text-only lab reports and tests marked pending or canc are not listed.",
           "Encounter" => "RPMS visits, through rpms-rpc.",
           "ServiceRequest" => "RPMS referrals, through rpms-rpc.",
           "Immunization" => "RPMS, through rpms-rpc.",

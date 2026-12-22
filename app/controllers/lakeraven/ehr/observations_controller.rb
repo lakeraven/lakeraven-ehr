@@ -15,6 +15,10 @@ module Lakeraven
         category: [ { coding: [ { system: LabResult::CATEGORY_SYSTEM, code: "laboratory" } ] } ]
       }.freeze
 
+      # Days RPMS is read before a date search's lower bound: a served instant
+      # and the bound may fall on different days in different zones.
+      LAB_FROM_MARGIN = 2
+
       private
 
       # Released RPMS lab results (#1025) join the rest; they are not
@@ -38,6 +42,36 @@ module Lakeraven
         Array(@fhir_token_searches).all? do |token, wanted|
           !token.equal?(category) || token_matches?(LAB_CATEGORY, token, wanted)
         end
+      end
+
+      # A date search's lower bound on effectiveDateTime (the collection
+      # time): a comma group (OR) bounds at its earliest member, and not at
+      # all if one member does not; repeated parameters (AND) at the latest.
+      def lab_history_from
+        bounds = Array(@fhir_date_searches).flat_map do |_date, groups|
+          groups.filter_map do |group|
+            lows = group.map(&:lower_bound)
+            lows.min unless lows.include?(nil)
+          end
+        end
+        return super if bounds.empty?
+
+        (bounds.max.to_date - LAB_FROM_MARGIN).clamp(HISTORY_FLOOR, SiteTime.today)
+      end
+
+      # A search that read labs and left a text-only report or a withheld test
+      # out says so, without saying what.
+      def fhir_include_entries(page)
+        return super unless @labs_omitted
+
+        super + [ {
+          resource: {
+            resourceType: "OperationOutcome",
+            issue: [ { severity: "warning", code: "incomplete",
+                       diagnostics: "Some released lab reports or results are not shown here." } ]
+          },
+          search: { mode: "outcome" }
+        } ]
       end
     end
   end

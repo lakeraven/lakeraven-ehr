@@ -88,6 +88,12 @@ module Lakeraven
           end
         end
 
+        # The earliest instant a match can begin at, or nil when the prefix
+        # sets no such bound (ne, lt, le, eb).
+        def lower_bound
+          @range.begin if %w[eq ge gt sa].include?(@prefix)
+        end
+
         private
 
         def within?(served)

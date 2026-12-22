@@ -41,9 +41,14 @@ module Lakeraven
         return [] unless Patient.canonical_dfn(dfn) == dfn.to_s
 
         seen = Hash.new(0)
-        LabGateway.released_results(dfn, from: HISTORY_FLOOR, to: SiteTime.today).map do |specimen|
-          [ specimen, (seen[specimen.record_key] += 1) - 1 ]
-        end
+        specimens = LabGateway.released_results(dfn, from: lab_history_from, to: SiteTime.today)
+        @labs_omitted = specimens.any?(&:omits_from_fhir?)
+        specimens.map { |specimen| [ specimen, (seen[specimen.record_key] += 1) - 1 ] }
+      end
+
+      # How far back RPMS is read: the whole history, unless a search narrows it.
+      def lab_history_from
+        HISTORY_FLOOR
       end
     end
   end

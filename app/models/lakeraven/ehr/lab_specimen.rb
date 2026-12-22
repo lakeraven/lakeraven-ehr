@@ -53,19 +53,29 @@ module Lakeraven
       # The US Core laboratory Observations the FHIR API serves (#1025). Unlike
       # to_fhir_resources, the ids leave out the list position, so a newer
       # specimen in front does not move them (+ordinal+ as for
-      # to_fhir_specimen). A result whose value is only a pending or canc
-      # placeholder is no result and is withheld; one with no value says so.
+      # to_fhir_specimen), nor the test's place in the specimen: a test is the
+      # nth of its name and LOINC there. A result whose value is only a pending
+      # or canc placeholder is no result and is withheld; one with no value
+      # says so. A release date with no time (midnight) is no instant: no issued.
       def to_fhir_lab_observations(dfn, ordinal: 0)
-        results.each_with_index.filter_map do |result, index|
-          next if WITHHELD_VALUES.include?(result.value.to_s.strip.downcase)
+        seen = Hash.new(0)
+        results.filter_map do |result|
+          nth = (seen[[ result.name, result.loinc ]] += 1) - 1
+          next if withheld?(result)
 
-          key = [ record_key, ordinal, index, result.name, result.loinc ].join("|")
+          key = [ record_key, ordinal, result.name, result.loinc, nth ].join("|")
           observation = result.to_fhir_observation(
             id: "lab-#{Digest::SHA256.hexdigest(key)[0, 24]}", dfn: dfn,
-            collected_at: collected_at, released_at: released_at, specimen: specimen
+            collected_at: collected_at, released_at: (released_at unless released_at_midnight?), specimen: specimen
           ).merge(meta: { profile: [ US_CORE_LAB_PROFILE ] })
           result.value.blank? ? observation.merge(dataAbsentReason: DATA_ABSENT_UNKNOWN) : observation
         end
+      end
+
+      # Whether to_fhir_lab_observations leaves something of this specimen
+      # out: a text-only report (microbiology), or a withheld test.
+      def omits_from_fhir?
+        results.empty? || results.any? { |result| withheld?(result) }
       end
 
       # A FHIR Specimen. Its id is the specimen's own key, not its position,
@@ -91,6 +101,14 @@ module Lakeraven
       end
 
       private
+
+      def withheld?(result)
+        WITHHELD_VALUES.include?(result.value.to_s.strip.downcase)
+      end
+
+      def released_at_midnight?
+        !released_at.respond_to?(:hour) || [ released_at.hour, released_at.min, released_at.sec ].all?(&:zero?)
+      end
 
       # A FHIR id is at most 64 of [A-Za-z0-9.-]; an accession has spaces,
       # and carries no meaning the id needs, so it is digested.
