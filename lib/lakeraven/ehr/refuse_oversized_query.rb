@@ -3,12 +3,12 @@
 module Lakeraven
   module EHR
     # A query string over Rack's parameter limit raised mid-search, a 500 after
-    # auth (#1374). This runs before Rails::Rack::Logger, which would write the
+    # auth (#1374). This runs before the request logger, which would write the
     # whole query, and refuses it with a 400 OperationOutcome on every path.
-    # The log and the diagnostics name only the method and path: the query can
-    # carry patient identity, and the exception message would echo it.
+    # The log and the diagnostics name only the method, path and request id: the
+    # query can carry patient identity, and the exception message would echo it.
     class RefuseOversizedQuery
-      MESSAGE = "The query string has too many parameters"
+      MESSAGE = "The query string is over the parameter or size limit"
       BODY = {
         resourceType: "OperationOutcome",
         issue: [ { severity: "error", code: "too-costly", diagnostics: MESSAGE } ]
@@ -22,7 +22,8 @@ module Lakeraven
         return @app.call(env) if within_limit?(env[Rack::QUERY_STRING].to_s)
 
         path = "#{env[Rack::SCRIPT_NAME]}#{env[Rack::PATH_INFO]}"
-        Rails.logger.warn("#{MESSAGE}: #{env[Rack::REQUEST_METHOD]} #{path}")
+        Rails.logger.warn("#{MESSAGE}: #{env[Rack::REQUEST_METHOD]} #{path} " \
+                          "request_id=#{env['action_dispatch.request_id']}")
         [ 400, { "content-type" => "application/fhir+json" }, [ BODY ] ]
       end
 

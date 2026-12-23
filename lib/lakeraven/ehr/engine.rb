@@ -31,9 +31,11 @@ module Lakeraven
       end
 
       # Before the request logger, which writes the full query string (#1374).
+      # Anchored on RemoteIp, which sits just ahead of the logger, so a host that
+      # swaps Rails::Rack::Logger for its own still boots.
       initializer "lakeraven-ehr.refuse_oversized_query" do |app|
         require "lakeraven/ehr/refuse_oversized_query"
-        app.middleware.insert_before Rails::Rack::Logger, RefuseOversizedQuery
+        app.middleware.insert_after ActionDispatch::RemoteIp, RefuseOversizedQuery
       end
 
       initializer "lakeraven-ehr.filter_credentials" do |app|
