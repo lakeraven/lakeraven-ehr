@@ -860,6 +860,7 @@ module Lakeraven
         Condition.new(
           display: codeable_text(code),
           code: fhir_coding_code(code),
+          code_unreadable: fhir_data_absent?(code),
           clinical_status: fhir_coding_code(fhir_field(resource, "clinicalStatus"))
         )
       end
@@ -1037,6 +1038,12 @@ module Lakeraven
 
       def fhir_coding_code(codeable)
         fhir_field(fhir_first(fhir_field(codeable, "coding")), "code")
+      end
+
+      def fhir_data_absent?(element)
+        fhir_list(fhir_field(element, "extension")).any? do |ext|
+          fhir_field(ext, "url") == Condition::DATA_ABSENT_REASON
+        end
       end
 
       def fhir_first(value)

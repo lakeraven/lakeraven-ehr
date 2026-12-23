@@ -137,7 +137,7 @@
             <% status = c.clinical_status.presence %>
             <tr>
               <td><%= c.display %></td>
-              <td class="tabular-nums"><%= c.code %></td>
+              <td class="tabular-nums"><%= c.code.presence || (c.code_unreadable ? "Could not be read" : "Not coded") %></td>
               <td><%= status_badge status || "unknown", (status || "unknown").upcase_first %></td>
             </tr>
           <% end %>
