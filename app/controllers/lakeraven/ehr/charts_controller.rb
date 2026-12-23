@@ -806,11 +806,15 @@ module Lakeraven
         @patient_banner = PatientBanner.for_chart(@patient, @allergy_list_status)
       end
 
+      # A filter answer that is not a countable bundle is no list at all: nil
+      # names read as not loaded, never as an empty list (no known allergies).
       def chart_allergy_status
-        @allergy_source.to_list_status(@allergies.map(&:display_allergen))
+        names = @allergies.map(&:display_allergen) if @chart_bundle_countable
+        @allergy_source.to_list_status(names)
       end
 
       def assign_chart_from_bundle(bundle)
+        @chart_bundle_countable = countable_bundle?(bundle)
         grouped = resources_by_type(bundle)
         observations = grouped["Observation"]
         @patient = chart_patient(grouped["Patient"]&.first)
@@ -821,6 +825,10 @@ module Lakeraven
         @immunizations = chart_immunizations(grouped["Immunization"])
         @encounters = chart_encounters(grouped["Encounter"])
         @screenings = chart_screenings(observations)
+      end
+
+      def countable_bundle?(bundle)
+        fhir_field(bundle, "resourceType") == "Bundle" && fhir_field(bundle, "entry").is_a?(Array)
       end
 
       def resources_by_type(bundle)

@@ -23,7 +23,7 @@ Feature: Persistent patient banner
     Given patient "DEMOPATIENT,MARA" is the active patient context
     And the active patient has no recorded allergies in the chart source
     When the clinician navigates to the dashboard
-    Then the banner allergies field displays "None recorded"
+    Then the banner allergies field displays "No known allergies"
     And the banner allergies field has state "none-recorded"
     And the allergies field is not hidden
 

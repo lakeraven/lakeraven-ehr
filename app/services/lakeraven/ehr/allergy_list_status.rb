@@ -2,12 +2,19 @@
 
 module Lakeraven
   module EHR
-    # "None recorded" is a clinical finding. It is allowed only when ORQQAL
-    # assessed NKA, nothing was dropped, the merged list is empty, and
+    # "No known allergies" is a clinical finding. It is allowed only when
+    # ORQQAL assessed NKA, nothing was dropped, the merged list is empty, and
     # the egress filter passed that empty list through whole. A raise, a
-    # missing scope, a nil filter, a filter that dropped entries, an
-    # unassessed patient, or an indeterminate reply is "not loaded". So is
-    # a conflicting reply (#672): the names it has show as incomplete.
+    # nil filter, an unassessed patient, or an indeterminate reply is "not
+    # loaded" ("Allergies could not be loaded"). So is a conflicting reply
+    # (#672): the names it has show as incomplete.
+    #
+    # "Withheld" is a list RPMS or the session kept back: no read scope or an
+    # RPMS refusal. A filter that returned fewer entries than the source is
+    # not withheld (missing entries are absence of data, and marking only
+    # patients whose every entry was filtered would single them out): it is
+    # not-loaded. Withheld never says why, so it does not reveal a sensitive
+    # record, it is never empty, and it never hides a name that passed.
     #
     # Not-loaded does not hide a name that did load. A dropped row or a
     # filter that withheld entries keeps the state not-loaded — never
@@ -19,6 +26,7 @@ module Lakeraven
       LOADED = "loaded"
       NONE_RECORDED = "none-recorded"
       NOT_LOADED = "not-loaded"
+      WITHHELD = "withheld"
       UNNAMED_ALLERGY = "Unnamed allergy"
       INCOMPLETE_LIST = "list incomplete, other entries not loaded"
 
@@ -28,8 +36,14 @@ module Lakeraven
         new(state: NOT_LOADED, names: names)
       end
 
+      def self.withheld
+        new(state: WITHHELD, names: [])
+      end
+
       def self.from_counts(source_status:, source_count:, filtered_names:,
-                           verified_absence: false, dropped_count: 0, conflict: false)
+                           verified_absence: false, dropped_count: 0, conflict: false, withheld: false)
+        return self.withheld if withheld && passed_names(filtered_names).empty?
+
         if !conflict && complete_reading?(source_status, source_count, filtered_names, dropped_count)
           return recorded(source_count, filtered_names) if verified_absence || source_count.positive?
 
@@ -49,8 +63,9 @@ module Lakeraven
       end
 
       # Names of AllergyIntolerance entries in a filtered bundle, or nil when
-      # the payload is not a bundle we can count. Nil is "not loaded": we
-      # cannot prove the list was passed through whole.
+      # the payload is not a bundle we can count: not a Bundle, no entry
+      # array, or an entry that is not an AllergyIntolerance. Nil is "not
+      # loaded": we cannot prove the list was passed through whole.
       def self.names_in(payload)
         entries = bundle_entries(payload)
         return nil unless entries
@@ -71,19 +86,30 @@ module Lakeraven
         state == NONE_RECORDED
       end
 
+      def withheld?
+        state == WITHHELD
+      end
+
+      # An unknown list (withheld, or not loaded with no names) shows in the
+      # warning style. A partial list keeps its known names red.
+      def warning?
+        withheld? || (state == NOT_LOADED && names.empty?)
+      end
+
       def text
         return names.join(", ") if loaded?
-        return "None recorded" if none_recorded?
+        return "No known allergies" if none_recorded?
+        return "Allergy list withheld" if withheld?
         return "#{names.join(", ")} — #{INCOMPLETE_LIST}" if names.any?
 
-        "Not loaded"
+        "Allergies could not be loaded"
       end
 
       # A dash is an unknown total. Known names still count: the badge
       # would otherwise read as empty beside a list that has entries.
       def count_label
         return "0" if none_recorded?
-        return "—" if names.empty?
+        return "—" if withheld? || names.empty?
 
         names.length.to_s
       end
@@ -129,9 +155,10 @@ module Lakeraven
 
         def bundle_entries(payload)
           return nil unless payload.is_a?(Hash)
+          return nil unless (payload[:resourceType] || payload["resourceType"]) == "Bundle"
 
-          entries = payload[:entry] || payload["entry"] || []
-          entries if entries.is_a?(Array)
+          entries = payload[:entry] || payload["entry"]
+          entries if entries.is_a?(Array) && entries.all? { |entry| allergy_resource?(entry_resource(entry)) }
         end
 
         def allergy_name(entry)
