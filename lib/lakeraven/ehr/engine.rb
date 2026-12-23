@@ -30,6 +30,12 @@ module Lakeraven
         app.middleware.insert_after ActionDispatch::DebugExceptions, ScrubParseErrors
       end
 
+      # Before the request logger, which writes the full query string (#1374).
+      initializer "lakeraven-ehr.refuse_oversized_query" do |app|
+        require "lakeraven/ehr/refuse_oversized_query"
+        app.middleware.insert_before Rails::Rack::Logger, RefuseOversizedQuery
+      end
+
       initializer "lakeraven-ehr.filter_credentials" do |app|
         # `allergy` is the chart entry payload: allergen, comments, symptoms.
         # `signature` and `signer_name` are the tablet capture: the PNG data
