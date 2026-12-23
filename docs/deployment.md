@@ -20,3 +20,7 @@ explicit list, Rails' private and loopback ranges are trusted, so a private
 The counters live in the process. Another Puma worker does not see these
 hits, and `Rails.cache` is not that store. A multi-process deployment has
 one budget per process until the counters are backed by a shared store.
+
+## TLS
+
+TLS is on unless `RAILS_FORCE_SSL` is exactly `false`; see [trusted-connection.md](trusted-connection.md) for the (d)(9) checklist.
