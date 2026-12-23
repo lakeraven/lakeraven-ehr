@@ -30,6 +30,14 @@ module Lakeraven
         app.middleware.insert_after ActionDispatch::DebugExceptions, ScrubParseErrors
       end
 
+      # Before the request logger, which writes the full query string (#1374).
+      # Anchored on RemoteIp, which sits just ahead of the logger, so a host that
+      # swaps Rails::Rack::Logger for its own still boots.
+      initializer "lakeraven-ehr.refuse_oversized_query" do |app|
+        require "lakeraven/ehr/refuse_oversized_query"
+        app.middleware.insert_after ActionDispatch::RemoteIp, RefuseOversizedQuery
+      end
+
       initializer "lakeraven-ehr.filter_credentials" do |app|
         # `allergy` is the chart entry payload: allergen, comments, symptoms.
         # `signature` and `signer_name` are the tablet capture: the PNG data
