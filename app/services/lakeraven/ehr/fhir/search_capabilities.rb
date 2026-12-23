@@ -95,6 +95,12 @@ module Lakeraven
             search: { "name" => Param.new(type: "string", documentation: "Name, as the RPMS person lookup matches it.") },
             sort: { "_id" => ID, "name" => NAME }
           },
+          "PractitionerRole" => {
+            search: {
+              "practitioner" => Param.new(type: "reference",
+                documentation: "Required: Practitioner/<duz> or <duz>, a positive whole number.")
+            }
+          },
           "Location" => {
             search: { "name" => Param.new(type: "string", documentation: "Required: the start of the name, any case.") }
           },

@@ -41,6 +41,8 @@ class FhirSearchEntriesAreFhirTest < ActionDispatch::IntegrationTest
     RpmsStandIn.install! do |m|
       RpmsStandIn::Baseline.call(m)
       LakeravenDemoSeeds.seed(m)
+      m.answer(RpmsRpc::Practitioner, :roles, 101, with: { duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN",
+        service_section: "MEDICINE", divisions: [ { ien: 1, name: "Example Health Center" } ], user_classes: [] })
       m.answer(RpmsRpc::Referral, :for_patient, 1, with: [
         { ien: "1001", date: Date.new(2026, 1, 15), referral_number: "2026-1001", patient_dfn: 1,
           patient_name: "ANDERSON,ALICE", hrn: "12345", provider: "MARTINEZ,SARAH", facility: "CARDIOLOGY CLINIC",
@@ -100,6 +102,7 @@ class FhirSearchEntriesAreFhirTest < ActionDispatch::IntegrationTest
     case type
     when "Patient" then { _id: "1" }
     when "Practitioner" then { name: "MARTINEZ" }
+    when "PractitionerRole" then { practitioner: "101" }
     when "Location" then { name: "CLINIC" }
     when "AuditEvent" then { patient: "Patient/1" }
     when "Measure", "MeasureReport", "ValueSet" then {}
