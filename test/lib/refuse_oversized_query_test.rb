@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "test_helper"
-require "lakeraven/ehr/refuse_oversized_query"
 
 # The middleware refuses only over-limit queries; anything else reaches the app (#1374).
 class RefuseOversizedQueryTest < ActiveSupport::TestCase
@@ -9,6 +8,8 @@ class RefuseOversizedQueryTest < ActiveSupport::TestCase
   SEPARATOR_OVERFLOW = 4096
 
   setup do
+    assert defined?(Lakeraven::EHR::RefuseOversizedQuery),
+           "Lakeraven::EHR::RefuseOversizedQuery must be defined (loaded via engine initializer)"
     @seen = []
     app = ->(env) { @seen << env[Rack::QUERY_STRING]; APP_RESPONSE }
     @middleware = Lakeraven::EHR::RefuseOversizedQuery.new(app)
