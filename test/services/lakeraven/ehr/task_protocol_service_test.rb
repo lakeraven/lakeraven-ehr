@@ -920,6 +920,81 @@ module Lakeraven
           assert_equal :invalid_run, result.error
         end
       end
+
+      # -- Spec contract additions (#397 review round 3) -----------------------
+
+      test "invalid_protocol when top-level injected protocol ids collide after to_s string then symbol" do
+        strict = {
+          "title" => "Strict",
+          "steps" => [
+            { "id" => "only", "instruction" => "Acknowledge", "modality" => "confirm" }
+          ]
+        }
+        loose = { "title" => "Loose", "steps" => [] }
+        definitions = { "p" => strict, :p => loose }.merge(minimal_definitions)
+        service = TaskProtocolService.new(definitions: definitions)
+
+        assert_equal :invalid_protocol, service.start(protocol_id: "p", order: {}).error
+        assert service.start(protocol_id: "mini", order: {}).success?
+      end
+
+      test "invalid_protocol when top-level injected protocol ids collide after to_s symbol then string" do
+        strict = {
+          "title" => "Strict",
+          "steps" => [
+            { "id" => "only", "instruction" => "Acknowledge", "modality" => "confirm" }
+          ]
+        }
+        loose = { "title" => "Loose", "steps" => [] }
+        definitions = { :p => loose, "p" => strict }.merge(minimal_definitions)
+        service = TaskProtocolService.new(definitions: definitions)
+
+        assert_equal :invalid_protocol, service.start(protocol_id: "p", order: {}).error
+        assert service.start(protocol_id: "mini", order: {}).success?
+      end
+
+      test "run dup and run clone raise TypeError" do
+        run = TaskProtocolService.new(definitions: minimal_definitions)
+          .start(protocol_id: "mini", order: {}).payload
+
+        assert_raises(TypeError) { run.dup }
+        assert_raises(TypeError) { run.clone }
+      end
+
+      test "seeded task_protocols.yml has no duplicate mapping keys at any depth" do
+        path = TaskProtocolService::PATH
+        duplicates = duplicate_mapping_keys_in_psych_ast(path)
+
+        assert_empty duplicates, "duplicate YAML mapping keys: #{duplicates.join(", ")}"
+      end
+
+      private
+
+      def duplicate_mapping_keys_in_psych_ast(path)
+        duplicates = []
+        walk = lambda do |node|
+          return unless node
+
+          case node
+          when Psych::Nodes::Stream, Psych::Nodes::Document
+            node.children.each { |child| walk.call(child) }
+          when Psych::Nodes::Mapping
+            seen = []
+            node.children.each_slice(2) do |key_node, value_node|
+              if key_node.is_a?(Psych::Nodes::Scalar)
+                key = key_node.value
+                duplicates << key if seen.include?(key)
+                seen << key
+              end
+              walk.call(value_node)
+            end
+          when Psych::Nodes::Sequence
+            node.children.each { |child| walk.call(child) }
+          end
+        end
+        walk.call(Psych.parse_file(path))
+        duplicates.uniq
+      end
     end
   end
 end
