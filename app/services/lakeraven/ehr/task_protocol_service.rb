@@ -25,6 +25,8 @@ module Lakeraven
           @steps, @expected, @index, @status, @hold_reason = steps, expected, 0, :active, nil
         end
         def current_step = (@status == :active ? @steps[@index] : nil)
+        def inspect = "#<#{self.class.name} status=#{@status.inspect} hold_reason=#{@hold_reason.inspect}>"
+        def pretty_print(printer) = printer.text(inspect)
         private
         def expected_value(field) = @expected[field]
         def hold!(reason) = (@status, @hold_reason = :held, reason)
@@ -35,7 +37,12 @@ module Lakeraven
       end
 
       def initialize(definitions: nil)
-        @definitions = copy_data(definitions.nil? ? load_seeded : definitions)
+        source = definitions.nil? ? load_seeded : definitions
+        @definitions = if source.is_a?(Hash)
+          source.each_with_object({}) { |(key, value), hash| hash[key.to_s] = copy_data(value) }
+        else
+          copy_data(source)
+        end
       end
 
       def start(protocol_id:, order:)
@@ -48,6 +55,7 @@ module Lakeraven
       end
 
       def submit(run, step_id:, modality:, value:, unit: nil)
+        return Result.failure(:invalid_run) unless run.is_a?(Run)
         return Result.failure(run.status) unless run.status == :active
         return Result.failure(:wrong_step) unless run.current_step.id == step_id
         reason = verify(run, run.current_step, modality, value, unit)
@@ -82,8 +90,9 @@ module Lakeraven
 
       def mixed_expect?(expects, step)
         return false if step.expect.nil?
-        return true if expects.key?(step.expect) && expects[step.expect] != step.modality
-        expects[step.expect] = step.modality
+        pair = [ step.modality, step.unit ]
+        return true if expects.key?(step.expect) && expects[step.expect] != pair
+        expects[step.expect] = pair
         false
       end
 
@@ -186,14 +195,23 @@ module Lakeraven
 
       def copy_data(value)
         case value
-        when Hash then value.each_with_object({}) { |(k, v), h| h[k.to_s] = copy_data(v) }
+        when Hash then value.each_with_object({}) { |(k, v), h| h[k] = copy_data(v) }
         when Array then value.map { |item| copy_data(item) }
         when String then value.dup
         else value
         end
       end
 
-      def hash_copy(value) = (copy_data(value) if value.is_a?(Hash))
+      def hash_copy(value)
+        return unless value.is_a?(Hash)
+        fields = {}
+        value.each do |key, item|
+          name = key.to_s
+          return if fields.key?(name)
+          fields[name] = copy_data(item)
+        end
+        fields
+      end
       def usable_text?(value)
         value.is_a?(String) && value.encoding.ascii_compatible? && value.valid_encoding?
       end
