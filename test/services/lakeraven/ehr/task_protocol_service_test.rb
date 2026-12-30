@@ -1197,7 +1197,7 @@ module Lakeraven
         end
 
         symbol_key = {
-          :sym_mini => minimal_definitions["mini"]
+          sym_mini: minimal_definitions["mini"]
         }
         symbol_service = TaskProtocolService.new(definitions: symbol_key)
         sym_result = symbol_service.start(protocol_id: :sym_mini, order: {})
@@ -1238,7 +1238,7 @@ module Lakeraven
 
         assert_equal :wrong_modality, result.extras[:reason]
         assert_equal :held, run.status
-        refute probe.compared?, "modality probe was compared during submit"
+        refute probe.compared, "modality probe was compared during submit"
       end
 
       test "numeric submit requires unit to be a String matching the step unit without caller ==" do
@@ -1271,7 +1271,7 @@ module Lakeraven
 
         assert_equal :unit_mismatch, mismatch.extras[:reason]
         assert_equal :held, run.status
-        refute ml_probe.compared?, "unit probe was compared on mL step"
+        refute ml_probe.compared, "unit probe was compared on mL step"
 
         run = service.start(protocol_id: "vol_only", order: { "volume_ml" => 10 }).payload
         liter_probe = CoercingUnitProbe.new(display: "L")
@@ -1285,7 +1285,7 @@ module Lakeraven
         )
 
         assert_equal :unit_mismatch, liter_result.extras[:reason]
-        refute liter_probe.compared?
+        refute liter_probe.compared
       end
 
       test "concurrent submits on same barcode step cannot succeed and hold from mismatch simultaneously" do
