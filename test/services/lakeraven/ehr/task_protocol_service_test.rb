@@ -1,0 +1,606 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+module Lakeraven
+  module EHR
+    class TaskProtocolServiceTest < ActiveSupport::TestCase
+      SYNTHETIC_DRUG_NDC = "00000-0000-01"
+      SYNTHETIC_DILUENT_NDC = "00000-0000-02"
+      SYNTHETIC_VIAL_NDC = "00000-0000-03"
+
+      def iv_order(overrides = {})
+        {
+          "drug_ndc" => SYNTHETIC_DRUG_NDC,
+          "diluent_ndc" => SYNTHETIC_DILUENT_NDC,
+          "drug_volume_ml" => 10
+        }.merge(overrides.transform_keys(&:to_s))
+      end
+
+      def reconstitution_order(overrides = {})
+        {
+          "vial_ndc" => SYNTHETIC_VIAL_NDC,
+          "diluent_ndc" => SYNTHETIC_DILUENT_NDC,
+          "diluent_volume_ml" => 5
+        }.merge(overrides.transform_keys(&:to_s))
+      end
+
+      def minimal_definitions
+        {
+          "mini" => {
+            "title" => "Mini protocol",
+            "steps" => [
+              { "id" => "confirm_only", "instruction" => "Acknowledge", "modality" => "confirm" }
+            ]
+          }
+        }
+      end
+
+      def answer_for_step(step, order)
+        case step.modality
+        when :confirm
+          { modality: :confirm, value: true, unit: nil }
+        when :barcode
+          key = step.id.include?("diluent") ? "diluent_ndc" : barcode_expect_key(step.id, order)
+          { modality: :barcode, value: order.fetch(key), unit: nil }
+        when :numeric_entry
+          key = numeric_expect_key(step.id, order)
+          { modality: :numeric_entry, value: order.fetch(key), unit: "mL" }
+        else
+          raise "unexpected modality #{step.modality} for #{step.id}"
+        end
+      end
+
+      def barcode_expect_key(step_id, order)
+        return "vial_ndc" if step_id.include?("vial")
+        return "diluent_ndc" if step_id.include?("diluent")
+        return "drug_ndc" if step_id.include?("drug") || order.key?("drug_ndc")
+
+        order.keys.find { |k| k.end_with?("_ndc") } || "drug_ndc"
+      end
+
+      def numeric_expect_key(step_id, order)
+        return "diluent_volume_ml" if step_id.include?("diluent")
+        return "drug_volume_ml" if order.key?("drug_volume_ml")
+
+        order.keys.find { |k| k.end_with?("_volume_ml") } || "drug_volume_ml"
+      end
+
+      def submit_step(service, run, step, answer)
+        service.submit(
+          run,
+          step_id: step.id,
+          modality: answer[:modality],
+          value: answer[:value],
+          unit: answer[:unit]
+        )
+      end
+
+      def complete_run(service, run, order)
+        while run.status == :active
+          step = run.current_step
+          result = submit_step(service, run, step, answer_for_step(step, order))
+          assert result.success?, "step #{step.id} failed: #{result.error.inspect} #{result.extras.inspect}"
+          assert_same run, result.payload
+        end
+        run
+      end
+
+      # -- Seeded protocols ----------------------------------------------------
+
+      test "start iv_admixture returns an active run on the first confirm step" do
+        service = TaskProtocolService.new
+        result = service.start(protocol_id: "iv_admixture", order: iv_order)
+
+        assert result.success?, result.error.inspect
+        run = result.payload
+        assert_equal :active, run.status
+        assert_nil run.hold_reason
+        assert_equal "hand_hygiene", run.current_step.id
+        assert_equal :confirm, run.current_step.modality
+        assert run.current_step.instruction.present?
+      end
+
+      test "start lyophilized_reconstitution returns an active run" do
+        service = TaskProtocolService.new
+        result = service.start(protocol_id: "lyophilized_reconstitution", order: reconstitution_order)
+
+        assert result.success?
+        run = result.payload
+        assert_equal :active, run.status
+        assert_equal "hand_hygiene", run.current_step.id
+      end
+
+      test "iv_admixture happy path completes all five steps" do
+        service = TaskProtocolService.new
+        result = service.start(protocol_id: "iv_admixture", order: iv_order)
+        run = result.payload
+
+        complete_run(service, run, iv_order)
+
+        assert_equal :complete, run.status
+        assert_nil run.current_step
+        assert_nil run.hold_reason
+      end
+
+      test "lyophilized reconstitution happy path completes" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "lyophilized_reconstitution", order: reconstitution_order).payload
+
+        complete_run(service, run, reconstitution_order)
+
+        assert_equal :complete, run.status
+      end
+
+      test "order keys may be supplied as symbols at start" do
+        service = TaskProtocolService.new
+        order = {
+          drug_ndc: SYNTHETIC_DRUG_NDC,
+          diluent_ndc: SYNTHETIC_DILUENT_NDC,
+          drug_volume_ml: 10
+        }
+        run = service.start(protocol_id: "iv_admixture", order: order).payload
+
+        complete_run(service, run, iv_order)
+        assert_equal :complete, run.status
+      end
+
+      # -- Verification failures (hold) ----------------------------------------
+
+      test "wrong drug NDC scan holds with barcode_mismatch" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+
+        result = service.submit(
+          run,
+          step_id: "scan_drug",
+          modality: :barcode,
+          value: "00000-9999-99",
+          unit: nil
+        )
+
+        assert result.failure?
+        assert_equal :verification_failed, result.error
+        assert_equal :barcode_mismatch, result.extras[:reason]
+        assert_equal :held, run.status
+        assert_equal :barcode_mismatch, run.hold_reason
+        assert_nil run.current_step
+      end
+
+      test "out-of-tolerance drug volume holds with out_of_tolerance" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order("drug_volume_ml" => 10)).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        submit_step(
+          service, run, run.current_step,
+          { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+        )
+
+        result = service.submit(
+          run,
+          step_id: "draw_volume",
+          modality: :numeric_entry,
+          value: "10.501",
+          unit: "mL"
+        )
+
+        assert result.failure?
+        assert_equal :verification_failed, result.error
+        assert_equal :out_of_tolerance, result.extras[:reason]
+        assert_equal :held, run.status
+        assert_equal :out_of_tolerance, run.hold_reason
+        assert_nil run.current_step
+      end
+
+      test "tolerance boundary passes at exactly five percent high and low" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order("drug_volume_ml" => "10")).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        submit_step(
+          service, run, run.current_step,
+          { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+        )
+
+        %w[10.5 9.5].each do |within|
+          run = service.start(protocol_id: "iv_admixture", order: iv_order("drug_volume_ml" => "10")).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+          submit_step(
+            service, run, run.current_step,
+            { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+          )
+          result = service.submit(
+            run,
+            step_id: "draw_volume",
+            modality: :numeric_entry,
+            value: within,
+            unit: "mL"
+          )
+          assert result.success?, "expected #{within} to pass: #{result.error.inspect}"
+        end
+      end
+
+      test "values just outside tolerance fail" do
+        service = TaskProtocolService.new
+        %w[10.501 9.499].each do |outside|
+          run = service.start(protocol_id: "iv_admixture", order: iv_order("drug_volume_ml" => "10")).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+          submit_step(
+            service, run, run.current_step,
+            { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+          )
+          result = service.submit(
+            run,
+            step_id: "draw_volume",
+            modality: :numeric_entry,
+            value: outside,
+            unit: "mL"
+          )
+          assert result.failure?
+          assert_equal :verification_failed, result.error
+          assert_equal :out_of_tolerance, result.extras[:reason]
+        end
+      end
+
+      test "confirm rejects non-boolean true with not_confirmed" do
+        service = TaskProtocolService.new(definitions: minimal_definitions)
+        run = service.start(protocol_id: "mini", order: {}).payload
+
+        [ "true", "yes", 1, nil, false ].each do |bad|
+          run = service.start(protocol_id: "mini", order: {}).payload
+          result = service.submit(run, step_id: "confirm_only", modality: :confirm, value: bad, unit: nil)
+          assert_equal :not_confirmed, result.extras[:reason], "value #{bad.inspect}"
+          assert_equal :held, run.status
+        end
+      end
+
+      test "wrong modality on submit holds" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+
+        result = service.submit(run, step_id: "hand_hygiene", modality: :barcode, value: "x", unit: nil)
+
+        assert_equal :wrong_modality, result.extras[:reason]
+        assert_equal :held, run.status
+      end
+
+      test "numeric unit mismatch holds" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        submit_step(
+          service, run, run.current_step,
+          { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+        )
+
+        result = service.submit(
+          run,
+          step_id: "draw_volume",
+          modality: :numeric_entry,
+          value: 10,
+          unit: "L"
+        )
+
+        assert_equal :unit_mismatch, result.extras[:reason]
+      end
+
+      test "missing numeric unit on submit holds with unit_mismatch" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        submit_step(
+          service, run, run.current_step,
+          { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+        )
+
+        result = service.submit(
+          run,
+          step_id: "draw_volume",
+          modality: :numeric_entry,
+          value: 10,
+          unit: nil
+        )
+
+        assert_equal :unit_mismatch, result.extras[:reason]
+      end
+
+      test "non-numeric volume values hold with not_numeric" do
+        service = TaskProtocolService.new
+        bad_values = [ "4.5 mL", "1e1", "0x5", "", nil, true, Float::NAN, Float::INFINITY ]
+
+        bad_values.each do |bad|
+          run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+          submit_step(
+            service, run, run.current_step,
+            { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+          )
+          result = service.submit(
+            run,
+            step_id: "draw_volume",
+            modality: :numeric_entry,
+            value: bad,
+            unit: "mL"
+          )
+          assert_equal :not_numeric, result.extras[:reason], "value #{bad.inspect}"
+        end
+      end
+
+      test "barcode mismatch treats blank and non-string as mismatch" do
+        service = TaskProtocolService.new
+
+        [ "", nil, 123 ].each do |bad|
+          run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+          result = service.submit(
+            run,
+            step_id: "scan_drug",
+            modality: :barcode,
+            value: bad,
+            unit: nil
+          )
+          assert_equal :barcode_mismatch, result.extras[:reason]
+        end
+      end
+
+      # -- Submit refusals (run unchanged) -------------------------------------
+
+      test "retransmitting an earlier step returns wrong_step without advancing" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        assert_equal "scan_drug", run.current_step.id
+
+        result = service.submit(
+          run,
+          step_id: "hand_hygiene",
+          modality: :confirm,
+          value: true,
+          unit: nil
+        )
+
+        assert_equal :wrong_step, result.error
+        assert_equal :active, run.status
+        assert_equal "scan_drug", run.current_step.id
+      end
+
+      test "submit on held run returns held" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        service.submit(run, step_id: "hand_hygiene", modality: :barcode, value: "nope", unit: nil)
+        assert_equal :held, run.status
+
+        result = service.submit(
+          run,
+          step_id: "hand_hygiene",
+          modality: :confirm,
+          value: true,
+          unit: nil
+        )
+
+        assert_equal :held, result.error
+        assert_equal :held, run.status
+        assert_nil run.current_step
+      end
+
+      test "submit after complete returns complete" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        complete_run(service, run, iv_order)
+
+        result = service.submit(
+          run,
+          step_id: "label_confirm",
+          modality: :confirm,
+          value: true,
+          unit: nil
+        )
+
+        assert_equal :complete, result.error
+        assert_equal :complete, run.status
+      end
+
+      # -- start failures ------------------------------------------------------
+
+      test "start unknown protocol" do
+        result = TaskProtocolService.new.start(protocol_id: "missing", order: {})
+
+        assert_equal :unknown_protocol, result.error
+        assert_nil result.payload
+      end
+
+      test "injected definition with image step refuses unsupported_modality" do
+        definitions = {
+          "img" => {
+            "title" => "Image step",
+            "steps" => [
+              { "id" => "photo", "instruction" => "Capture", "modality" => "image" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "img", order: {})
+
+        assert_equal :unsupported_modality, result.error
+      end
+
+      test "injected definition with voice_entry refuses unsupported_modality" do
+        definitions = {
+          "voice" => {
+            "title" => "Voice",
+            "steps" => [
+              { "id" => "say", "instruction" => "Speak", "modality" => "voice_entry" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "voice", order: {})
+
+        assert_equal :unsupported_modality, result.error
+      end
+
+      test "inline_review on a step refuses inline_review_unsupported" do
+        definitions = {
+          "reviewed" => {
+            "title" => "Review",
+            "steps" => [
+              {
+                "id" => "chk",
+                "instruction" => "Check",
+                "modality" => "confirm",
+                "inline_review" => true
+              }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "reviewed", order: {})
+
+        assert_equal :inline_review_unsupported, result.error
+      end
+
+      test "invalid_protocol when steps are empty" do
+        definitions = { "empty" => { "title" => "Empty", "steps" => [] } }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "empty", order: {})
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "invalid_protocol for duplicate step ids" do
+        definitions = {
+          "dup" => {
+            "title" => "Dup",
+            "steps" => [
+              { "id" => "same", "instruction" => "One", "modality" => "confirm" },
+              { "id" => "same", "instruction" => "Two", "modality" => "confirm" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "dup", order: {})
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "invalid_protocol for unknown modality or unknown step keys" do
+        unknown_modality = {
+          "x" => {
+            "title" => "X",
+            "steps" => [
+              { "id" => "s", "instruction" => "S", "modality" => "retina_scan" }
+            ]
+          }
+        }
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: unknown_modality).start(protocol_id: "x", order: {}).error
+
+        unknown_key = {
+          "y" => {
+            "title" => "Y",
+            "steps" => [
+              { "id" => "s", "instruction" => "S", "modality" => "confirm", "bonus" => true }
+            ]
+          }
+        }
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: unknown_key).start(protocol_id: "y", order: {}).error
+      end
+
+      test "invalid_protocol for blank step id or instruction" do
+        definitions = {
+          "blank" => {
+            "title" => "Blank",
+            "steps" => [
+              { "id" => "  ", "instruction" => "OK", "modality" => "confirm" }
+            ]
+          }
+        }
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: definitions).start(protocol_id: "blank", order: {}).error
+
+        definitions["blank"]["steps"] = [
+          { "id" => "ok", "instruction" => "", "modality" => "confirm" }
+        ]
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: definitions).start(protocol_id: "blank", order: {}).error
+      end
+
+      test "invalid_protocol for barcode step without expect" do
+        definitions = {
+          "bad" => {
+            "title" => "Bad",
+            "steps" => [
+              { "id" => "scan", "instruction" => "Scan", "modality" => "barcode" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "bad", order: { "drug_ndc" => "x" })
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "invalid_protocol for numeric step missing unit or tolerance" do
+        definitions = {
+          "num" => {
+            "title" => "Num",
+            "steps" => [
+              {
+                "id" => "vol",
+                "instruction" => "Volume",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml"
+              }
+            ]
+          }
+        }
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: definitions).start(protocol_id: "num", order: { "volume_ml" => 1 }).error
+
+        definitions["num"]["steps"][0]["unit"] = "mL"
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: definitions).start(protocol_id: "num", order: { "volume_ml" => 1 }).error
+
+        definitions["num"]["steps"][0]["tolerance_percent"] = -1
+        assert_equal :invalid_protocol,
+                     TaskProtocolService.new(definitions: definitions).start(protocol_id: "num", order: { "volume_ml" => 1 }).error
+      end
+
+      test "invalid_order when expected barcode field is blank" do
+        result = TaskProtocolService.new.start(
+          protocol_id: "iv_admixture",
+          order: iv_order("drug_ndc" => "   ")
+        )
+
+        assert_equal :invalid_order, result.error
+        assert_equal "drug_ndc", result.extras[:field]
+      end
+
+      test "invalid_order when expected numeric field is not a positive finite value" do
+        result = TaskProtocolService.new.start(
+          protocol_id: "iv_admixture",
+          order: iv_order("drug_volume_ml" => 0)
+        )
+
+        assert_equal :invalid_order, result.error
+        assert_equal "drug_volume_ml", result.extras[:field]
+      end
+
+      # -- Run encapsulation ---------------------------------------------------
+
+      test "run exposes no public writers for status or current step" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: iv_order).payload
+
+        refute run.respond_to?(:status=)
+        refute run.respond_to?(:current_step=)
+        refute run.respond_to?(:hold_reason=)
+      end
+
+      # -- Injected custom definition ------------------------------------------
+
+      test "custom injected definition drives confirm-only completion" do
+        service = TaskProtocolService.new(definitions: minimal_definitions)
+        run = service.start(protocol_id: "mini", order: {}).payload
+        result = service.submit(run, step_id: "confirm_only", modality: :confirm, value: true, unit: nil)
+
+        assert result.success?
+        assert_equal :complete, run.status
+      end
+    end
+  end
+end
