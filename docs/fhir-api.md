@@ -138,6 +138,7 @@ These are the scopes `scopes_supported` advertises when the backend provides eve
 | `system/*.rs` | Read by id and search of every resource type |
 | `system/Patient.rs` | Read and search `Patient` |
 | `system/Practitioner.rs` | Read and search `Practitioner` |
+| `system/PractitionerRole.rs` | Read and search `PractitionerRole` |
 | `system/Organization.r` | Read `Organization` by id |
 | `system/Location.rs` | Read and search `Location` |
 | `system/AllergyIntolerance.rs` | Read and search `AllergyIntolerance` |
@@ -175,6 +176,7 @@ The signed-in user's RPMS chart option (`CIAV VUECENTRIC`) grants read and searc
 |---|---|---|---|
 | `Patient` | read, search | RPMS | With the chart option |
 | `Practitioner` | read, search | RPMS | With the chart option |
+| `PractitionerRole` | read (`<duz>-<division>`), search | RPMS; one role per institution the user may sign on to | With the chart option |
 | `Organization` | read | RPMS | With the chart option |
 | `Location` | read, search | RPMS | With the chart option |
 | `AllergyIntolerance` | read, search | RPMS, plus a configured supplemental provider | With the chart option |
@@ -240,7 +242,7 @@ A token lasts five minutes.
 What a Backend Services token can read today:
 
 - `AuditEvent`, `Measure`, `MeasureReport`, `ValueSet` (with `$expand`) and `CoverageEligibilityRequest` create do not read RPMS, so they answer.
-- Every RPMS-backed type (`Patient`, `Practitioner`, `Organization`, `Location`, `AllergyIntolerance`, `Condition`, `MedicationRequest`, `Medication`, `Observation`, `Encounter`, `ServiceRequest`, `Immunization`, `Procedure`, `Goal`, `Specimen`, `RelatedPerson`) answers 503 with the OperationOutcome "This request has no RPMS connection of its own."
+- Every RPMS-backed type (`Patient`, `Practitioner`, `PractitionerRole`, `Organization`, `Location`, `AllergyIntolerance`, `Condition`, `MedicationRequest`, `Medication`, `Observation`, `Encounter`, `ServiceRequest`, `Immunization`, `Procedure`, `Goal`, `Specimen`, `RelatedPerson`) answers 503 with the OperationOutcome "This request has no RPMS connection of its own."
 
 The server holds no shared RPMS connection: each signed-in user has their own.
 A Backend Services token needs a service account on the deployment's RPMS, which is not wired yet.
@@ -293,7 +295,7 @@ Not yet supported: refresh tokens and `offline_access`, a token revocation endpo
 - Results come back as a `searchset` Bundle, 20 to a page by default and 100 at most.
 - `_count`, `_offset`, `_sort`, `_include`, `_revinclude` and `_elements` are served where `/metadata` declares them.
 - Each type's own search parameters are listed by name in `/metadata` and in the table below.
-- A search parameter not declared for the type is ignored, not refused, so the Bundle can hold more than you asked for. (`Patient` `identifier` is the one exception: it is applied, but searches SSN only, so it is not declared.)
+- A search parameter not declared for the type is ignored, not refused, so the Bundle can hold more than you asked for. (`Patient` `identifier` is the one exception: it is applied, but searches SSN only, so it is not declared.) `PractitionerRole` search is the other way round: it refuses any parameter other than `practitioner`, `_count`, `_offset`, `_format` and `_elements` with a 400.
 - A declared parameter with a value the server cannot apply gets a 400 OperationOutcome that says why.
 - Token parameters (`clinical-status`, `category`, `status`, `intent`, `code`) take `code`, `system|code`, `|code` or `system|`, and comma-separated values match any of them. `Patient` `gender` takes a bare `male`, `female`, `other` or `unknown` only; anything else, `system|code` included, is a 400.
 - Date parameters take a prefix (`eq`, `ne`, `gt`, `lt`, `ge`, `le`, `sa`, `eb`) and a date of any precision; repeat the parameter for a range.
@@ -303,6 +305,7 @@ Not yet supported: refresh tokens and `offline_access`, a token revocation endpo
 |---|---|
 | `Patient` | `_id`, `name`, `birthdate`, `gender` |
 | `Practitioner` | `name` |
+| `PractitionerRole` | `practitioner` (required: `Practitioner/<duz>` or `<duz>`) |
 | `Location` | `name` (required) |
 | `AllergyIntolerance` | `patient` (required), `clinical-status` |
 | `Condition` | `patient` (required), `category`, `clinical-status` |

@@ -26,6 +26,13 @@ module Lakeraven
         end
       end
 
+      test "the chart option reads PractitionerRole as it does Practitioner" do
+        chart_only = SessionScopePolicy.scopes_for(security_keys: [], options: [ "CIAV VUECENTRIC" ])
+        assert_includes chart_only, "user/Practitioner.rs"
+        assert_includes chart_only, "user/PractitionerRole.rs"
+        assert_includes SessionScopePolicy::CHART_READ_TYPES, "PractitionerRole"
+      end
+
       test "a user RPMS does not let open VueCentric reads no chart, whatever keys they hold" do
         scopes = SessionScopePolicy.scopes_for(security_keys: Roles.symbolize_keys(%w[ORES ORELSE OREMAS]), options: [])
         CHART.each { |scope| refute_includes scopes, scope }

@@ -51,6 +51,7 @@ module Lakeraven
         SOURCES = {
           "Patient" => "RPMS, through rpms-rpc.",
           "Practitioner" => "RPMS, through rpms-rpc.",
+          "PractitionerRole" => "RPMS, through rpms-rpc: one role per INSTITUTION the user may sign on to.",
           "Organization" => "RPMS, through rpms-rpc.",
           "Location" => "RPMS, through rpms-rpc.",
           "AllergyIntolerance" =>
