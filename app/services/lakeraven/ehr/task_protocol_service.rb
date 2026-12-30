@@ -22,19 +22,26 @@ module Lakeraven
       class Run
         attr_reader :status, :hold_reason
         def initialize(steps, expected)
-          @steps, @expected, @index, @status, @hold_reason = steps, expected, 0, :active, nil
+          @steps, @expected, @index, @status, @hold_reason, @lock = steps, expected, 0, :active, nil, Mutex.new
         end
         def current_step = (@status == :active ? @steps[@index] : nil)
         def inspect = "#<#{self.class.name} status=#{@status.inspect} hold_reason=#{@hold_reason.inspect}>"
         def pretty_print(printer) = printer.text(inspect)
         def as_json(*) = { "status" => @status.to_s, "hold_reason" => @hold_reason&.to_s }
+        def instance_values = as_json
         def encode_with(_coder) = raise TypeError
         def marshal_dump = raise TypeError
+        private_class_method :new
         private
         def initialize_copy(_run) = raise TypeError
         def expected_value(field) = @expected[field]
-        def hold!(reason) = (@status, @hold_reason = :held, reason)
+        def with_lock(&) = @lock.synchronize(&)
+        def hold!(reason)
+          @status, @hold_reason = :held, reason if @status == :active
+        end
         def advance!
+          return unless @status == :active
+
           @index += 1
           @status = :complete if @index >= @steps.length
         end
@@ -46,24 +53,28 @@ module Lakeraven
       end
 
       def start(protocol_id:, order:)
-        slice = protocol_slice(protocol_id)
+        wanted = protocol_id.to_s
+        return Result.failure(:unknown_protocol) unless present_text?(wanted)
+        slice = protocol_slice(wanted)
         return Result.failure(:unknown_protocol) if slice.nil? || slice.empty?
         protocol = hash_copy(slice)
         return fail_protocol unless protocol
-        compiled = compile_protocol(protocol[protocol_id.to_s])
+        compiled = compile_protocol(protocol[wanted])
         return compiled if compiled.is_a?(Result)
         expected = bind_order(order, compiled)
-        expected.is_a?(Result) ? expected : Result.success(Run.new(compiled, expected))
+        expected.is_a?(Result) ? expected : Result.success(Run.send(:new, compiled, expected))
       end
 
       def submit(run, step_id:, modality:, value:, unit: nil)
         return Result.failure(:invalid_run) unless run.is_a?(Run)
-        return Result.failure(run.status) unless run.status == :active
-        return Result.failure(:wrong_step) unless run.current_step.id == step_id
-        reason = verify(run, run.current_step, modality, value, unit)
-        return hold(run, reason) if reason
-        run.send(:advance!)
-        Result.success(run)
+        run.send(:with_lock) do
+          return Result.failure(run.status) unless run.status == :active
+          return Result.failure(:wrong_step) unless run.current_step.id == step_id
+          reason = verify(run, run.current_step, modality, value, unit)
+          return hold(run, reason) if reason
+          run.send(:advance!)
+          Result.success(run)
+        end
       end
 
       private
@@ -165,14 +176,14 @@ module Lakeraven
       end
 
       def verify(run, step, modality, value, unit)
-        return :wrong_modality unless modality == step.modality
+        return :wrong_modality unless modality.is_a?(Symbol) && modality == step.modality
         case step.modality
         when :confirm then (:not_confirmed unless value.equal?(true))
         when :barcode
           expected = run.send(:expected_value, step.expect)
           :barcode_mismatch unless present_text?(value) && expected == value
         when :numeric_entry
-          return :unit_mismatch unless step.unit == unit
+          return :unit_mismatch unless unit.is_a?(String) && step.unit == unit
           actual = decimal_rational(value)
           return :not_numeric if actual.nil?
           expected = run.send(:expected_value, step.expect)
