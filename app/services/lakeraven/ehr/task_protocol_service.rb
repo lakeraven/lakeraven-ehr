@@ -28,6 +28,7 @@ module Lakeraven
         def inspect = "#<#{self.class.name} status=#{@status.inspect} hold_reason=#{@hold_reason.inspect}>"
         def pretty_print(printer) = printer.text(inspect)
         private
+        def initialize_copy(_run) = raise TypeError
         def expected_value(field) = @expected[field]
         def hold!(reason) = (@status, @hold_reason = :held, reason)
         def advance!
@@ -38,17 +39,15 @@ module Lakeraven
 
       def initialize(definitions: nil)
         source = definitions.nil? ? load_seeded : definitions
-        @definitions = if source.is_a?(Hash)
-          source.each_with_object({}) { |(key, value), hash| hash[key.to_s] = copy_data(value) }
-        else
-          copy_data(source)
-        end
+        @definitions = copy_data(source)
       end
 
       def start(protocol_id:, order:)
-        raw = @definitions.is_a?(Hash) ? @definitions[protocol_id.to_s] : nil
-        return Result.failure(:unknown_protocol) if raw.nil?
-        compiled = compile_protocol(raw)
+        slice = protocol_slice(protocol_id)
+        return Result.failure(:unknown_protocol) if slice.nil? || slice.empty?
+        protocol = hash_copy(slice)
+        return fail_protocol unless protocol
+        compiled = compile_protocol(protocol[protocol_id.to_s])
         return compiled if compiled.is_a?(Result)
         expected = bind_order(order, compiled)
         expected.is_a?(Result) ? expected : Result.success(Run.new(compiled, expected))
@@ -200,6 +199,12 @@ module Lakeraven
         when String then value.dup
         else value
         end
+      end
+
+      def protocol_slice(protocol_id)
+        return unless @definitions.is_a?(Hash)
+        wanted = protocol_id.to_s
+        @definitions.select { |key, _value| key.to_s == wanted }
       end
 
       def hash_copy(value)
