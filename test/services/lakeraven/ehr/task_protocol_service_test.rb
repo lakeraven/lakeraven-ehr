@@ -779,6 +779,147 @@ module Lakeraven
         assert result.success?, result.error.inspect
         assert_equal :complete, run.status
       end
+
+      # -- Spec contract additions (#397 review round 2) -----------------------
+
+      test "invalid_protocol when two numeric steps share expect with different units" do
+        definitions = {
+          "dual_unit" => {
+            "title" => "Dual unit",
+            "steps" => [
+              {
+                "id" => "vol_ml",
+                "instruction" => "Milliliters",
+                "modality" => "numeric_entry",
+                "expect" => "amount",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              },
+              {
+                "id" => "vol_l",
+                "instruction" => "Liters",
+                "modality" => "numeric_entry",
+                "expect" => "amount",
+                "unit" => "L",
+                "tolerance_percent" => 10
+              }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(
+          protocol_id: "dual_unit",
+          order: { "amount" => 10 }
+        )
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "start allows two numeric steps sharing expect when unit matches even with different tolerances" do
+        definitions = {
+          "shared_numeric" => {
+            "title" => "Shared numeric expect",
+            "steps" => [
+              {
+                "id" => "first",
+                "instruction" => "First",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              },
+              {
+                "id" => "second",
+                "instruction" => "Second",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml",
+                "unit" => "mL",
+                "tolerance_percent" => 10
+              }
+            ]
+          }
+        }
+        service = TaskProtocolService.new(definitions: definitions)
+        result = service.start(protocol_id: "shared_numeric", order: { "volume_ml" => 10 })
+
+        assert result.success?, result.error.inspect
+      end
+
+      test "run inspect and start Result inspect omit ordered values such as drug NDC" do
+        service = TaskProtocolService.new
+        result = service.start(protocol_id: "iv_admixture", order: iv_order)
+        run = result.payload
+
+        ordered_values = [ SYNTHETIC_DRUG_NDC, SYNTHETIC_DILUENT_NDC ]
+        ordered_values.each do |value|
+          refute_includes run.inspect, value, "run.inspect leaked #{value}"
+          refute_includes result.inspect, value, "start Result.inspect leaked #{value}"
+        end
+      end
+
+      test "invalid_protocol when protocol definition keys collide after to_s" do
+        definitions = {
+          "collide" => {
+            "title" => "String title",
+            :title => "Symbol title",
+            "steps" => [
+              { "id" => "only", "instruction" => "Acknowledge", "modality" => "confirm" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(protocol_id: "collide", order: {})
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "invalid_protocol when step definition keys collide after to_s" do
+        definitions = {
+          "step_collide" => {
+            "title" => "Step collide",
+            "steps" => [
+              {
+                "id" => "vol",
+                "instruction" => "Volume",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml",
+                :expect => "other_field",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(
+          protocol_id: "step_collide",
+          order: { "volume_ml" => 10, "other_field" => 10 }
+        )
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "submit with nil run returns invalid_run without raising" do
+        service = TaskProtocolService.new
+
+        result = assert_nothing_raised do
+          service.submit(nil, step_id: "hand_hygiene", modality: :confirm, value: true, unit: nil)
+        end
+
+        assert result.failure?
+        assert_equal :invalid_run, result.error
+      end
+
+      test "submit with non-run object returns invalid_run without raising" do
+        service = TaskProtocolService.new
+        bad_runs = [ {}, Object.new, "not a run", 42 ]
+
+        bad_runs.each do |bad_run|
+          result = assert_nothing_raised do
+            service.submit(bad_run, step_id: "x", modality: :confirm, value: true, unit: nil)
+          end
+
+          assert result.failure?, "expected failure for #{bad_run.class}"
+          assert_equal :invalid_run, result.error
+        end
+      end
     end
   end
 end
