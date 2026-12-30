@@ -601,6 +601,184 @@ module Lakeraven
         assert result.success?
         assert_equal :complete, run.status
       end
+
+      # -- Spec contract additions (#397) --------------------------------------
+
+      test "invalid_protocol when two steps share expect key across different modalities barcode then numeric" do
+        definitions = {
+          "mixed_expect" => {
+            "title" => "Mixed expect",
+            "steps" => [
+              { "id" => "scan", "instruction" => "Scan", "modality" => "barcode", "expect" => "item_key" },
+              {
+                "id" => "enter",
+                "instruction" => "Enter",
+                "modality" => "numeric_entry",
+                "expect" => "item_key",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(
+          protocol_id: "mixed_expect",
+          order: { "item_key" => SYNTHETIC_DRUG_NDC }
+        )
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "invalid_protocol when two steps share expect key across different modalities numeric then barcode" do
+        definitions = {
+          "mixed_expect_rev" => {
+            "title" => "Mixed expect reversed",
+            "steps" => [
+              {
+                "id" => "enter",
+                "instruction" => "Enter",
+                "modality" => "numeric_entry",
+                "expect" => "item_key",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              },
+              { "id" => "scan", "instruction" => "Scan", "modality" => "barcode", "expect" => "item_key" }
+            ]
+          }
+        }
+        result = TaskProtocolService.new(definitions: definitions).start(
+          protocol_id: "mixed_expect_rev",
+          order: { "item_key" => SYNTHETIC_DRUG_NDC }
+        )
+
+        assert_equal :invalid_protocol, result.error
+      end
+
+      test "start allows two steps sharing expect when modality is the same" do
+        definitions = {
+          "shared_barcode" => {
+            "title" => "Shared barcode expect",
+            "steps" => [
+              { "id" => "scan_one", "instruction" => "Scan one", "modality" => "barcode", "expect" => "drug_ndc" },
+              { "id" => "scan_two", "instruction" => "Scan two", "modality" => "barcode", "expect" => "drug_ndc" }
+            ]
+          }
+        }
+        service = TaskProtocolService.new(definitions: definitions)
+        result = service.start(protocol_id: "shared_barcode", order: { "drug_ndc" => SYNTHETIC_DRUG_NDC })
+
+        assert result.success?, result.error.inspect
+      end
+
+      test "invalid_protocol when numeric tolerance_percent is 100 or greater" do
+        base = {
+          "tol" => {
+            "title" => "Tolerance bound",
+            "steps" => [
+              {
+                "id" => "vol",
+                "instruction" => "Volume",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml",
+                "unit" => "mL",
+                "tolerance_percent" => 100
+              }
+            ]
+          }
+        }
+        order = { "volume_ml" => 10 }
+        service = TaskProtocolService.new(definitions: base)
+        assert_equal :invalid_protocol, service.start(protocol_id: "tol", order: order).error
+
+        base["tol"]["steps"][0]["tolerance_percent"] = 200
+        service = TaskProtocolService.new(definitions: base)
+        assert_equal :invalid_protocol, service.start(protocol_id: "tol", order: order).error
+      end
+
+      test "invalid encoding strings never raise on barcode submit" do
+        invalid_utf8 = "\xff\xfe".dup.force_encoding(Encoding::UTF_8)
+        utf16_value = SYNTHETIC_DRUG_NDC.encode(Encoding::UTF_16LE)
+
+        [ invalid_utf8, utf16_value ].each do |bad_scan|
+          service = TaskProtocolService.new
+          run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+
+          result = assert_nothing_raised do
+            service.submit(run, step_id: "scan_drug", modality: :barcode, value: bad_scan, unit: nil)
+          end
+
+          assert_equal :barcode_mismatch, result.extras[:reason]
+        end
+      end
+
+      test "invalid encoding strings never raise on numeric submit" do
+        invalid_utf8 = "\xff\xfe".dup.force_encoding(Encoding::UTF_8)
+        utf16_value = "10".encode(Encoding::UTF_16LE)
+
+        [ invalid_utf8, utf16_value ].each do |bad_entry|
+          service = TaskProtocolService.new
+          run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+          submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+          submit_step(
+            service, run, run.current_step,
+            { modality: :barcode, value: SYNTHETIC_DRUG_NDC, unit: nil }
+          )
+
+          result = assert_nothing_raised do
+            service.submit(run, step_id: "draw_volume", modality: :numeric_entry, value: bad_entry, unit: "mL")
+          end
+
+          assert_equal :not_numeric, result.extras[:reason]
+        end
+      end
+
+      test "invalid encoding order values never raise and yield invalid_order with field" do
+        invalid_utf8 = "\xff\xfe".dup.force_encoding(Encoding::UTF_8)
+        utf16_ndc = SYNTHETIC_DRUG_NDC.encode(Encoding::UTF_16LE)
+        service = TaskProtocolService.new
+
+        [ invalid_utf8, utf16_ndc ].each do |bad_order_value|
+          result = assert_nothing_raised do
+            service.start(protocol_id: "iv_admixture", order: iv_order("drug_ndc" => bad_order_value))
+          end
+
+          assert_equal :invalid_order, result.error
+          assert_equal "drug_ndc", result.extras[:field]
+        end
+      end
+
+      test "start invalid_order when order keys collide as strings and symbols" do
+        result = TaskProtocolService.new.start(
+          protocol_id: "iv_admixture",
+          order: {
+            "drug_ndc" => SYNTHETIC_DRUG_NDC,
+            :drug_ndc => "00000-9999-99",
+            "diluent_ndc" => SYNTHETIC_DILUENT_NDC,
+            "drug_volume_ml" => 10
+          }
+        )
+
+        assert_equal :invalid_order, result.error
+      end
+
+      test "run does not publicly expose ordered expected values" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: iv_order).payload
+
+        refute run.respond_to?(:expected_value)
+      end
+
+      test "submit omits optional unit keyword on confirm steps" do
+        service = TaskProtocolService.new(definitions: minimal_definitions)
+        run = service.start(protocol_id: "mini", order: {}).payload
+
+        result = assert_nothing_raised do
+          service.submit(run, step_id: "confirm_only", modality: :confirm, value: true)
+        end
+
+        assert result.success?, result.error.inspect
+        assert_equal :complete, run.status
+      end
     end
   end
 end
