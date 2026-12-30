@@ -17,6 +17,51 @@ module Lakeraven
         SERIAL_PROBE_VOLUME
       ].freeze
 
+      CoercingModalityProbe = Struct.new(:compared, keyword_init: true) do
+        def initialize(**)
+          super(compared: false)
+        end
+
+        def ==(_other)
+          self.compared = true
+          true
+        end
+      end
+
+      CoercingUnitProbe = Struct.new(:display, :compared, keyword_init: true) do
+        def initialize(display:, **)
+          super(display: display, compared: false)
+        end
+
+        def to_str
+          display
+        end
+
+        def ==(_other)
+          self.compared = true
+          true
+        end
+      end
+
+      class PausingBarcodeValue < String
+        def initialize(content, entered:, release:)
+          @entered = entered
+          @release = release
+          @strip_hooked = false
+          super(content)
+        end
+
+        def strip
+          unless @strip_hooked
+            @strip_hooked = true
+            @entered << true
+            released = @release.pop(timeout: 5)
+            raise "thread A blocked in strip past timeout" if released.nil?
+          end
+          super
+        end
+      end
+
       def iv_order(overrides = {})
         {
           "drug_ndc" => SYNTHETIC_DRUG_NDC,
@@ -1124,6 +1169,187 @@ module Lakeraven
         assert_sanitized_run_json_hash(parsed["payload"])
       end
 
+      # -- Spec contract additions (#397 review round 4) -----------------------
+
+      test "Run.new is not public and raises NoMethodError" do
+        assert_raises(NoMethodError) do
+          TaskProtocolService::Run.new([], {})
+        end
+      end
+
+      test "start treats nil or blank protocol_id as unknown_protocol even when definitions include empty-key protocol" do
+        empty_key_protocol = {
+          "title" => "Empty key slot",
+          "steps" => [
+            { "id" => "ack", "instruction" => "Acknowledge", "modality" => "confirm" }
+          ]
+        }
+        definitions = {
+          "" => empty_key_protocol,
+          "mini" => minimal_definitions["mini"]
+        }
+        service = TaskProtocolService.new(definitions: definitions)
+
+        [ nil, "" ].each do |blank_id|
+          result = service.start(protocol_id: blank_id, order: {})
+          assert_equal :unknown_protocol, result.error, "protocol_id #{blank_id.inspect}"
+          assert_nil result.payload
+        end
+
+        symbol_key = {
+          :sym_mini => minimal_definitions["mini"]
+        }
+        symbol_service = TaskProtocolService.new(definitions: symbol_key)
+        sym_result = symbol_service.start(protocol_id: :sym_mini, order: {})
+        assert sym_result.success?, sym_result.error.inspect
+        assert_equal :active, sym_result.payload.status
+      end
+
+      test "run instance_values matches as_json and exposes no ordered values" do
+        service = TaskProtocolService.new
+        order = probe_iv_order
+
+        active = service.start(protocol_id: "iv_admixture", order: order).payload
+        assert_equal active.as_json, active.instance_values
+        refute_ordered_values_in_probe_collection(active.instance_values.values)
+
+        held = held_probe_run(service, order)
+        assert_equal held.as_json, held.instance_values
+        refute_ordered_values_in_probe_collection(held.instance_values.values)
+
+        complete = service.start(protocol_id: "iv_admixture", order: order).payload
+        complete_run(service, complete, order)
+        assert_equal complete.as_json, complete.instance_values
+        refute_ordered_values_in_probe_collection(complete.instance_values.values)
+      end
+
+      test "submit requires modality to be a Symbol and never invokes caller ==" do
+        service = TaskProtocolService.new(definitions: minimal_definitions)
+        run = service.start(protocol_id: "mini", order: {}).payload
+        probe = CoercingModalityProbe.new
+
+        result = service.submit(
+          run,
+          step_id: "confirm_only",
+          modality: probe,
+          value: true,
+          unit: nil
+        )
+
+        assert_equal :wrong_modality, result.extras[:reason]
+        assert_equal :held, run.status
+        refute probe.compared?, "modality probe was compared during submit"
+      end
+
+      test "numeric submit requires unit to be a String matching the step unit without caller ==" do
+        definitions = {
+          "vol_only" => {
+            "title" => "Volume only",
+            "steps" => [
+              {
+                "id" => "amount",
+                "instruction" => "Enter amount",
+                "modality" => "numeric_entry",
+                "expect" => "volume_ml",
+                "unit" => "mL",
+                "tolerance_percent" => 5
+              }
+            ]
+          }
+        }
+        service = TaskProtocolService.new(definitions: definitions)
+        run = service.start(protocol_id: "vol_only", order: { "volume_ml" => 10 }).payload
+        ml_probe = CoercingUnitProbe.new(display: "mL")
+
+        mismatch = service.submit(
+          run,
+          step_id: "amount",
+          modality: :numeric_entry,
+          value: "10",
+          unit: ml_probe
+        )
+
+        assert_equal :unit_mismatch, mismatch.extras[:reason]
+        assert_equal :held, run.status
+        refute ml_probe.compared?, "unit probe was compared on mL step"
+
+        run = service.start(protocol_id: "vol_only", order: { "volume_ml" => 10 }).payload
+        liter_probe = CoercingUnitProbe.new(display: "L")
+
+        liter_result = service.submit(
+          run,
+          step_id: "amount",
+          modality: :numeric_entry,
+          value: "10",
+          unit: liter_probe
+        )
+
+        assert_equal :unit_mismatch, liter_result.extras[:reason]
+        refute liter_probe.compared?
+      end
+
+      test "concurrent submits on same barcode step cannot succeed and hold from mismatch simultaneously" do
+        service = TaskProtocolService.new
+        run = service.start(protocol_id: "iv_admixture", order: iv_order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        assert_equal "scan_drug", run.current_step.id
+
+        entered = Queue.new
+        release = Queue.new
+        results = {}
+        results_mutex = Mutex.new
+
+        thread_a = Thread.new do
+          value = PausingBarcodeValue.new(SYNTHETIC_DRUG_NDC, entered: entered, release: release)
+          result = service.submit(
+            run,
+            step_id: "scan_drug",
+            modality: :barcode,
+            value: value,
+            unit: nil
+          )
+          results_mutex.synchronize { results[:a] = result }
+        end
+
+        pause_reached = entered.pop(timeout: 5)
+        assert pause_reached, "thread A did not reach present_text? strip within timeout"
+
+        thread_b = Thread.new do
+          result = service.submit(
+            run,
+            step_id: "scan_drug",
+            modality: :barcode,
+            value: "00000-9999-99",
+            unit: nil
+          )
+          results_mutex.synchronize { results[:b] = result }
+        end
+
+        thread_b.join(0.5)
+        release << true
+        assert thread_a.join(5), "thread A did not finish within timeout"
+        assert thread_b.join(5), "thread B did not finish within timeout"
+
+        result_a = results.fetch(:a)
+        result_b = results.fetch(:b)
+
+        refute result_a.success? && result_b.error == :verification_failed,
+               "must not allow a successful correct scan while a concurrent mismatch reports verification_failed"
+
+        if result_b.error == :verification_failed
+          assert result_a.failure?, "held run from mismatch must not leave concurrent correct scan successful"
+          assert_equal :held, run.status
+          assert_equal :barcode_mismatch, run.hold_reason
+        end
+
+        if result_a.success?
+          refute_equal :verification_failed, result_b.error,
+                        "after correct scan advances, concurrent mismatch must not verify as failure"
+          assert_equal :active, run.status
+          assert_equal "draw_volume", run.current_step.id
+        end
+      end
+
       private
 
       def probe_iv_order(overrides = {})
@@ -1137,6 +1363,14 @@ module Lakeraven
       def refute_ordered_values_in_string(string, message = nil)
         ORDERED_VALUE_PROBES.each do |probe|
           refute_includes string, probe, message || "leaked ordered value #{probe}"
+        end
+      end
+
+      def refute_ordered_values_in_probe_collection(values)
+        values.each do |value|
+          next unless value.is_a?(String)
+
+          refute_ordered_values_in_string(value)
         end
       end
 
