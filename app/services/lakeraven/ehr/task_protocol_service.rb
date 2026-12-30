@@ -27,6 +27,9 @@ module Lakeraven
         def current_step = (@status == :active ? @steps[@index] : nil)
         def inspect = "#<#{self.class.name} status=#{@status.inspect} hold_reason=#{@hold_reason.inspect}>"
         def pretty_print(printer) = printer.text(inspect)
+        def as_json(*) = { "status" => @status.to_s, "hold_reason" => @hold_reason&.to_s }
+        def encode_with(_coder) = raise TypeError
+        def marshal_dump = raise TypeError
         private
         def initialize_copy(_run) = raise TypeError
         def expected_value(field) = @expected[field]
