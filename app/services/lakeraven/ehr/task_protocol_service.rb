@@ -25,8 +25,8 @@ module Lakeraven
           @steps, @expected, @index, @status, @hold_reason = steps, expected, 0, :active, nil
         end
         def current_step = (@status == :active ? @steps[@index] : nil)
-        def expected_value(field) = @expected[field]
         private
+        def expected_value(field) = @expected[field]
         def hold!(reason) = (@status, @hold_reason = :held, reason)
         def advance!
           @index += 1
@@ -47,7 +47,7 @@ module Lakeraven
         expected.is_a?(Result) ? expected : Result.success(Run.new(compiled, expected))
       end
 
-      def submit(run, step_id:, modality:, value:, unit:)
+      def submit(run, step_id:, modality:, value:, unit: nil)
         return Result.failure(run.status) unless run.status == :active
         return Result.failure(:wrong_step) unless run.current_step.id == step_id
         reason = verify(run, run.current_step, modality, value, unit)
@@ -59,9 +59,9 @@ module Lakeraven
       private
 
       def load_seeded
-        return {} unless PATH.file?
         loaded = YAML.safe_load_file(PATH, permitted_classes: [])
-        loaded.is_a?(Hash) ? loaded : {}
+        raise TypeError, "unreadable task protocols" unless loaded.is_a?(Hash)
+        loaded
       end
 
       def compile_protocol(raw)
@@ -70,13 +70,21 @@ module Lakeraven
         return fail_protocol unless present_text?(protocol["title"])
         steps = protocol["steps"]
         return fail_protocol unless steps.is_a?(Array) && steps.any?
-        compiled, seen = [], []
+        compiled, seen, expects = [], [], {}
         steps.each do |step_raw|
           step = compile_step(step_raw, seen)
           return step if step.is_a?(Result)
+          return fail_protocol if mixed_expect?(expects, step)
           compiled << step
         end
         compiled.freeze
+      end
+
+      def mixed_expect?(expects, step)
+        return false if step.expect.nil?
+        return true if expects.key?(step.expect) && expects[step.expect] != step.modality
+        expects[step.expect] = step.modality
+        false
       end
 
       def compile_step(raw, seen)
@@ -103,7 +111,8 @@ module Lakeraven
           Step.new(id:, instruction:, modality: :barcode, expect: step["expect"].dup.freeze, unit: nil, tolerance: nil)
         else
           tolerance = decimal_rational(step["tolerance_percent"])
-          ok = present_text?(step["expect"]) && present_text?(step["unit"]) && tolerance && !tolerance.negative?
+          ok = present_text?(step["expect"]) && present_text?(step["unit"]) &&
+               tolerance && !tolerance.negative? && tolerance < 100
           return fail_protocol unless ok
           Step.new(id:, instruction:, modality: :numeric_entry, expect: step["expect"].dup.freeze,
                    unit: step["unit"].dup.freeze, tolerance:)
@@ -111,7 +120,7 @@ module Lakeraven
       end
 
       def bind_order(order, steps)
-        fields = hash_copy(order)
+        fields = order_copy(order)
         return Result.failure(:invalid_order) unless fields
         expected = {}
         steps.each do |step|
@@ -123,9 +132,20 @@ module Lakeraven
         expected.freeze
       end
 
+      def order_copy(order)
+        return unless order.is_a?(Hash)
+        fields = {}
+        order.each do |key, value|
+          name = key.to_s
+          return if fields.key?(name)
+          fields[name] = value
+        end
+        fields
+      end
+
       def bind_field(step, value)
         if step.modality == :barcode
-          ok = value.is_a?(String) && present_text?(value)
+          ok = present_text?(value)
           ok ? value.dup.freeze : Result.failure(:invalid_order, field: step.expect)
         else
           number = decimal_rational(value)
@@ -138,13 +158,13 @@ module Lakeraven
         case step.modality
         when :confirm then (:not_confirmed unless value.equal?(true))
         when :barcode
-          expected = run.expected_value(step.expect)
-          :barcode_mismatch unless value.is_a?(String) && present_text?(value) && value == expected
+          expected = run.send(:expected_value, step.expect)
+          :barcode_mismatch unless present_text?(value) && expected == value
         when :numeric_entry
-          return :unit_mismatch unless unit == step.unit
+          return :unit_mismatch unless step.unit == unit
           actual = decimal_rational(value)
           return :not_numeric if actual.nil?
-          expected = run.expected_value(step.expect)
+          expected = run.send(:expected_value, step.expect)
           :out_of_tolerance if (actual - expected).abs > (expected * step.tolerance / 100)
         end
       end
@@ -160,7 +180,7 @@ module Lakeraven
         when Rational then value
         when BigDecimal then (value.to_r if value.finite?)
         when Float then (Rational(value.to_s) if value.finite?)
-        when String then (Rational(value) if DECIMAL.match?(value))
+        when String then (Rational(value) if usable_text?(value) && DECIMAL.match?(value))
         end
       end
 
@@ -174,7 +194,10 @@ module Lakeraven
       end
 
       def hash_copy(value) = (copy_data(value) if value.is_a?(Hash))
-      def present_text?(value) = value.is_a?(String) && !value.strip.empty?
+      def usable_text?(value)
+        value.is_a?(String) && value.encoding.ascii_compatible? && value.valid_encoding?
+      end
+      def present_text?(value) = usable_text?(value) && !value.strip.empty?
       def fail_protocol = Result.failure(:invalid_protocol)
     end
   end
