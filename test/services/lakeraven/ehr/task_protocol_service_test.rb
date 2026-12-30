@@ -8,6 +8,14 @@ module Lakeraven
       SYNTHETIC_DRUG_NDC = "00000-0000-01"
       SYNTHETIC_DILUENT_NDC = "00000-0000-02"
       SYNTHETIC_VIAL_NDC = "00000-0000-03"
+      SERIAL_PROBE_DRUG_NDC = "99988-7766-55"
+      SERIAL_PROBE_DILUENT_NDC = "99988-7766-56"
+      SERIAL_PROBE_VOLUME = "12.375"
+      ORDERED_VALUE_PROBES = [
+        SERIAL_PROBE_DRUG_NDC,
+        SERIAL_PROBE_DILUENT_NDC,
+        SERIAL_PROBE_VOLUME
+      ].freeze
 
       def iv_order(overrides = {})
         {
@@ -968,7 +976,187 @@ module Lakeraven
         assert_empty duplicates, "duplicate YAML mapping keys: #{duplicates.join(", ")}"
       end
 
+      # -- Spec contract additions (#397 run serialisation) --------------------
+
+      test "run as_json exposes only status and hold_reason for active held and complete runs" do
+        service = TaskProtocolService.new
+        order = probe_iv_order
+
+        active = service.start(protocol_id: "iv_admixture", order: order).payload
+        active_json = active.as_json
+        assert_sanitized_run_json_hash(active_json)
+        assert_equal "active", active_json["status"]
+        assert_nil active_json["hold_reason"]
+
+        held = held_probe_run(service, order)
+        held_json = held.as_json
+        assert_sanitized_run_json_hash(held_json)
+        assert_equal "held", held_json["status"]
+        assert_equal "barcode_mismatch", held_json["hold_reason"]
+
+        complete = service.start(protocol_id: "iv_admixture", order: order).payload
+        complete_run(service, complete, order)
+        complete_json = complete.as_json
+        assert_sanitized_run_json_hash(complete_json)
+        assert_equal "complete", complete_json["status"]
+        assert_nil complete_json["hold_reason"]
+      end
+
+      test "run to_json exposes only status and hold_reason without ordered value substrings" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order).payload
+
+        refute_ordered_values_in_string(run.to_json)
+        parsed = JSON.parse(run.to_json)
+        assert_sanitized_run_json_hash(parsed)
+        assert_equal "active", parsed["status"]
+        assert_nil parsed["hold_reason"]
+      end
+
+      test "run as_json with only except or methods cannot widen serialised fields" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order).payload
+
+        [
+          run.as_json(only: %i[status hold_reason expected]),
+          run.as_json(except: []),
+          run.as_json(methods: %i[inspect current_step]),
+          run.as_json(only: :status, methods: :expected_value)
+        ].each do |json|
+          assert_sanitized_run_json_hash(json)
+          refute json.key?("expected"), "as_json options widened with expected"
+          refute json.key?(:expected), "as_json options widened with expected"
+        end
+      end
+
+      test "run json serialisation nested in Hash or Array omits ordered values" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order).payload
+
+        hash_body = { "run" => run }.to_json
+        refute_ordered_values_in_string(hash_body)
+        hash_parsed = JSON.parse(hash_body)
+        assert_sanitized_run_json_hash(hash_parsed["run"])
+
+        array_body = [ run ].to_json
+        refute_ordered_values_in_string(array_body)
+        array_parsed = JSON.parse(array_body)
+        assert_sanitized_run_json_hash(array_parsed.first)
+      end
+
+      test "run yaml serialisation raises TypeError including when nested" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order).payload
+
+        assert_raises(TypeError) { run.to_yaml }
+        assert_raises(TypeError) { YAML.dump(run) }
+        assert_raises(TypeError) { YAML.dump({ "run" => run }) }
+        assert_raises(TypeError) { YAML.dump([ run ]) }
+      end
+
+      test "run marshal serialisation raises TypeError including nested and deep copy idiom" do
+        run = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order).payload
+
+        assert_raises(TypeError) { Marshal.dump(run) }
+        assert_raises(TypeError) { Marshal.dump([ run ]) }
+        assert_raises(TypeError) { Marshal.dump({ "run" => run }) }
+        assert_raises(TypeError) { Marshal.load(Marshal.dump(run)) }
+      end
+
+      test "marshal copy cannot escape hold by snapshotting before verification failure" do
+        service = TaskProtocolService.new
+        order = probe_iv_order
+        run = service.start(protocol_id: "iv_admixture", order: order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+
+        assert_raises(TypeError) { Marshal.dump(run) }
+
+        result = service.submit(
+          run,
+          step_id: "scan_drug",
+          modality: :barcode,
+          value: "00000-0000-00",
+          unit: nil
+        )
+
+        assert result.failure?
+        assert_equal :verification_failed, result.error
+        assert_equal :barcode_mismatch, result.extras[:reason]
+        assert_equal :held, run.status
+        assert_equal :barcode_mismatch, run.hold_reason
+        assert_nil run.current_step
+
+        again = service.submit(
+          run,
+          step_id: "scan_drug",
+          modality: :barcode,
+          value: SERIAL_PROBE_DRUG_NDC,
+          unit: nil
+        )
+
+        assert_equal :held, again.error
+        assert_equal :held, run.status
+        assert_nil run.current_step
+      end
+
+      test "start Result to_json never includes ordered NDC or volume probes" do
+        result = TaskProtocolService.new.start(protocol_id: "iv_admixture", order: probe_iv_order)
+
+        assert result.success?
+        refute_ordered_values_in_string(result.to_json)
+
+        parsed = JSON.parse(result.to_json)
+        assert parsed["success"]
+        assert_nil parsed["error"]
+        assert_kind_of Hash, parsed["payload"]
+        assert_sanitized_run_json_hash(parsed["payload"])
+      end
+
+      test "submit success Result to_json never includes ordered NDC or volume probes" do
+        service = TaskProtocolService.new
+        order = probe_iv_order
+        run = service.start(protocol_id: "iv_admixture", order: order).payload
+        step = run.current_step
+        result = submit_step(service, run, step, answer_for_step(step, order))
+
+        assert result.success?
+        refute_ordered_values_in_string(result.to_json)
+
+        parsed = JSON.parse(result.to_json)
+        assert parsed["success"]
+        assert_kind_of Hash, parsed["payload"]
+        assert_sanitized_run_json_hash(parsed["payload"])
+      end
+
       private
+
+      def probe_iv_order(overrides = {})
+        {
+          "drug_ndc" => SERIAL_PROBE_DRUG_NDC,
+          "diluent_ndc" => SERIAL_PROBE_DILUENT_NDC,
+          "drug_volume_ml" => SERIAL_PROBE_VOLUME
+        }.merge(overrides.transform_keys(&:to_s))
+      end
+
+      def refute_ordered_values_in_string(string, message = nil)
+        ORDERED_VALUE_PROBES.each do |probe|
+          refute_includes string, probe, message || "leaked ordered value #{probe}"
+        end
+      end
+
+      def assert_sanitized_run_json_hash(json)
+        assert_kind_of Hash, json
+        assert_equal %w[hold_reason status], json.keys.sort
+      end
+
+      def held_probe_run(service, order)
+        run = service.start(protocol_id: "iv_admixture", order: order).payload
+        submit_step(service, run, run.current_step, { modality: :confirm, value: true, unit: nil })
+        service.submit(
+          run,
+          step_id: "scan_drug",
+          modality: :barcode,
+          value: "00000-0000-00",
+          unit: nil
+        )
+        run
+      end
 
       def duplicate_mapping_keys_in_psych_ast(path)
         duplicates = []
