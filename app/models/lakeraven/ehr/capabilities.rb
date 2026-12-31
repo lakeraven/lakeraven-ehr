@@ -83,7 +83,9 @@ module Lakeraven
         # Define the site's local (Category II) patient record flags (#983). BPRM:
         # CanAccessLocalFlagsTableMaintenance, DGPF MANAGER. Assigning a flag to a
         # patient is another capability (DGPF ASSIGNMENT), not this one.
-        "record_flags.define" => rule(any: %i[record_flags_manager])
+        "record_flags.define" => rule(any: %i[record_flags_manager]),
+        # Author and version the site's intake Questionnaires (#1406).
+        "intake_form.manage" => rule(any: %i[site_manager])
       }.freeze
 
       NAMES = TABLE.keys.freeze

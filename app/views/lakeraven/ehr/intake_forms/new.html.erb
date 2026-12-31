@@ -1,0 +1,14 @@
+<% page_title "New intake form" %>
+<%= page_header "New intake form", "Saving stores a draft. Publishing is a later step." %>
+<%= flash_alert id: "intake-form-alert" %>
+<%= form_errors @form, "This draft was not saved." if @form&.errors&.any? %>
+<%= form_with url: intake_forms_path, method: :post, local: true, class: "card flex flex-col gap-4" do %>
+  <%= form_field :name, "Name", id: "intake_form_name" do |aria| %>
+    <%= text_field_tag "intake_form[name]", @name, aria.merge(id: "intake_form_name") %>
+  <% end %>
+  <%= form_field :questionnaire, "Questionnaire", id: "intake_form_questionnaire",
+        hint: "FHIR Questionnaire JSON. Item types: string, text, boolean, choice, integer, date." do |aria| %>
+    <%= text_area_tag "intake_form[questionnaire]", @questionnaire_text, aria.merge(id: "intake_form_questionnaire", rows: 16) %>
+  <% end %>
+  <%= submit_tag "Save draft", class: "button-primary self-start" %>
+<% end %>

@@ -78,7 +78,10 @@ module Lakeraven
 
         # Behavioral health (AMH)
         behavioral_health_user: "AMHZMENU",
-        behavioral_health_manager: "AMHZMGR"
+        behavioral_health_manager: "AMHZMGR",
+
+        # Site configuration (CIAV): intake form authoring (#1406)
+        site_manager: "CIAV SITE MANAGER"
       }.freeze
 
       KEY_SYMBOLS = KEY_NAMES.invert.freeze

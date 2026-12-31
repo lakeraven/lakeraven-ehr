@@ -49,6 +49,9 @@
         <% if capability?("registration.setup") && feature_available?(:bprm_registration) %>
           <%= link_to "Setup", registration_setup_path %>
         <% end %>
+        <% if capability?("intake_form.manage") %>
+          <%= link_to "Intake forms", intake_forms_path %>
+        <% end %>
       </nav>
 
       <div class="flex items-center gap-4 text-sm">

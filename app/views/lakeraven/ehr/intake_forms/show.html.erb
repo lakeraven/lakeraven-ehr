@@ -1,0 +1,22 @@
+<% page_title @form.name, "Intake forms" %>
+<%= page_header "#{@form.name} (version #{@form.version})" do %>
+  <%= link_to "New version", new_intake_form_path(from: @form.id), class: "button-primary" %>
+<% end %>
+<%= flash_alert id: "intake-form-alert" %>
+<p>Status <%= status_badge(@form.status, @form.status.capitalize) %><% if @form.published_by_duz.present? %> · Published by DUZ <%= @form.published_by_duz %><% end %></p>
+<% items = Array(@form.questionnaire.is_a?(Hash) ? @form.questionnaire["item"] : nil).select { |item| item.is_a?(Hash) } %>
+<% if items.empty? %>
+  <%= empty_state "This form has no questions." %>
+<% else %>
+  <ol><% items.each do |item| %>
+    <li><%= item["text"] %> <% if item["linkId"].present? %>(<%= item["linkId"] %>)<% end %> <%= item["type"] %><%
+      labels = item["type"] == "choice" ? Array(item["answerOption"]).filter_map { |opt|
+        next unless opt.is_a?(Hash)
+        coding = opt["valueCoding"]
+        opt["valueString"].presence || (opt["valueInteger"] if opt["valueInteger"].is_a?(Integer)) || opt["valueDate"].presence ||
+          (coding.is_a?(Hash) && (coding["display"].presence || coding["code"].presence))
+      } : [] %><% if labels.any? %> (<%= labels.join(", ") %>)<% end %></li>
+  <% end %></ol>
+<% end %>
+<%= button_to "Publish", publish_intake_form_path(@form), class: "button-primary" if @form.status == "draft" %>
+<%= button_to "Retire", retire_intake_form_path(@form), class: "button-primary" if @form.status == "active" %>
