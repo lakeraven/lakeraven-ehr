@@ -14,7 +14,14 @@ module Lakeraven
       # A backend error symbol is safe to keep. Free text is not: it can
       # carry the allergen, a comment, or the broker's own message.
       SAFE_ERROR = /\A[a-z][a-z0-9_]*\z/
+      # RPMS files GMRASEVR and GMRARDT only for an observed reaction
+      # (GMRAGUI1 line 133: the #120.85 entry is made only when GMRAOBHX is
+      # "o") and drops them otherwise. A caller that sends either on any other
+      # entry is refused before the call, so nothing is dropped silently.
+      OBSERVED = "o"
+      OBSERVED_ONLY_FIELDS = %w[severity reaction_date].freeze
       private_constant :ASSESSMENT_CAPTURE, :CANONICAL_DUZ, :SAFE_ERROR
+      private_constant :OBSERVED, :OBSERVED_ONLY_FIELDS
 
       def self.begin_assessment_capture!
         Thread.current[ASSESSMENT_CAPTURE] = { mark: nil }
@@ -50,6 +57,7 @@ module Lakeraven
       def self.add(dfn, attrs, clinician_duz: nil)
         duz = canonical_clinician_duz(clinician_duz)
         return failure(:clinician_required) unless duz
+        return failure(:observed_only) if observed_details_without_observation?(attrs)
 
         call_allergy(:save) do
           RpmsRpc::Allergy.save(dfn.to_s, allergy_payload(attrs, duz))
@@ -106,6 +114,18 @@ module Lakeraven
         end
       end
       private_class_method :canonical_clinician_duz
+
+      # A severity or reaction date (nil and "" are absence) on an entry
+      # whose GMRAOBHX is not exactly "o": historical, blank, or missing.
+      def self.observed_details_without_observation?(attrs)
+        return false unless attrs.is_a?(Hash)
+
+        fields = attrs.to_h { |key, value| [ key.to_s, value ] }
+        return false if fields["observed_or_historical"] == OBSERVED
+
+        OBSERVED_ONLY_FIELDS.any? { |key| !fields[key].nil? && fields[key] != "" }
+      end
+      private_class_method :observed_details_without_observation?
 
       def self.allergy_payload(attrs, duz)
         payload = attrs.is_a?(Hash) ? attrs.deep_dup.deep_symbolize_keys : {}

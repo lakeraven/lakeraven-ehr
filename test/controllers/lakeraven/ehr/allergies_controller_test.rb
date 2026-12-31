@@ -304,6 +304,194 @@ module Lakeraven
         end
       end
 
+      # -- Severity only for an observed reaction (#1303) ----------------------
+      #
+      # RPMS files GMRASEVR (and GMRARDT) only for an observed reaction:
+      # GMRAGUI1 makes the #120.85 entry only when GMRAOBHX is "o". A severity
+      # on a historical entry is silently dropped, so the form offers severity
+      # and reaction date only once "Observed in this clinic" is chosen, and a
+      # forged one is refused before RPMS is asked. Tests cannot run the
+      # page's script, so the contract is the server-rendered state.
+
+      SEVERITY_SELECT = "select[name='allergy[severity]']"
+      REACTION_DATE_INPUT = "input[type=date][name='allergy[reaction_on]']"
+      OBSERVED_ONLY = /only to an observed reaction/i
+
+      def assert_severity_and_reaction_date_disabled!(context)
+        assert_select SEVERITY_SELECT, { count: 1 }, "#{context}: the severity select is rendered"
+        assert_select REACTION_DATE_INPUT, { count: 1 }, "#{context}: the reaction date input is rendered"
+        assert_select "#{SEVERITY_SELECT}[disabled]", { count: 1 }, "#{context}: severity must be disabled (not submitted)"
+        assert_select "#{REACTION_DATE_INPUT}[disabled]", { count: 1 }, "#{context}: reaction date must be disabled (not submitted)"
+      end
+
+      def assert_severity_and_reaction_date_enabled!(context)
+        assert_select "#{SEVERITY_SELECT}:not([disabled])", { count: 1 }, "#{context}: severity must be enabled"
+        assert_select "#{REACTION_DATE_INPUT}:not([disabled])", { count: 1 }, "#{context}: reaction date must be enabled"
+      end
+
+      def save_allergy_calls
+        RpmsRpc.client.received_calls.select { |c| c[:rpc] == "ORWDAL32 SAVE ALLERGY" }
+      end
+
+      def failure_alert_text
+        css_select("#allergy-failure").map(&:text).join(" ").squish
+      end
+
+      # A chosen allergen from RPMS's own search, posted as the shipped form
+      # posts it, with the site's clock pinned so the dates are in the past.
+      # A save RPMS accepts answers "0" (GMRAGUI1.m:149; RpmsRpc::Allergy::SUCCESS_REPLY).
+      def post_stand_in_allergy(fields)
+        seed_allergy_lookups!
+        RpmsStandIn.connection.replay("ORWDAL32 SAVE ALLERGY", "0")
+        post BASE, params: { authenticity_token: csrf_token, allergy: {
+          agent_choice: "6;GMRD(120.82,^STRAWBERRIES", type: "F", nature: "A",
+          originated_on: "2026-11-10T14:30"
+        }.merge(fields) }
+      end
+
+      def with_site_now(time = Time.new(2026, 11, 10, 15, 0, 0))
+        SiteTime.reader = -> { time }
+        SiteTime.reset
+        yield
+      ensure
+        SiteTime.reader = -> { Time.now }
+        SiteTime.reset
+      end
+
+      def assert_observed_only_refusal!(names_reaction_date: false)
+        assert_response :unprocessable_entity
+        assert_empty save_allergy_calls, "nothing may be written: ORWDAL32 SAVE ALLERGY must not be called"
+        alert = failure_alert_text
+        assert_match OBSERVED_ONLY, alert, "the form must say severity applies only to an observed reaction"
+        assert_match(/severity/i, alert)
+        assert_match(/reaction date/i, alert, "the refusal names reaction date too") if names_reaction_date
+      end
+
+      test "S-1303 a fresh allergy form offers no severity or reaction date until a choice is made" do
+        get "#{BASE}/new"
+
+        assert_response :ok
+        assert_severity_and_reaction_date_disabled!("fresh form")
+      end
+
+      test "S-1303 a form re-rendered with Historical chosen offers no severity or reaction date" do
+        get "#{BASE}/new", params: { allergen_search: "STRAWB", allergy: { observed_or_historical: "h" } }
+
+        assert_response :ok
+        assert_select "input[type=radio][name='allergy[observed_or_historical]'][value=h][checked]"
+        assert_severity_and_reaction_date_disabled!("historical")
+      end
+
+      test "S-1303 a form re-rendered with Observed in this clinic chosen offers severity and reaction date" do
+        get "#{BASE}/new", params: { allergy: { observed_or_historical: "o", severity: "2" } }
+
+        assert_response :ok
+        assert_select "input[type=radio][name='allergy[observed_or_historical]'][value=o][checked]"
+        assert_severity_and_reaction_date_enabled!("observed")
+        assert_select "#{SEVERITY_SELECT} option[selected][value=?]", "2"
+      end
+
+      test "S-1303 a forged severity on a historical allergy is refused and nothing is written" do
+        with_site_now do
+          post_stand_in_allergy(observed_or_historical: "h", severity: "3")
+        end
+
+        assert_observed_only_refusal!
+        assert_severity_and_reaction_date_disabled!("historical refusal re-render")
+      end
+
+      test "S-1303 a reaction date on a historical allergy is refused and nothing is written" do
+        with_site_now do
+          post_stand_in_allergy(observed_or_historical: "h", reaction_on: "2026-11-08")
+        end
+
+        assert_observed_only_refusal!(names_reaction_date: true)
+      end
+
+      test "S-1303 a raw reaction_date on a historical allergy is refused and nothing is written" do
+        attrs = base_allergy_scalar_attrs.except(:severity).merge(observed_or_historical: "h")
+        assert_equal "3261015", attrs[:reaction_date]
+
+        with_tracking_allergy_gateway(@tracker) do
+          post BASE, params: { authenticity_token: csrf_token, allergy: attrs }
+        end
+
+        assert_observed_only_refusal!(names_reaction_date: true)
+        assert_empty @tracker.add_calls, "the gateway must not be asked to file it"
+      end
+
+      test "S-1303 a raw severity on a historical allergy posted as JSON is refused and nothing is written" do
+        post_allergy_json(
+          BASE,
+          base_allergy_scalar_attrs.except(:reaction_date).merge(observed_or_historical: "h", severity: "2")
+        )
+
+        assert_observed_only_refusal!
+        assert_empty @tracker.add_calls, "the gateway must not be asked to file it"
+      end
+
+      test "S-1303 a severity with no observed or historical choice is refused and nothing is written" do
+        [ nil, "" ].each do |choice|
+          @tracker = TrackingAllergyGateway.new
+          attrs = base_allergy_scalar_attrs.except(:reaction_date, :observed_or_historical).merge(severity: "2")
+          attrs[:observed_or_historical] = choice unless choice.nil?
+
+          with_tracking_allergy_gateway(@tracker) do
+            post BASE, params: { authenticity_token: csrf_token, allergy: attrs }
+          end
+
+          assert_response :unprocessable_entity, "observed_or_historical #{choice.inspect}"
+          assert_empty @tracker.add_calls, "observed_or_historical #{choice.inspect}: nothing written"
+          assert_empty save_allergy_calls, "observed_or_historical #{choice.inspect}: nothing written"
+          assert_match OBSERVED_ONLY, failure_alert_text, "observed_or_historical #{choice.inspect}"
+        end
+      end
+
+      test "S-1303 an observed allergy with a severity and a reaction date still reaches ORWDAL32 SAVE ALLERGY" do
+        with_site_now do
+          post_stand_in_allergy(observed_or_historical: "o", severity: "2", reaction_on: "2026-11-08")
+        end
+
+        save = save_allergy_calls.first
+        assert save, "the observed allergy reached RPMS"
+        _new_entry, dfn, edited = save[:params]
+        assert_equal DFN, dfn.to_s
+        assert_equal "o", edited["GMRAOBHX"]
+        assert_equal "2", edited["GMRASEVR"]
+        assert_equal "3261108", edited["GMRARDT"]
+        refute_match OBSERVED_ONLY, response.body
+      end
+
+      test "S-1303 a refused forged severity is audited as a nothing-written refusal" do
+        AuditEvent.delete_all
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          with_site_now do
+            post_stand_in_allergy(observed_or_historical: "h", severity: "3")
+          end
+        end
+
+        assert_response :unprocessable_entity
+        event = AuditEvent.recent.first
+        assert_equal "4", event.outcome, "a refusal before RPMS is a minor failure, not success (0) or unknown (8)"
+        refute_match(/outcome unknown/i, event.outcome_desc.to_s)
+        refute_clinical_text_in_audit_outcome_desc!(event.outcome_desc)
+      end
+
+      test "S-1303 a historical allergy with no severity or reaction date is still recorded" do
+        with_site_now do
+          post_stand_in_allergy(observed_or_historical: "h", severity: "", reaction_on: "")
+        end
+
+        assert_redirected_to CHART
+        save = save_allergy_calls.first
+        assert save, "the historical allergy reached RPMS"
+        edited = save[:params].last
+        assert_equal "h", edited["GMRAOBHX"]
+        refute edited.key?("GMRASEVR"), "no severity filed"
+        refute edited.key?("GMRARDT"), "no reaction date filed"
+      end
+
       # -- Successful writes ----------------------------------------------------
 
       test "S-TRI-04.2 POST allergy with valid synthetic data calls gateway once and redirects with success notice" do
@@ -992,6 +1180,22 @@ module Lakeraven
         end
 
         assert_audit_named_refusal_outcome!(AuditEvent.recent.first, :duplicate)
+      end
+
+      # #1303: the gateway's own observed-only guard is proof nothing was
+      # written, so the page says why and the audit names the refusal.
+      test "POST allergy with a gateway observed_only refusal is a nothing-written refusal" do
+        AuditEvent.delete_all
+        @tracker = TrackingAllergyGateway.new(add_returns: { success: false, error: :observed_only })
+
+        assert_difference -> { AuditEvent.count }, 1 do
+          post_allergy
+        end
+
+        assert_response :unprocessable_entity
+        assert_match(/only to an observed reaction/i, css_select("#allergy-failure").text)
+        refute_match(/outcome unknown/i, response.body)
+        assert_audit_named_refusal_outcome!(AuditEvent.recent.first, :observed_only)
       end
 
       # -- Spec amendment: decimal Rails index keys (#644 round-3) ------------

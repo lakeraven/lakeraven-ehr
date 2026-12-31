@@ -29,6 +29,11 @@ module Lakeraven
         observed_or_historical reaction_date severity
       ].freeze
       SYMPTOM_FIELDS = %w[ien text date].freeze
+      # RPMS files severity and reaction date only for an observed reaction
+      # (GMRAGUI1 makes the #120.85 entry only when GMRAOBHX is "o"); on any
+      # other entry it drops them, so they are refused, never dropped (#1303).
+      OBSERVED = "o"
+      OBSERVED_ONLY_FIELDS = %w[severity reaction_date].freeze
       # A backend error symbol is safe to keep. Free text is not.
       SAFE_GATEWAY_ERROR = /\A[a-z][a-z0-9_]*\z/
       INDEX_KEY = /\A-?\d+\z/
@@ -37,7 +42,7 @@ module Lakeraven
       # this list does not name, is an unknown outcome.
       NOTHING_WRITTEN = %i[
         duplicate active_allergies locked invalid_value missing_fields
-        clinician_required invalid_dfn frame_too_long
+        clinician_required invalid_dfn frame_too_long observed_only
       ].freeze
 
       rate_limit only: %i[new create no_known_allergies]
@@ -67,7 +72,7 @@ module Lakeraven
 
         @form_values = form_values
         @allergy = parse_allergy
-        if @allergy && allergen_confirmed? && allergy_recorded?
+        if @allergy && observed_details_allowed? && allergen_confirmed? && allergy_recorded?
           redirect_to patient_chart_path(@dfn), notice: "Allergy recorded."
         else
           render_allergy_not_saved
@@ -300,6 +305,17 @@ module Lakeraven
         form.allergy
       end
 
+      # A severity or reaction date goes with an observed reaction only. A
+      # historical entry, or one with no choice at all, that carries either
+      # is refused before RPMS is asked (fail closed): RPMS would drop it.
+      def observed_details_allowed?
+        return true if @allergy["observed_or_historical"] == OBSERVED
+        return true if OBSERVED_ONLY_FIELDS.none? { |key| @allergy.key?(key) }
+
+        @allergy_error = :observed_only
+        false
+      end
+
       # An allergen chosen on the form is filed only if RPMS's own search for
       # it still offers that agent and pointer (AllergenGateway.offers?), so
       # what RPMS receives is a pair its search gave. A search that does not
@@ -524,6 +540,7 @@ module Lakeraven
         when :locked then locked_detail
         when :invalid_value, :missing_fields then invalid_or_missing_detail
         when :future_date then "A date or time is later than now at this site."
+        when :observed_only then observed_only_detail
         when :allergen_not_offered then "RPMS's allergen search no longer offers the chosen allergen. Search again and choose it from the list."
         when :allergen_search_failed then "RPMS's allergen search did not answer, so nothing was saved. Try again."
         else "The allergy was not saved."
@@ -553,6 +570,11 @@ module Lakeraven
 
       def outcome_unknown_detail
         "Outcome unknown — check the chart before trying again."
+      end
+
+      def observed_only_detail
+        "Severity and reaction date apply only to an observed reaction. " \
+          "Choose \"Observed in this clinic\", or leave them out for a historical allergy."
       end
 
       def locked_detail

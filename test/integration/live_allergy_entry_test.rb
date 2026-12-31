@@ -54,7 +54,8 @@ class LiveAllergyEntryTest < ActionDispatch::IntegrationTest
     reaction_day = Lakeraven::EHR::SiteTime.today - 2
     post "/lakeraven-ehr/patients/#{PATIENT}/allergies", params: { authenticity_token: csrf, allergy: {
       agent_choice: agent_choice, type: "D", nature: "A", observed_or_historical: "h",
-      originated_on: entered.strftime("%Y-%m-%dT%H:%M"), reaction_on: reaction_day.iso8601,
+      # No reaction date: RPMS files GMRARDT only for an observed reaction (#1303).
+      originated_on: entered.strftime("%Y-%m-%dT%H:%M"),
       symptom_choice: symptom_choice, symptom_on: reaction_day.iso8601
     } }
     assert_response :redirect, css_select("[role='alert']").map(&:text).join(" ").squish
