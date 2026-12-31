@@ -109,7 +109,31 @@ module Lakeraven
         assert_nil draft.published_at
       end
 
-      test "no signed-on division returns 503 without claiming RPMS was silent" do
+      test "invalid UTF-8 questionnaire value or key is refused and stores nothing" do
+        signed_on_as_manager
+        before = IntakeForm.count
+        {
+          "invalid UTF-8 value" => '{"resourceType":"Questionnaire","t":"\udfff"}',
+          "invalid UTF-8 key" => '{"\udfff":1}'
+        }.each do |label, text|
+          post BASE, params: { intake_form: { name: NAME, questionnaire: text } }
+          assert_response :unprocessable_content, label
+          assert_equal before, IntakeForm.count, label
+        end
+
+        {
+          "invalid UTF-8 value" => JSON.parse('{"resourceType":"Questionnaire","t":"\udfff"}'),
+          "invalid UTF-8 key" => JSON.parse('{"\udfff":1}')
+        }.each do |label, questionnaire|
+          error = assert_raises(ActiveRecord::RecordInvalid, label) do
+            IntakeForm.draft!(site_ien: SITE, name: NAME, questionnaire: questionnaire)
+          end
+          assert error.record.errors[:questionnaire].any?, label
+          assert_equal before, IntakeForm.count, label
+        end
+      end
+
+      test "no signed-on division returns 503 when it could not be determined" do
         post "#{MOUNT}/test_session", params: {
           duz: MANAGER_DUZ, user_type: "user", security_keys: "site_manager"
         }
@@ -117,13 +141,14 @@ module Lakeraven
 
         get BASE
         assert_equal 503, response.status
-        assert_includes response.body, "No signed-on division was found for this session"
-        assert_includes response.body, "nothing was read or changed"
-        refute_includes response.body, "RPMS did not answer"
+        assert_includes response.body, "could not be determined"
+        assert_includes response.body, "RPMS gave none or did not answer"
+        assert_includes response.body, "Nothing was read or changed"
 
         Lakeraven::EHR::SignedOnSiteGateway.reader = -> { raise BackendRegistry::UnknownBackendError, "missing" }
         get BASE
         assert_equal 503, response.status
+        assert_includes response.body, "could not be determined"
         assert_equal 0, IntakeForm.count
       end
 

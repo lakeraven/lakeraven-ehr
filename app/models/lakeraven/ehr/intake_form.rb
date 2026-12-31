@@ -21,7 +21,7 @@ module Lakeraven
       validates :name, presence: true, length: { maximum: 200 }
       validates :version, presence: true
       validates :status, inclusion: { in: STATUSES }
-      validate { errors.add(:questionnaire, "must be a Hash") unless questionnaire.is_a?(Hash) }
+      validate { errors.add(:questionnaire, "must be a Hash") unless questionnaire_before_type_cast.is_a?(Hash) || questionnaire.is_a?(Hash) }
       validate :storable_input
 
       def self.draft!(site_ien:, name:, questionnaire:)
@@ -65,19 +65,16 @@ module Lakeraven
 
       def storable_input
         errors.add(:name, "contains a NUL") if name.to_s.include?("\0")
-        return unless questionnaire.is_a?(Hash)
-
         assigned = questionnaire_before_type_cast
-        return if storeable_json?(assigned.is_a?(Hash) ? assigned : questionnaire)
-
-        errors.add(:questionnaire, "cannot be stored")
+        payload = assigned.is_a?(Hash) ? assigned : questionnaire
+        errors.add(:questionnaire, "cannot be stored") if payload.is_a?(Hash) && !storeable_json?(payload)
       end
 
       def storeable_json?(value)
         case value
         when Hash then value.all? { |key, child| storeable_json?(key) && storeable_json?(child) }
         when Array then value.all? { |child| storeable_json?(child) }
-        when String then !value.include?("\0")
+        when String then (s = value.dup.force_encoding(Encoding::UTF_8)).valid_encoding? && !s.include?("\0")
         when Float then value.finite?
         when Integer then value >= -2**63 && value <= 2**63 - 1
         else true
