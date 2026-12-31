@@ -188,26 +188,26 @@ module Lakeraven
         }
         IntakeForm.insert_all!([ base ])
 
-        IntakeForm.transaction(requires_new: true) do
-          assert_raises(ActiveRecord::RecordNotUnique) do
+        assert_raises(ActiveRecord::RecordNotUnique) do
+          IntakeForm.transaction(requires_new: true) do
             IntakeForm.insert_all!([ base.merge(version: 1, updated_at: now) ])
           end
         end
 
-        IntakeForm.transaction(requires_new: true) do
-          assert_raises(ActiveRecord::RecordNotUnique) do
+        assert_raises(ActiveRecord::RecordNotUnique) do
+          IntakeForm.transaction(requires_new: true) do
             IntakeForm.insert_all!([ base.merge(version: 2) ])
           end
         end
 
-        IntakeForm.transaction(requires_new: true) do
-          assert_raises(ActiveRecord::StatementInvalid) do
+        assert_raises(ActiveRecord::StatementInvalid) do
+          IntakeForm.transaction(requires_new: true) do
             IntakeForm.insert_all!([ base.merge(version: 3, status: "not-a-status") ])
           end
         end
 
-        IntakeForm.transaction(requires_new: true) do
-          assert_raises(ActiveRecord::StatementInvalid) do
+        assert_raises(ActiveRecord::StatementInvalid) do
+          IntakeForm.transaction(requires_new: true) do
             IntakeForm.insert_all!([ base.merge(version: 4, status: "retired", published_by_duz: nil, published_at: nil) ])
           end
         end
