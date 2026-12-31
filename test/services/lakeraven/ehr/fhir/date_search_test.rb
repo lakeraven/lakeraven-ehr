@@ -8,6 +8,8 @@ module Lakeraven
       # R4's date search table, read as ranges: a value is as wide as its
       # precision, so the same date can be inside one value and overlap another.
       class DateSearchTest < ActiveSupport::TestCase
+        include ActiveSupport::Testing::TimeHelpers
+
         def matches?(value, served)
           DateSearch.parse(value).matches?(DateSearch.served_range(served))
         end
@@ -71,8 +73,27 @@ module Lakeraven
         end
 
         test "what is not a date parses to nothing" do
-          [ "", "soon", "2024-13", "2024-02-30", "ap2024", "ge", "2024-03-15T10", "20240315" ].each do |value|
+          [ "", "soon", "2024-13", "2024-02-30", "ge", "2024-03-15T10", "20240315" ].each do |value|
             assert_nil DateSearch.parse(value), value.inspect
+          end
+        end
+
+        test "ap widens the value range on both sides by ten percent of its gap from now" do
+          travel_to Time.zone.local(2026, 6, 15, 12) do
+            ap = DateSearch.parse("ap2026-03-10")
+            assert ap.matches?(DateSearch.served_range("2026-02-28"))
+            assert ap.matches?(DateSearch.served_range("2026-03-20"))
+            refute ap.matches?(DateSearch.served_range("2026-02-27"))
+            refute ap.matches?(DateSearch.served_range("2026-03-21"))
+            assert ap.lower_bound < Time.zone.local(2026, 3, 1)
+            assert ap.lower_bound > Time.zone.local(2026, 2, 27)
+            future = DateSearch.parse("ap2027-01-01")
+            assert future.matches?(DateSearch.served_range("2026-12-28"))
+            refute future.matches?(DateSearch.served_range("2025-06-01"))
+            inside = DateSearch.parse("ap2026-06")
+            assert inside.matches?(DateSearch.served_range("2026-06-20"))
+            refute inside.matches?(DateSearch.served_range("2026-05-31"))
+            assert_equal Time.zone.local(2026, 6, 1), inside.lower_bound
           end
         end
 
