@@ -113,6 +113,41 @@ module Lakeraven
         refute ReminderDeliveryLog.exists?(starts_at: STARTS_AT_LABEL)
       end
 
+      test "rescheduled listing after first reminder sends exactly one more for the new time" do
+        rescheduled_start = Time.new(2027, 2, 3, 11, 0)
+        listings = [ synthetic_appointment ]
+
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: listings) do
+          run_reminders
+          listings.replace([ synthetic_appointment(start_time: rescheduled_start) ])
+          run_reminders
+        end
+
+        assert_equal 2, reminder_adapter.deliveries.length
+        times = reminder_adapter.deliveries.map { |d| d[:variables][:time] }
+        assert_equal %w[09:00 11:00], times
+      end
+
+      test "reminds appointment starting exactly lead_hours after the site clock" do
+        exact_start = WINDOW_ANCHOR + 24.hours
+        with_scheduling_reminder_stubs(
+          resources: [ synthetic_resource ],
+          appointments: [ synthetic_appointment(start_time: exact_start, end_time: exact_start + 15.minutes) ]
+        ) { run_reminders }
+
+        assert_equal 1, reminder_adapter.deliveries.length
+      end
+
+      test "skips appointment starting one minute after the lead window" do
+        beyond_start = WINDOW_ANCHOR + 24.hours + 1.minute
+        with_scheduling_reminder_stubs(
+          resources: [ synthetic_resource ],
+          appointments: [ synthetic_appointment(start_time: beyond_start, end_time: beyond_start + 15.minutes) ]
+        ) { run_reminders }
+
+        assert_empty reminder_adapter.deliveries
+      end
+
       test "writes attempt before delivery and result after a sent answer" do
         with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
           run_reminders

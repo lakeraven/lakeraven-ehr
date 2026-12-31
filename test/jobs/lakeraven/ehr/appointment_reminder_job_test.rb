@@ -23,8 +23,7 @@ module Lakeraven
 
       test "perform_now delegates to AppointmentReminders for the site id" do
         called = nil
-        singleton = AppointmentReminders.singleton_class
-        restore = StubHelpers.install_singleton_method(singleton, :run) { |site_id| called = site_id }
+        restore = StubHelpers.install_singleton_method(AppointmentReminders, :run) { |site_id| called = site_id }
         AppointmentReminderJob.perform_now(SITE_EXAMPLE)
         assert_equal SITE_EXAMPLE, called
       ensure
