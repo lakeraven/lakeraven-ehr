@@ -25,7 +25,10 @@ module Lakeraven
       end
 
       teardown do
-        ReminderDeliveryLog.delete_all if ReminderDeliveryLog.table_exists?
+        # Model may be absent (red-before-green); setup already errors once—do not raise again here.
+        if defined?(ReminderDeliveryLog)
+          ReminderDeliveryLog.delete_all if ReminderDeliveryLog.table_exists?
+        end
       end
 
       test "persists attempt and result rows with expected columns" do
