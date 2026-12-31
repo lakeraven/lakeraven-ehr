@@ -59,14 +59,14 @@ Given("a site manager is signed in") do
   post "#{IntakeFormSteps::MOUNT}/test_session",
        { duz: IntakeFormSteps::MANAGER_DUZ, user_type: "user", security_keys: "site_manager" }
   assert_includes 200..399, last_response.status, "site manager sign-on failed"
-  assert_equal ["site_manager"], last_request.env["rack.session"]["security_keys"]
+  assert_equal [ "site_manager" ], last_request.env["rack.session"]["security_keys"]
 end
 
 Given("a front-desk user is signed in") do
   post "#{IntakeFormSteps::MOUNT}/test_session",
        { duz: "207", user_type: "user", user_name: "PROFILE,REG", security_keys: "registration_menu" }
   assert_includes 200..399, last_response.status, "front-desk sign-on failed"
-  assert_equal ["registration_menu"], last_request.env["rack.session"]["security_keys"]
+  assert_equal [ "registration_menu" ], last_request.env["rack.session"]["security_keys"]
 end
 
 Given("an active intake form {string} version {int} exists for this site") do |name, version|
