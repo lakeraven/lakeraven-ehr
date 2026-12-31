@@ -11,7 +11,6 @@ module Lakeraven
           refuse!("resourceType must be Questionnaire") unless questionnaire["resourceType"] == "Questionnaire"
           items = questionnaire["item"]
           refuse!("Questionnaire item is required") unless items.is_a?(Array) && items.any?
-
           seen = {}
           items.each_with_index { |item, i| check_item!(item, i, seen) }
         end
@@ -37,10 +36,9 @@ module Lakeraven
 
         def renderable?(option)
           return false unless option.is_a?(Hash)
-          return true if present_string?(option["valueString"]) || option["valueInteger"].is_a?(Integer) || present_string?(option["valueDate"])
-
           coding = option["valueCoding"]
-          coding.is_a?(Hash) && (present_string?(coding["display"]) || present_string?(coding["code"]))
+          present_string?(option["valueString"]) || option["valueInteger"].is_a?(Integer) || present_string?(option["valueDate"]) ||
+            (coding.is_a?(Hash) && (present_string?(coding["display"]) || present_string?(coding["code"])))
         end
 
         def present_string?(value) = value.is_a?(String) && value.strip.present?

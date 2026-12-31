@@ -63,6 +63,70 @@ module Lakeraven
         assert_equal "U", latest_audit_action
       end
 
+      test "a questionnaire integer outside signed 64-bit range returns 422 and stores nothing" do
+        signed_on_as_manager
+        before = IntakeForm.count
+        huge = sample_questionnaire.merge("n" => 0).to_json.sub('"n":0', "\"n\":#{'9' * 140_000}")
+
+        post BASE, params: { intake_form: { name: NAME, questionnaire: huge } }
+
+        assert_response :unprocessable_content
+        assert_equal before, IntakeForm.count
+      end
+
+      test "create, publish and retire audits name the form and the action" do
+        signed_on_as_manager
+        first = IntakeForm.draft!(site_ien: SITE, name: NAME, questionnaire: sample_questionnaire)
+        first.publish!(by: MANAGER_DUZ)
+
+        post BASE, params: { intake_form: { name: NAME, questionnaire: sample_questionnaire_json } }
+        created = IntakeForm.order(:id).last
+        assert_redirected_to "#{BASE}/#{created.id}"
+        assert_equal created.id.to_s, latest_audit.entity_identifier
+        assert_match(/\Aintake form create/, latest_audit.outcome_desc.to_s)
+
+        post "#{BASE}/#{created.id}/publish"
+        assert_redirected_to "#{BASE}/#{created.id}"
+        assert_equal created.id.to_s, latest_audit.entity_identifier
+        assert_equal "intake form publish; retired form #{first.id}", latest_audit.outcome_desc
+
+        post "#{BASE}/#{created.id}/retire"
+        assert_redirected_to "#{BASE}/#{created.id}"
+        assert_equal created.id.to_s, latest_audit.entity_identifier
+        assert_equal "intake form retire", latest_audit.outcome_desc
+      end
+
+      test "a draft cannot be activated by writing lifecycle columns" do
+        signed_on_as_manager
+        draft = IntakeForm.draft!(site_ien: SITE, name: NAME, questionnaire: sample_questionnaire)
+
+        assert_raises(ActiveRecord::ReadOnlyRecord) do
+          draft.update!(status: "active", published_by_duz: "x", published_at: Time.current)
+        end
+        draft.reload
+        assert_equal "draft", draft.status
+        assert_nil draft.published_by_duz
+        assert_nil draft.published_at
+      end
+
+      test "no signed-on division returns 503 without claiming RPMS was silent" do
+        post "#{MOUNT}/test_session", params: {
+          duz: MANAGER_DUZ, user_type: "user", security_keys: "site_manager"
+        }
+        Lakeraven::EHR::SignedOnSiteGateway.reader = -> { nil }
+
+        get BASE
+        assert_equal 503, response.status
+        assert_includes response.body, "No signed-on division was found for this session"
+        assert_includes response.body, "nothing was read or changed"
+        refute_includes response.body, "RPMS did not answer"
+
+        Lakeraven::EHR::SignedOnSiteGateway.reader = -> { raise BackendRegistry::UnknownBackendError, "missing" }
+        get BASE
+        assert_equal 503, response.status
+        assert_equal 0, IntakeForm.count
+      end
+
       private
 
       def signed_on_as_manager
@@ -78,9 +142,8 @@ module Lakeraven
 
       def sample_questionnaire_json = sample_questionnaire.to_json
 
-      def latest_audit_action
-        AuditEvent.order(:id).last.action
-      end
+      def latest_audit = AuditEvent.order(:id).last
+      def latest_audit_action = latest_audit.action
     end
   end
 end

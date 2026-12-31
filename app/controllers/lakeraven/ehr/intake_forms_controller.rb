@@ -24,8 +24,8 @@ module Lakeraven
         questionnaire, error = parsed_questionnaire
         return refuse_create(error) if error
 
-        form = IntakeForm.draft!(site_ien: @site_ien, name: @name, questionnaire: questionnaire)
-        redirect_to intake_form_path(form)
+        @form = IntakeForm.draft!(site_ien: @site_ien, name: @name, questionnaire: questionnaire)
+        redirect_to intake_form_path(@form)
       rescue ActiveRecord::RecordInvalid => e
         @form = e.record
         render :new, status: :unprocessable_content
@@ -37,7 +37,7 @@ module Lakeraven
 
       def require_signed_on_site
         @site_ien = SignedOnSiteGateway.current
-        render "lakeraven/ehr/shared/rpms_unavailable", status: :service_unavailable unless @site_ien.is_a?(Integer) && @site_ien.positive?
+        render :no_signed_on_site, status: :service_unavailable unless @site_ien.is_a?(Integer) && @site_ien.positive?
       end
 
       def site_forms = IntakeForm.where(site_ien: @site_ien)
@@ -46,7 +46,7 @@ module Lakeraven
       def assign_new_fields
         raw = params[:intake_form]
         hash = raw.is_a?(ActionController::Parameters) || raw.is_a?(Hash) ? raw : {}
-        @name = hash[:name].to_s
+        @name = hash[:name].to_s.squish
         @questionnaire_text = hash[:questionnaire].is_a?(String) ? hash[:questionnaire] : "{}"
         @form ||= IntakeForm.new
       end
@@ -87,6 +87,13 @@ module Lakeraven
       end
 
       def audit_action = %w[publish retire].include?(action_name) ? "U" : super
+      def direct_audit_identifier = action_name == "create" && @form&.persisted? ? @form.id : super
+
+      def audit_outcome_desc
+        return super unless %w[create publish retire].include?(action_name)
+        retired = @form.retired_form_id if action_name == "publish" && @form&.status == "active"
+        [ "intake form #{action_name}", ("retired form #{retired}" if retired), super ].compact.join("; ").presence
+      end
     end
   end
 end

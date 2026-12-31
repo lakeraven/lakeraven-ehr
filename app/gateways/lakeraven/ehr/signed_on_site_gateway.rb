@@ -6,7 +6,7 @@ module Lakeraven
       class << self
         def current
           reader.call
-        rescue ::RpmsRpc::Error, IOError, SystemCallError => e
+        rescue ::RpmsRpc::Error, IOError, SystemCallError, BackendRegistry::UnknownBackendError => e
           Rails.logger.error("[intake] signed-on site read failed: #{e.class}")
           nil
         end
@@ -20,7 +20,9 @@ module Lakeraven
           client = BackendRegistry.current.client
           facility = client.respond_to?(:division) ? client.division&.dig(:ien) : nil
           ien = facility.to_i
-          ien.positive? ? ien : nil
+          return ien if ien.positive?
+          Rails.logger.error("[intake] the session has no signed-on division")
+          nil
         end
       end
     end

@@ -9,9 +9,11 @@ module Lakeraven
       TYPES = %w[string text boolean choice integer date].freeze
 
       include ImmutablePersistedRow
+      attr_reader :retired_form_id
 
-      before_validation { self.name = name.to_s.strip }
-      before_create { raise ActiveRecord::ReadOnlyRecord, "#{self.class} is marked as readonly" unless status.blank? || status == "draft" }
+      before_validation { self.name = name.to_s.squish }
+      before_create { raise_readonly_record! unless (status.blank? || status == "draft") && published_by_duz.blank? && published_at.blank? }
+      before_update { raise_readonly_record! if will_save_change_to_status? || will_save_change_to_published_by_duz? || will_save_change_to_published_at? }
       around_update :with_draft_lock
       around_destroy :with_draft_lock
 
@@ -35,7 +37,6 @@ module Lakeraven
 
       def publish!(by:)
         raise Refused, "publisher is required" if by.to_s.strip.blank?
-
         self.class.transaction(requires_new: true) { publish_locked!(by.to_s) }
         reload
       rescue ActiveRecord::RecordNotUnique
@@ -44,21 +45,19 @@ module Lakeraven
 
       def retire!(by:)
         raise Refused, "publisher is required" if by.to_s.strip.blank?
-
         self.class.transaction(requires_new: true) { retire_locked! }
         reload
       end
 
       def to_fhir
         stored = questionnaire.is_a?(Hash) ? questionnaire : {}
-        stored.merge("resourceType" => "Questionnaire", "status" => status,
-                     "version" => version.to_s, "title" => name)
+        stored.merge("resourceType" => "Questionnaire", "status" => status, "version" => version.to_s, "title" => name)
       end
 
       def readonly? = persisted? && stored_status != "draft"
 
       def update_columns(*)
-        raise(ActiveRecord::ReadOnlyRecord, "#{self.class} is marked as readonly") if persisted?
+        raise_readonly_record! if persisted?
         super
       end
 
@@ -67,6 +66,7 @@ module Lakeraven
       def storable_input
         errors.add(:name, "contains a NUL") if name.to_s.include?("\0")
         return unless questionnaire.is_a?(Hash)
+
         assigned = questionnaire_before_type_cast
         return if storeable_json?(assigned.is_a?(Hash) ? assigned : questionnaire)
 
@@ -79,6 +79,7 @@ module Lakeraven
         when Array then value.all? { |child| storeable_json?(child) }
         when String then !value.include?("\0")
         when Float then value.finite?
+        when Integer then value >= -2**63 && value <= 2**63 - 1
         else true
         end
       end
@@ -88,9 +89,7 @@ module Lakeraven
       end
 
       def refuse_unless_draft_locked!
-        return if self.class.lock.where(id: id).pick(:status) == "draft"
-
-        raise ActiveRecord::ReadOnlyRecord, "#{self.class} is marked as readonly"
+        raise_readonly_record! unless self.class.lock.where(id: id).pick(:status) == "draft"
       end
 
       def stored_status = self.class.where(id: id).pick(:status) || status
@@ -104,6 +103,7 @@ module Lakeraven
         raise Refused, "a newer version is already published" if newer.exists?
 
         now = Time.current
+        @retired_form_id = self.class.where(site_ien: row.site_ien, name: row.name, status: "active").pick(:id)
         self.class.where(site_ien: row.site_ien, name: row.name, status: "active").update_all(status: "retired", updated_at: now)
         n = self.class.where(id: row.id, status: "draft").update_all(status: "active", published_by_duz: by, published_at: now, updated_at: now)
         raise Refused, "only a draft can be published" unless n == 1
@@ -112,7 +112,6 @@ module Lakeraven
       def retire_locked!
         row = self.class.lock.find(id)
         raise Refused, "only an active form can be retired" unless row.status == "active"
-
         n = self.class.where(id: row.id, status: "active").update_all(status: "retired", updated_at: Time.current)
         raise Refused, "only an active form can be retired" unless n == 1
       end
@@ -120,7 +119,6 @@ module Lakeraven
       def locked_family_row!
         site, form_name = self.class.where(id: id).pick(:site_ien, :name)
         raise Refused, "form is missing" if site.nil?
-
         self.class.where(site_ien: site, name: form_name).order(:id).lock.load
         self.class.find(id)
       end
