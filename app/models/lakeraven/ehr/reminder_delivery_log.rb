@@ -9,6 +9,8 @@ module Lakeraven
       self.table_name = "lakeraven_ehr_reminder_delivery_logs"
       UNIQUE_INDEX = "idx_ehr_reminder_logs_appt_starts_stage"
 
+      include ImmutablePersistedRow
+
       def readonly? = persisted?
 
       def self.claim!(appointment_id:, starts_at:, channel:)

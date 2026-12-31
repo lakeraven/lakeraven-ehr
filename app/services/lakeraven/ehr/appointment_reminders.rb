@@ -83,7 +83,8 @@ module Lakeraven
         pref = preference_for(appt[:patient_dfn]) or return
         channel = pref[:channel] || pref["channel"]
         address = pref[:address] || pref["address"]
-        return unless CHANNELS.include?(channel.to_s) && present?(address)
+        return log_site("appointment #{appt[:id]} channel") unless CHANNELS.include?(channel.to_s)
+        return log_site("appointment #{appt[:id]} address") unless present?(address)
 
         send_claimed(site, appt, channel, address)
       rescue StandardError => e
