@@ -43,6 +43,9 @@ Before("@intake_form_authoring") do
 end
 
 After("@intake_form_authoring") do
+  if defined?(Lakeraven::EHR::IntakeForm) && Lakeraven::EHR::IntakeForm.table_exists?
+    Lakeraven::EHR::IntakeForm.delete_all
+  end
   if defined?(Lakeraven::EHR::SignedOnSiteGateway)
     Lakeraven::EHR::SignedOnSiteGateway.reader = nil
   end
@@ -54,14 +57,16 @@ end
 
 Given("a site manager is signed in") do
   post "#{IntakeFormSteps::MOUNT}/test_session",
-       params: { duz: IntakeFormSteps::MANAGER_DUZ, user_type: "user", security_keys: "site_manager" }
+       { duz: IntakeFormSteps::MANAGER_DUZ, user_type: "user", security_keys: "site_manager" }
   assert_includes 200..399, last_response.status, "site manager sign-on failed"
+  assert_equal ["site_manager"], last_request.env["rack.session"]["security_keys"]
 end
 
 Given("a front-desk user is signed in") do
   post "#{IntakeFormSteps::MOUNT}/test_session",
-       params: { duz: "207", user_type: "user", user_name: "PROFILE,REG", security_keys: "registration_menu" }
+       { duz: "207", user_type: "user", user_name: "PROFILE,REG", security_keys: "registration_menu" }
   assert_includes 200..399, last_response.status, "front-desk sign-on failed"
+  assert_equal ["registration_menu"], last_request.env["rack.session"]["security_keys"]
 end
 
 Given("an active intake form {string} version {int} exists for this site") do |name, version|
@@ -93,7 +98,7 @@ When("the site manager authors a new draft version from that form") do
   get "#{IntakeFormSteps::BASE}/new?from=#{@active_intake_form.id}"
   assert_equal 200, last_response.status
   post IntakeFormSteps::BASE,
-       params: { intake_form: { name: @active_intake_form.name, questionnaire: questionnaire_with_weight.to_json } }
+       { intake_form: { name: @active_intake_form.name, questionnaire: questionnaire_with_weight.to_json } }
   assert_includes 300..399, last_response.status
   @draft_intake_form = Lakeraven::EHR::IntakeForm.order(:version).last
 end
@@ -113,7 +118,7 @@ When("the site manager attempts to change the published questionnaire") do
     @publish_refused = true
   end
   patch "#{IntakeFormSteps::BASE}/#{@published_intake_form.id}",
-        params: { intake_form: { questionnaire: sample_questionnaire.to_json } }
+        { intake_form: { questionnaire: sample_questionnaire.to_json } }
   @http_refused = last_response.status
 end
 
