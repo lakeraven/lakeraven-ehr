@@ -48,7 +48,7 @@ module Lakeraven
           id: SecureRandom.uuid,
           export_type: params[:export_type] || "patient",
           status: "pending",
-          request_url: request.original_url,
+          request_url: kickoff_request_url,
           output_format: "application/fhir+ndjson",
           client_id: export_owner_identity,
           type_filters: requested_type_param
@@ -165,12 +165,25 @@ module Lakeraven
         {
           "type" => file[:resource_type] || file[:type],
           "file_type" => file[:type],
-          "url" => export_file_url(export_id: export.id, file_name: name),
+          "url" => export_file_url(export_id: export.id, file_name: name, **download_url_options),
           "count" => file[:count] || 0,
           "file_name" => name,
           "content" => file[:content]
         }
       end
+
+      # While the host forces TLS a download URL is https, however the request arrived.
+      def download_url_options
+        tls_forced? ? { protocol: "https" } : {}
+      end
+
+      # The manifest's `request`. Only the scheme changes; host, path and query stay.
+      def kickoff_request_url
+        url = request.original_url
+        tls_forced? ? url.sub(/\Ahttp:/i, "https:") : url
+      end
+
+      def tls_forced? = Rails.application.config.force_ssl == true
     end
   end
 end

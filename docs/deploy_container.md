@@ -54,3 +54,4 @@ The Terraform that deploys this image lives with the deployment infrastructure, 
 It creates an EC2 host that runs this image with Docker, and an encrypted RDS PostgreSQL instance.
 The database password is RDS-managed in Secrets Manager, and so is `SECRET_KEY_BASE`.
 Put a TLS load balancer in front of the host and leave `RAILS_FORCE_SSL` unset.
+The (d)(9) trusted-connection checklist is in [trusted-connection.md](trusted-connection.md).
