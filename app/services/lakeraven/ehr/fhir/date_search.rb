@@ -10,11 +10,13 @@ module Lakeraven
       # A served Period is the range from start to end, open where it has no
       # end. Comparisons follow the table in R4's "date" search section: eq
       # means the value's range holds the resource's, and gt, lt, ge, le, sa
-      # and eb compare the two ranges. A date with no time zone is read in the
-      # server's zone. `ap` has no defined width, so it is not offered.
+      # and eb compare the two ranges. `ap` matches a served range that
+      # overlaps the value's range widened on both sides by 10% of the gap
+      # from now to that range (R4); the margin is 0 when now is inside it.
+      # A date with no time zone is read in the server's zone.
       class DateSearch
         PATTERN = /\A(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?)?)?\z/
-        PREFIXES = %w[eq ne gt lt ge le sa eb].freeze
+        PREFIXES = %w[eq ne gt lt ge le sa eb ap].freeze
         FORMS = "a date such as 2024, 2024-03, 2024-03-15 or 2024-03-15T10:00:00Z, " \
                 "after an optional prefix: #{PREFIXES.join(', ')}".freeze
 
@@ -85,12 +87,15 @@ module Lakeraven
           when "le" then served.begin < @range.begin || within?(served)
           when "sa" then served.begin >= @range.end
           when "eb" then served.end <= @range.begin
+          when "ap" then overlaps?(served)
           end
         end
 
         # The earliest instant a match can begin at, or nil when the prefix
-        # sets no such bound (ne, lt, le, eb).
+        # sets no such bound (ne, lt, le, eb). `ap` starts at the widened range.
         def lower_bound
+          return @range.begin - ap_margin if @prefix == "ap"
+
           @range.begin if %w[eq ge gt sa].include?(@prefix)
         end
 
@@ -98,6 +103,21 @@ module Lakeraven
 
         def within?(served)
           served.begin >= @range.begin && served.end <= @range.end
+        end
+
+        def overlaps?(served)
+          margin = ap_margin
+          served.begin < @range.end + margin && served.end > @range.begin - margin
+        end
+
+        # 10% of the gap from now to the nearer end of the range, or 0 when
+        # now is inside it.
+        def ap_margin
+          now = Time.current
+          return 0 if now >= @range.begin && now < @range.end
+
+          gap = now < @range.begin ? @range.begin - now : now - @range.end
+          gap * 0.1
         end
       end
     end

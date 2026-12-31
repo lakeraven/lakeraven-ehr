@@ -39,7 +39,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_equal %w[3], JSON.parse(response.body)["entry"].map { |e| e.dig("resource", "id") }
       assert_refused("Patient", birthdate: "yesterday")
       assert_refused("Patient", birthdate: "1990-13-01")
-      assert_refused("Patient", birthdate: "ap1990")
+      assert_equal %w[3], search_ids("Patient", birthdate: "ap1990")
+      assert_refused("Patient", birthdate: "zz1990")
     },
     %w[Patient gender] => lambda {
       assert_equal %w[2], search_ids("Patient", gender: "male")
