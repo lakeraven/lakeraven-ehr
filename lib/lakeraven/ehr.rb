@@ -4,6 +4,9 @@ require "doorkeeper"
 require "jwt"
 require "lakeraven/ehr/version"
 require "lakeraven/ehr/rpms_sessions"
+require "lakeraven/ehr/reminder_delivery"
+require "lakeraven/ehr/reminder_delivery/fake_adapter"
+require "lakeraven/ehr/reminder_preferences/in_memory"
 require "lakeraven/ehr/engine"
 
 module Lakeraven
@@ -80,6 +83,14 @@ module Lakeraven
       # accepts the demo's terms. Off unless DEMO_MODE is exactly "1", so a
       # real deployment never shows it.
       attr_accessor :demo_mode
+
+      # Site id => { name:, phone:, lead_hours:, resource_ids: }. Empty: no reminders.
+      attr_accessor :reminder_sites
+      # Host delivery adapter (`deliver(channel:, address:, template_id:, variables:)`). nil: send nothing.
+      attr_accessor :reminder_delivery
+      # Host preference source (`for(dfn)` => { channel:, address: }). nil: send nothing.
+      attr_accessor :reminder_preference_source
+
       # Per-deployment wording and links for the demo terms page (#1306), from
       # DEMO_TERMS_KIND ("public" or "reviewer"), DEMO_TERMS_URL (the full
       # terms) and DEMO_FEEDBACK_URL (where visitors leave feedback). All
@@ -130,6 +141,9 @@ module Lakeraven
         }
         @eligibility_adapter = MockEligibilityAdapter.new
         @backend = :rpms
+        @reminder_sites = {}
+        @reminder_delivery = nil
+        @reminder_preference_source = nil
       end
 
       private

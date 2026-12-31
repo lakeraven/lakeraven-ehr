@@ -138,6 +138,10 @@ The chart's FHIR form (`.json`, `?_format=json`, `Accept: application/fhir+json`
 `/ccda_imports` also needs `fhir_api`, as inbound C-CDA drops Part 2 labels today.
 `/metadata` and SMART discovery stay open.
 
+## Appointment reminders
+
+Set `reminder_sites` (name, phone, positive Integer `lead_hours`, `resource_ids`), `reminder_delivery`, and `reminder_preference_source`. Schedule `AppointmentReminderJob` hourly per site. The host supplies the RPMS connection the job reads through: the web process keeps no shared client. Only `ReminderDelivery::FakeAdapter` ships.
+
 ## Contributing
 Contribution directions go here.
 
