@@ -1,0 +1,17 @@
+<% page_title "Intake forms" %>
+<%= page_header "Intake forms", "Author and version this site's intake questionnaires." do %>
+  <%= link_to "New intake form", new_intake_form_path, class: "button-primary" %>
+<% end %>
+<%= flash_alert id: "intake-forms-alert" %>
+<% if @forms.empty? %>
+  <%= empty_state "No intake forms are on file." %>
+<% else %>
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>Version</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      <% @forms.each do |form| %>
+        <tr><td><%= form.name %></td><td><%= form.version %></td><td><%= status_badge(form.status, form.status.capitalize) %></td><td><%= link_to "View", intake_form_path(form) %></td></tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>

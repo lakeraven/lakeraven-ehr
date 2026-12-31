@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -132,6 +132,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
     t.index [ "accessed_by" ], name: "index_lakeraven_ehr_emergency_accesses_on_accessed_by"
     t.index [ "expires_at" ], name: "index_lakeraven_ehr_emergency_accesses_on_expires_at"
     t.index [ "patient_dfn" ], name: "index_lakeraven_ehr_emergency_accesses_on_patient_dfn"
+  end
+
+  create_table "lakeraven_ehr_intake_forms", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "name", null: false
+    t.datetime "published_at"
+    t.string "published_by_duz"
+    t.jsonb "questionnaire", null: false
+    t.integer "site_ien", null: false
+    t.string "status", default: "draft", null: false
+    t.datetime "updated_at", null: false
+    t.integer "version", null: false
+    t.index [ "site_ien", "name" ], name: "index_lakeraven_ehr_intake_forms_one_active", unique: true, where: "((status)::text = 'active'::text)"
+    t.index [ "site_ien", "name", "version" ], name: "index_lakeraven_ehr_intake_forms_site_name_version", unique: true
+    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying, 'active'::character varying, 'retired'::character varying]::text[])", name: "intake_forms_status"
+    t.check_constraint "version > 0", name: "intake_forms_version_positive"
+    t.check_constraint "status::text = 'draft'::text OR published_by_duz IS NOT NULL AND published_at IS NOT NULL", name: "intake_forms_published_columns"
   end
 
   create_table "lakeraven_ehr_kiosk_locks", force: :cascade do |t|
