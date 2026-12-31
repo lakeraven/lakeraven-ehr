@@ -102,19 +102,19 @@ module Lakeraven
       end
 
       test "rescheduled appointment receives a reminder for the new time and none for the old" do
-        new_start = Time.new(2027, 2, 3, 11, 0)
+        new_start = Time.new(2027, 2, 3, 9, 30)
         listing = [ synthetic_appointment(start_time: new_start) ]
 
         with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: listing) { run_reminders }
 
         assert_equal 1, reminder_adapter.deliveries.length
-        assert_equal expected_variables.merge(time: "11:00"), reminder_adapter.deliveries.first[:variables]
-        assert ReminderDeliveryLog.exists?(starts_at: "2027-02-03T11:00", stage: "attempt")
+        assert_equal expected_variables.merge(time: "09:30"), reminder_adapter.deliveries.first[:variables]
+        assert ReminderDeliveryLog.exists?(starts_at: "2027-02-03T09:30", stage: "attempt")
         refute ReminderDeliveryLog.exists?(starts_at: STARTS_AT_LABEL)
       end
 
       test "rescheduled listing after first reminder sends exactly one more for the new time" do
-        rescheduled_start = Time.new(2027, 2, 3, 11, 0)
+        rescheduled_start = Time.new(2027, 2, 3, 9, 30)
         listings = [ synthetic_appointment ]
 
         with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: listings) do
@@ -125,7 +125,7 @@ module Lakeraven
 
         assert_equal 2, reminder_adapter.deliveries.length
         times = reminder_adapter.deliveries.map { |d| d[:variables][:time] }
-        assert_equal %w[09:00 11:00], times
+        assert_equal %w[09:00 09:30], times
       end
 
       test "reminds appointment starting exactly lead_hours after the site clock" do
@@ -271,10 +271,16 @@ module Lakeraven
       test "gateway error on any resource sends nothing for the site and writes no log row" do
         second = synthetic_resource(id: 999, name: "SECOND RESOURCE")
         install_example_clinic_site(resource_ids: [ RESOURCE_ID, 999 ])
-        restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| [ synthetic_resource, second ] }
+        primary = synthetic_resource
+        resource_rows = [ primary, second ]
+        second_name = second[:name]
+        patient_name = PATIENT_NAME
+        listed = [ synthetic_appointment ]
+        restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| resource_rows }
         restore_appointments = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :appointments) do |resource:, **|
-          raise RpmsRpc::Client::RpcError, "failed for #{PATIENT_NAME}" if resource == second[:name]
-          [ synthetic_appointment ]
+          raise RpmsRpc::Client::RpcError, "failed for #{patient_name}" if resource == second_name
+
+          listed
         end
         log_io = capture_reminder_log { |_| run_reminders }
         assert_empty reminder_adapter.deliveries

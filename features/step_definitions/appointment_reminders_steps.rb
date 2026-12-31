@@ -33,15 +33,17 @@ end
 def install_scheduling_stubs!
   if @reminder_rpc_error
     err = @reminder_rpc_error
-    restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| @reminder_resources }
+    resources = @reminder_resources
+    restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| resources }
     restore_appointments = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :appointments) { |**| raise err }
     @scheduling_stub_restore = lambda {
       restore_appointments&.call
       restore_resources&.call
     }
   else
-    restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| @reminder_resources }
+    resources = @reminder_resources
     listed = @reminder_appointments
+    restore_resources = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :resources) { |*| resources }
     restore_appointments = StubHelpers.install_singleton_method(RpmsRpc::Scheduling, :appointments) { |**| listed.map(&:dup) }
     @scheduling_stub_restore = lambda {
       restore_appointments&.call
