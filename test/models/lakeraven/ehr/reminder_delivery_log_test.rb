@@ -65,6 +65,13 @@ module Lakeraven
         row.reload
         assert_equal "attempted", row.outcome
       end
+
+      test "persisted row raises ReadOnlyRecord on delete" do
+        row = ReminderDeliveryLog.create!(attempt_attrs)
+        assert_raises(ActiveRecord::ReadOnlyRecord) { row.delete }
+        row.reload
+        assert row.persisted?
+      end
     end
   end
 end

@@ -518,6 +518,43 @@ module Lakeraven
         end
       end
 
+      test "unknown preference channel logs appointment id and channel without address or patient data" do
+        secret_address = "505-555-0199"
+        Lakeraven::EHR.configuration.reminder_preference_source =
+          ReminderPreferences::InMemory.new(PATIENT_DFN => { channel: :sms, address: secret_address })
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_equal 0, ReminderDeliveryLog.count
+          assert_appointment_reminder_issue_line(log_io, issue: "channel", secret: secret_address)
+        end
+      end
+
+      test "blank preference address logs appointment id and address without address or patient data" do
+        Lakeraven::EHR.configuration.reminder_preference_source =
+          ReminderPreferences::InMemory.new(PATIENT_DFN => { channel: :text, address: "" })
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_equal 0, ReminderDeliveryLog.count
+          assert_appointment_reminder_issue_line(log_io, issue: "address", secret: PATIENT_TEXT)
+        end
+      end
+
+      test "nil preference logs nothing about that appointment" do
+        install_reminder_adapters(preference_for: nil)
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_equal 0, ReminderDeliveryLog.count
+          appointment_lines = log_lines(log_io).grep(/\[appointment_reminders\]/).grep(/#{APPOINTMENT_ID}/)
+          assert_empty appointment_lines
+          refute_includes log_io.string, PATIENT_NAME
+          refute_includes log_io.string, PATIENT_DFN.to_s
+          refute_includes log_io.string, PATIENT_TEXT
+        end
+      end
+
       private
 
       def install_preference_source_for_any_dfn
@@ -541,6 +578,16 @@ module Lakeraven
           refute_includes line, PATIENT_DFN.to_s
           refute_includes line, PATIENT_TEXT
         end
+      end
+
+      def assert_appointment_reminder_issue_line(io, issue:, secret:)
+        lines = log_lines(io).grep(/\[appointment_reminders\]/)
+        line = lines.find { |l| l.include?(APPOINTMENT_ID.to_s) && l.include?(issue) }
+        assert line, "expected [appointment_reminders] line with appointment #{APPOINTMENT_ID} and #{issue}, got: #{lines.inspect}"
+        assert_reminder_logs_safe(io)
+        refute_includes line, secret
+        refute_includes line, PATIENT_NAME
+        refute_includes line, PATIENT_DFN.to_s
       end
     end
   end
