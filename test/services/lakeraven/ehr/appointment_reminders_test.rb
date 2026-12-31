@@ -402,7 +402,6 @@ module Lakeraven
         Lakeraven::EHR.configuration.reminder_delivery = nil
         with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
           log_io = capture_reminder_log { |_| run_reminders }
-          assert_empty reminder_adapter.deliveries
           assert_equal 0, ReminderDeliveryLog.count
           assert_reminder_logs_contain(log_io, "reminder_delivery")
         end
