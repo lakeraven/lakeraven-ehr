@@ -361,6 +361,188 @@ module Lakeraven
         end
         assert_equal "failed", ReminderDeliveryLog.find_by!(stage: "result").outcome
       end
+
+      test "invalid string lead_hours logs lead_hours" do
+        install_example_clinic_site(lead_hours: "24")
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_reminder_logs_contain(log_io, "lead_hours")
+        end
+      end
+
+      test "blank site name logs name" do
+        install_example_clinic_site(name: "  ")
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_reminder_logs_contain(log_io, "name")
+        end
+      end
+
+      test "blank site phone logs phone" do
+        install_example_clinic_site(phone: "  ")
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_reminder_logs_contain(log_io, "phone")
+        end
+      end
+
+      test "empty resource_ids logs resource_ids" do
+        install_example_clinic_site(resource_ids: [])
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_reminder_logs_contain(log_io, "resource_ids")
+        end
+      end
+
+      test "nil reminder_delivery logs reminder_delivery" do
+        Lakeraven::EHR.configuration.reminder_delivery = nil
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_equal 0, ReminderDeliveryLog.count
+          assert_reminder_logs_contain(log_io, "reminder_delivery")
+        end
+      end
+
+      test "nil reminder_preference_source logs reminder_preference_source" do
+        Lakeraven::EHR.configuration.reminder_preference_source = nil
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          assert_equal 0, ReminderDeliveryLog.count
+          assert_reminder_logs_contain(log_io, "reminder_preference_source")
+        end
+      end
+
+      test "unknown site id logs not configured" do
+        unknown = "NO SUCH SITE"
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders(unknown) }
+          assert_empty reminder_adapter.deliveries
+          assert_reminder_logs_contain(log_io, "not configured", site_id: unknown)
+        end
+      end
+
+      [ [ "101" ], [ 101, "102" ] ].each do |bad_resource_ids|
+        test "non-integer resource_ids #{bad_resource_ids.inspect} sends nothing and logs resource_ids" do
+          install_example_clinic_site(resource_ids: bad_resource_ids)
+          with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+            log_io = capture_reminder_log { |_| run_reminders }
+            assert_empty reminder_adapter.deliveries
+            assert_reminder_logs_contain(log_io, "resource_ids")
+          end
+        end
+      end
+
+      test "gateway missing configured resource id logs id while other reminders still send" do
+        missing_id = 999
+        install_example_clinic_site(resource_ids: [ RESOURCE_ID, missing_id ])
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_equal 1, reminder_adapter.deliveries.length
+          assert_reminder_logs_contain(log_io, missing_id.to_s)
+        end
+      end
+
+      test "gateway missing all configured resource ids sends nothing and logs the ids" do
+        missing_ids = [ 888, 999 ]
+        install_example_clinic_site(resource_ids: missing_ids)
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_empty reminder_adapter.deliveries
+          missing_ids.each { |id| assert_reminder_logs_contain(log_io, id.to_s) }
+        end
+      end
+
+      test "appointment id zero sends nothing and writes no log row" do
+        install_preference_source_for_any_dfn
+        with_scheduling_reminder_stubs(
+          resources: [ synthetic_resource ],
+          appointments: [ synthetic_appointment(id: 0) ]
+        ) do
+          run_reminders
+        end
+        assert_empty reminder_adapter.deliveries
+        assert_equal 0, ReminderDeliveryLog.count
+      end
+
+      test "patient_dfn zero sends nothing and writes no log row" do
+        install_preference_source_for_any_dfn
+        with_scheduling_reminder_stubs(
+          resources: [ synthetic_resource ],
+          appointments: [ synthetic_appointment(patient_dfn: 0) ]
+        ) do
+          run_reminders
+        end
+        assert_empty reminder_adapter.deliveries
+        assert_equal 0, ReminderDeliveryLog.count
+      end
+
+      test "failed delivery answer logs appointment id and outcome" do
+        Lakeraven::EHR.configuration.reminder_delivery =
+          Lakeraven::EHR::ReminderDelivery::FakeAdapter.new(answer: :failed)
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_equal 1, reminder_adapter.deliveries.length
+          assert_reminder_logs_contain(log_io, APPOINTMENT_ID.to_s)
+          assert_includes log_io.string, "failed"
+        end
+      end
+
+      test "refused delivery answer logs appointment id and outcome" do
+        Lakeraven::EHR.configuration.reminder_delivery =
+          Lakeraven::EHR::ReminderDelivery::FakeAdapter.new(answer: :refused)
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_equal 1, reminder_adapter.deliveries.length
+          assert_reminder_logs_contain(log_io, APPOINTMENT_ID.to_s)
+          assert_includes log_io.string, "refused"
+        end
+      end
+
+      test "adapter raising logs appointment id and failed without exception message" do
+        broken = Class.new do
+          def deliver(**_kwargs)
+            raise StandardError, "carrier down"
+          end
+        end.new
+        Lakeraven::EHR.configuration.reminder_delivery = broken
+        with_scheduling_reminder_stubs(resources: [ synthetic_resource ], appointments: [ synthetic_appointment ]) do
+          log_io = capture_reminder_log { |_| run_reminders }
+          assert_reminder_logs_contain(log_io, APPOINTMENT_ID.to_s)
+          assert_includes log_io.string, "failed"
+          refute_includes log_io.string, "carrier down"
+        end
+      end
+
+      private
+
+      def install_preference_source_for_any_dfn
+        source = Object.new
+        source.define_singleton_method(:for) { |_| { channel: :text, address: PATIENT_TEXT } }
+        Lakeraven::EHR.configuration.reminder_preference_source = source
+      end
+
+      def assert_reminder_logs_contain(io, substring, site_id: SITE_EXAMPLE)
+        lines = log_lines(io).grep(/\[appointment_reminders\]/)
+        assert lines.any?, "expected [appointment_reminders] log lines, got: #{io.string.inspect}"
+        assert_includes io.string, substring
+        assert_reminder_logs_safe(io, site_id: site_id)
+      end
+
+      def assert_reminder_logs_safe(io, site_id: SITE_EXAMPLE)
+        lines = log_lines(io).grep(/\[appointment_reminders\]/)
+        lines.each do |line|
+          assert_includes line, site_id
+          refute_includes line, PATIENT_NAME
+          refute_includes line, PATIENT_DFN.to_s
+          refute_includes line, PATIENT_TEXT
+        end
+      end
     end
   end
 end
