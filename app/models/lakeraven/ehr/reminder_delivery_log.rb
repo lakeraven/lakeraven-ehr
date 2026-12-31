@@ -2,6 +2,9 @@
 
 module Lakeraven
   module EHR
+    # Two rows per appointment start time: an "attempt" claimed before send,
+    # so a failed, refused, or interrupted delivery is not retried, and a
+    # "result" written when the adapter answers. At most one attempt per time.
     class ReminderDeliveryLog < ApplicationRecord
       self.table_name = "lakeraven_ehr_reminder_delivery_logs"
       UNIQUE_INDEX = "idx_ehr_reminder_logs_appt_starts_stage"

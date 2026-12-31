@@ -140,7 +140,32 @@ The chart's FHIR form (`.json`, `?_format=json`, `Accept: application/fhir+json`
 
 ## Appointment reminders
 
-Set `reminder_sites` (name, phone, positive Integer `lead_hours`, `resource_ids`), `reminder_delivery`, and `reminder_preference_source`. Schedule `AppointmentReminderJob` hourly per site. The host supplies the RPMS connection the job reads through: the web process keeps no shared client. Only `ReminderDelivery::FakeAdapter` ships.
+Set `reminder_delivery`, `reminder_preference_source`, and `reminder_sites`. Each site names four keys:
+
+```ruby
+config.reminder_sites = {
+  "EXAMPLE CLINIC" => {
+    name: "Example Clinic",
+    phone: "505-555-0100",
+    lead_hours: 24,
+    resource_ids: [ 101 ]
+  }
+}
+config.reminder_delivery = HostReminderAdapter.new
+config.reminder_preference_source = HostReminderPreferences.new
+```
+
+The job needs an authenticated RPMS connection for a named service account (ADR 0011 section 6, ADR 0013 decision 4). The engine does not sign one on yet.
+
+The host runs it hourly per site as:
+
+```ruby
+RpmsRpc.with_client(service_account_client) { Lakeraven::EHR::AppointmentReminderJob.perform_now("site id") }
+```
+
+Use `perform_now`, because a queued job runs outside the scope. Never set a global `RpmsRpc.configure` client for this; it turns off per-user connections. Without a connection the run sends nothing and logs.
+
+A reminder is attempted at most once per appointment time: a failed, refused or interrupted delivery is not retried. Each attempt writes an "attempt" row and, when the adapter answers, a "result" row. Only `ReminderDelivery::FakeAdapter` ships.
 
 ## Contributing
 Contribution directions go here.
