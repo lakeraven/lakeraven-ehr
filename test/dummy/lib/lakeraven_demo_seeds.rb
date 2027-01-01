@@ -35,7 +35,7 @@ module LakeravenDemoSeeds
       ssn: "900-00-0102",
       problems: [
         { ien: 21, status: "A", icd_code: "I10",   description: "Essential hypertension" },
-        { ien: 22, status: "A", icd_code: "N18.3", description: "Chronic kidney disease, stage 3" }
+        { ien: 22, status: "A", icd_code: "N18.30", description: "Chronic kidney disease, stage 3" }
       ],
       medications: [
         { id: "21", name: "Lisinopril 20mg", sig: "1 tab PO daily", status: "ACTIVE" },
@@ -118,7 +118,7 @@ module LakeravenDemoSeeds
       problems: [
         { ien: 71, status: "A", icd_code: "E11.9",  description: "Type 2 diabetes mellitus" },
         { ien: 72, status: "A", icd_code: "I10",    description: "Essential hypertension" },
-        { ien: 73, status: "A", icd_code: "N18.3",  description: "Chronic kidney disease, stage 3" }
+        { ien: 73, status: "A", icd_code: "N18.30",  description: "Chronic kidney disease, stage 3" }
       ],
       medications: [
         { id: "71", name: "Metformin 500mg",   sig: "1 tab PO daily",  status: "ACTIVE" },
@@ -215,6 +215,16 @@ module LakeravenDemoSeeds
   def seed_chart(rpms, dfn, problems:, allergies:, vitals:, medications:, appointment_on:, visit:)
     rpms.answer(RpmsRpc::Problem, :for_patient, dfn,
       with: problems.map { |row| row.merge(ien: row[:ien].to_s, inactive_icd: false) })
+    # The IHS integrated read, which carries the ICD-10 code ORQQPL LIST omits.
+    # One answer for every patient, so a test can answer it afresh for any DFN.
+    integrated = rpms.state[:integrated_problems]
+    unless integrated
+      integrated = rpms.state[:integrated_problems] = {}
+      rpms.answer(RpmsRpc::Problem, :integrated) { |patient_dfn, **| (integrated[patient_dfn.to_s] || []).map(&:dup) }
+    end
+    integrated[dfn.to_s] = problems.map do |row|
+      { ien: row[:ien].to_i, narrative: "#{row[:description]} | ", icd_code: row[:icd_code], status: "CHRONIC" }
+    end
     rows = allergies.map { |row| row.slice(:ien, :allergen, :severity).merge(ien: row[:ien].to_s, signs: nil, altered: false) }
     rpms.answer(RpmsRpc::Allergy, :assessment, dfn, with: { assessed: rows.any?, nka: false, allergies: rows })
     rpms.answer(RpmsRpc::Vital, :for_patient, dfn, with: vitals.map(&:dup))

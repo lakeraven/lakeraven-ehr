@@ -24,6 +24,166 @@ module Lakeraven
         assert_equal "E11.9", result.first[:icd_code]
       end
 
+      # --- read: ICD-10 code from the IHS integrated read (#1305) ---
+      #
+      # On RPMS, ORQQPL LIST (Problem.for_patient) answers piece 4 as
+      # "Invalid Code (not found in the ICD-9-CM system)", so the gem returns
+      # icd_code: nil on every row. BGOPROB GET (Problem.integrated) answers the
+      # same problems, keyed by the same IEN (an Integer there, a String in
+      # ORQQPL), with the ICD-10 code. The gateway lists ORQQPL's rows and takes
+      # each row's code from the integrated read.
+
+      ORQQPL_UNCODED = [
+        { ien: "4", icd_code: nil, description: "Type 2 diabetes mellitus", status: "A", inactive_icd: true },
+        { ien: "5", icd_code: nil, description: "Essential hypertension", status: "A", inactive_icd: true },
+        { ien: "6", icd_code: nil, description: "Chest wall pain", status: "I", inactive_icd: true }
+      ].freeze
+
+      def answer_orqqpl(rows = ORQQPL_UNCODED)
+        RpmsStandIn.answer(RpmsRpc::Problem, :for_patient, 4, with: rows.map(&:dup))
+      end
+
+      def answer_integrated(rows = nil, &block)
+        block ||= ->(*, **) { rows.map(&:dup) }
+        RpmsStandIn.answer(RpmsRpc::Problem, :integrated, &block)
+      end
+
+      def integrated_row(ien, code, narrative)
+        { ien: ien, narrative: "#{narrative} | ", icd_code: code, status: "CHRONIC" }
+      end
+
+      def by_ien(result)
+        result.to_h { |row| [ row[:ien].to_s, row ] }
+      end
+
+      test "for_patient fills an uncoded ORQQPL row with the integrated read's ICD-10 code" do
+        answer_orqqpl
+        answer_integrated([ integrated_row(4, "E11.9", "Type 2 diabetes mellitus"),
+                            integrated_row(5, "I10", "Essential hypertension"),
+                            integrated_row(6, "R07.89", "Chest wall pain") ])
+
+        rows = by_ien(ConditionGateway.for_patient(4))
+
+        assert_equal "E11.9", rows["4"][:icd_code]
+        assert_equal :coded, rows["4"][:icd_status]
+        assert_equal "R07.89", rows["6"][:icd_code], "an inactive problem is matched too"
+      end
+
+      test "for_patient drops the trailing dot RPMS stores on an ICD-10 category" do
+        answer_orqqpl
+        answer_integrated([ integrated_row(5, "I10.", "Essential hypertension") ])
+
+        rows = by_ien(ConditionGateway.for_patient(4))
+
+        assert_equal "I10", rows["5"][:icd_code]
+        assert_equal :coded, rows["5"][:icd_status]
+      end
+
+      test "for_patient keeps ORQQPL's list, order and status" do
+        answer_orqqpl
+        answer_integrated([ integrated_row(6, "R07.89", "Chest wall pain"),
+                            integrated_row(4, "E11.9", "Type 2 diabetes mellitus"),
+                            integrated_row(5, "I10", "Essential hypertension") ])
+
+        result = ConditionGateway.for_patient(4)
+
+        assert_equal %w[4 5 6], result.map { |row| row[:ien].to_s }
+        assert_equal %w[A A I], result.map { |row| row[:status] }
+        assert_equal [ "Type 2 diabetes mellitus", "Essential hypertension", "Chest wall pain" ],
+                     result.map { |row| row[:description] }
+      end
+
+      test "for_patient asks the integrated read for every status" do
+        answer_orqqpl
+        answer_integrated([])
+
+        ConditionGateway.for_patient(4)
+
+        calls = RpmsStandIn.calls(RpmsRpc::Problem, :integrated)
+        assert_equal 1, calls.length, "the integrated read is asked once per problem list"
+        assert_equal "4", calls.first[:args].first.to_s
+        assert_equal({ statuses: "ASEORIP" }, calls.first[:kwargs])
+      end
+
+      test "for_patient marks a problem not coded when the integrated row has no code" do
+        answer_orqqpl
+        answer_integrated([ integrated_row(4, "", "Type 2 diabetes mellitus"),
+                            integrated_row(5, nil, "Essential hypertension") ])
+
+        rows = by_ien(ConditionGateway.for_patient(4))
+
+        [ "4", "5" ].each do |ien|
+          assert rows[ien][:icd_code].blank?, "problem #{ien} has no code"
+          assert_equal :not_coded, rows[ien][:icd_status], "problem #{ien}"
+        end
+      end
+
+      test "for_patient keeps ORQQPL's own code when the integrated row has none" do
+        answer_orqqpl([ { ien: "4", icd_code: "E11.9", description: "Type 2 diabetes mellitus", status: "A", inactive_icd: false } ])
+        answer_integrated([ integrated_row(4, "", "Type 2 diabetes mellitus") ])
+
+        row = ConditionGateway.for_patient(4).first
+
+        assert_equal "E11.9", row[:icd_code]
+        assert_equal :coded, row[:icd_status]
+      end
+
+      test "for_patient still lists the problems when the integrated read fails, and says the code could not be read" do
+        answer_orqqpl
+        answer_integrated { |*, **| raise RpmsRpc::Client::RpcError, "BGOPROB GET failed" }
+
+        result = ConditionGateway.for_patient(4)
+
+        assert_equal %w[4 5 6], result.map { |row| row[:ien].to_s }
+        result.each do |row|
+          assert_nil row[:icd_code]
+          assert_equal :unreadable, row[:icd_status], "a failed code read is not 'not coded'"
+        end
+      end
+
+      test "for_patient treats an integrated answer that is not a list as unreadable" do
+        answer_orqqpl
+        answer_integrated { |*, **| "-1^error" }
+
+        result = ConditionGateway.for_patient(4)
+
+        assert_equal 3, result.length
+        assert_equal [ :unreadable ], result.map { |row| row[:icd_status] }.uniq
+      end
+
+      test "for_patient keeps ORQQPL's own code when the integrated read fails" do
+        answer_orqqpl([ { ien: "4", icd_code: "E11.9", description: "Type 2 diabetes mellitus", status: "A", inactive_icd: false } ])
+        answer_integrated { |*, **| raise RpmsRpc::Client::RpcError, "BGOPROB GET failed" }
+
+        row = ConditionGateway.for_patient(4).first
+
+        assert_equal "E11.9", row[:icd_code]
+        assert_equal :coded, row[:icd_status]
+      end
+
+      test "for_patient says the code could not be read for a problem the integrated read does not list" do
+        answer_orqqpl
+        answer_integrated([ integrated_row(4, "E11.9", "Type 2 diabetes mellitus") ])
+
+        rows = by_ien(ConditionGateway.for_patient(4))
+
+        assert_equal :coded, rows["4"][:icd_status]
+        [ "5", "6" ].each do |ien|
+          assert_nil rows[ien][:icd_code]
+          assert_equal :unreadable, rows[ien][:icd_status], "problem #{ien} is missing from the integrated read"
+        end
+      end
+
+      test "for_patient never takes a code from the problem's text" do
+        answer_orqqpl([ { ien: "4", icd_code: nil, description: "Type 2 diabetes mellitus (E11.9)", status: "A", inactive_icd: true } ])
+        answer_integrated([ { ien: 4, narrative: "Type 2 diabetes mellitus (E11.9) | ", icd_code: "", status: "CHRONIC" } ])
+
+        row = ConditionGateway.for_patient(4).first
+
+        assert row[:icd_code].blank?
+        assert_equal :not_coded, row[:icd_status]
+      end
+
       # --- write: add / update / delete ---
 
       # rpms-rpc#693: Problem.add, update and delete file through BGOPROB SET / DEL

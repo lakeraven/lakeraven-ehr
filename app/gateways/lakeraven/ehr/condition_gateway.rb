@@ -31,9 +31,111 @@ module Lakeraven
         "refused: condition could not be classified against ICD-10-CM F10-F19; " \
         "not written to the shared RPMS problem list".freeze
 
+      # Every problem status, so inactive and personal-history problems match.
+      INTEGRATED_STATUSES = "ASEORIP"
+
+      # ORQQPL LIST answers "Invalid Code (not found in the ICD-9-CM system)"
+      # as the code on RPMS, so the ICD-10 code comes from the integrated read
+      # (BGOPROB GET), matched by IEN. A failed code read leaves the row
+      # :unreadable, never :not_coded: absence of data never verifies.
       def self.for_patient(dfn)
-        RpmsRpc::Problem.for_patient(dfn.to_s)
+        list = RpmsRpc::Problem.for_patient(dfn.to_s)
+        return list unless list.is_a?(Array)
+
+        codes = integrated_codes(dfn)
+        list.map { |row| with_icd_code(row, codes) }
       end
+
+      # IEN => [:code, "I10"] | [:blank] | [:unusable]. nil when the read
+      # failed or did not answer a list; a non-list answer is logged by its
+      # class only. A value that is not ICD-10-CM shaped ("-1",
+      # "Invalid Code (...)") is never shown. An IEN listed twice with
+      # answers that differ is unusable.
+      def self.integrated_codes(dfn)
+        rows = RpmsRpc::Problem.integrated(dfn.to_s, statuses: INTEGRATED_STATUSES)
+        unless rows.is_a?(Array)
+          RpmsReadFailure.not_a_list(noun: "problem codes", returned: rows.class)
+                         .log(Rails.logger, "[conditions] integrated code read")
+          return nil
+        end
+
+        rows.each_with_object({}) do |row, by_ien|
+          next unless row.is_a?(Hash)
+
+          ien = row[:ien].to_s
+          found = integrated_value(row[:icd_code])
+          by_ien[ien] = by_ien.key?(ien) && by_ien[ien] != found ? [ :unusable ] : found
+        end
+      rescue *RpmsReadFailure::PASS_THROUGH
+        raise
+      rescue StandardError => e
+        RpmsReadFailure.new(e, noun: "problem codes").log(Rails.logger, "[conditions] integrated code read")
+        nil
+      end
+      private_class_method :integrated_codes
+
+      # Blank only when there is nothing but whitespace. One trailing "." is
+      # dropped ("I10." is I10); anything else, including a lone ".", must be
+      # ICD-10-CM shaped or it is unusable.
+      def self.integrated_value(raw)
+        text = raw.to_s.strip
+        return [ :blank ] if text.empty?
+
+        text = text.delete_suffix(".")
+        icd10_cm_code?(text) ? [ :code, text ] : [ :unusable ]
+      end
+      private_class_method :integrated_value
+
+      def self.with_icd_code(row, codes)
+        return row unless row.is_a?(Hash)
+
+        found = codes && codes[row[:ien].to_s]
+        code, status =
+          if found&.first == :code then [ found.last, :coded ]
+          elsif found&.first == :unusable then [ nil, :unreadable ]
+          elsif (own = usable_own_code(row)) then [ own, :coded ]
+          elsif found && row[:icd_code].to_s.strip.empty? then [ nil, :not_coded ]
+          else [ nil, :unreadable ]
+          end
+        source = row[:icd_code].to_s.strip.presence
+        row.merge(
+          icd_code: code, icd_status: status,
+          icd_code_system: code && Condition::CODE_SYSTEM_URLS["icd10"],
+          source_icd_code: source, source_icd_system: source_icd_system(source)
+        )
+      end
+      private_class_method :with_icd_code
+
+      # ORQQPL's own code, kept as RPMS holds it, under the system its shape
+      # names. ICD-9-CM is checked first so an ICD-9 V code is never ICD-10-CM.
+      def self.source_icd_system(source)
+        if source.nil? then nil
+        elsif ICD9_CM_CODE.match?(source) then ICD9_CM_SYSTEM
+        elsif icd10_cm_code?(source) then Condition::CODE_SYSTEM_URLS["icd10"]
+        end
+      end
+      private_class_method :source_icd_system
+
+      # A blank integrated code with a non-blank ORQQPL code we cannot use
+      # (ICD-9, unshaped, inactive) is :unreadable: RPMS holds something.
+      # ORQQPL's own code counts only when it is ICD-10-CM shaped and the row
+      # is not flagged as an inactive ICD code.
+      def self.usable_own_code(row)
+        own = row[:icd_code].to_s.strip
+        own if row[:inactive_icd] != true && icd10_cm_code?(own)
+      end
+      private_class_method :usable_own_code
+
+      # ICD-10-CM shaped, and not an ICD-9-CM V code ("V15.82", "V58.67"):
+      # every billable ICD-10-CM V code has four characters after the dot.
+      ICD9_V_CODE = /\AV\d{2}(?:\.\d{1,2})?\z/
+      ICD9_CM_CODE = /\A(?:\d{3}(?:\.\d{1,2})?|V\d{2}(?:\.\d{1,2})?|E\d{3}(?:\.\d)?)\z/
+      ICD9_CM_SYSTEM = "http://hl7.org/fhir/sid/icd-9-cm"
+
+      def self.icd10_cm_code?(text)
+        Icd10CmSubstanceUseRange::ICD10_CODE.match?(text) && !ICD9_V_CODE.match?(text)
+      end
+      private_class_method :icd10_cm_code?
 
       # The diagnoses recorded on the patient's visits (V POV).
       def self.visit_diagnoses(dfn)

@@ -32,6 +32,7 @@ module Lakeraven
       attribute :patient_dfn, :string
       attribute :code, :string
       attribute :code_system, :string
+      attribute :code_unreadable, :boolean, default: false
       attribute :display, :string
       attribute :clinical_status, :string
       attribute :verification_status, :string
@@ -68,6 +69,7 @@ module Lakeraven
           patient_dfn: patient_dfn,
           code: row[:icd_code],
           code_system: "icd10",
+          code_unreadable: row[:icd_status] == :unreadable,
           display: row[:description],
           clinical_status: RPMS_PROBLEM_STATUS[row[:status].to_s.strip],
           category: "problem-list-item"
@@ -175,13 +177,14 @@ module Lakeraven
       end
 
       def build_code
-        return nil unless code || display
+        return nil unless code || display || code_unreadable
 
         result = {}
         if code
           system_url = CODE_SYSTEM_URLS[code_system] || CODE_SYSTEM_URLS["icd10"]
           result[:coding] = [ { code: code, system: system_url } ]
         end
+        result[:extension] = [ { url: DATA_ABSENT_REASON, valueCode: "unknown" } ] if code_unreadable && code.blank?
         result[:text] = display if display
         result
       end
