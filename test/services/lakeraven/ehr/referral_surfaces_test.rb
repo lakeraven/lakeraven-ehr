@@ -254,7 +254,7 @@ module Lakeraven
       end
 
       test "the CapabilityStatement ServiceRequest entry advertises no SUD path" do
-        assert_empty sud_hits(FHIR::CapabilityStatement::RESOURCES.fetch("ServiceRequest").to_json)
+        assert_empty sud_hits(FHIR::CapabilityStatement::SOURCES.fetch("ServiceRequest").to_json)
 
         register_restricted_backend(capabilities: [ :prc_referrals ])
         assert BackendRegistry.current.provides?(:prc_referrals)

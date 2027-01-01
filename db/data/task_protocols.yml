@@ -1,0 +1,50 @@
+# Guided sterile-preparation task protocols.
+# Tolerances and instructions are illustrative, not clinical policy.
+
+iv_admixture:
+  title: IV admixture
+  steps:
+    - id: hand_hygiene
+      instruction: Confirm hand hygiene is complete
+      modality: confirm
+    - id: scan_drug
+      instruction: Scan the ordered drug container
+      modality: barcode
+      expect: drug_ndc
+    - id: draw_volume
+      instruction: Enter the drawn drug volume
+      modality: numeric_entry
+      expect: drug_volume_ml
+      unit: mL
+      tolerance_percent: 5
+    - id: scan_diluent
+      instruction: Scan the ordered diluent container
+      modality: barcode
+      expect: diluent_ndc
+    - id: label_confirm
+      instruction: Confirm the preparation label
+      modality: confirm
+
+lyophilized_reconstitution:
+  title: Lyophilized reconstitution
+  steps:
+    - id: hand_hygiene
+      instruction: Confirm hand hygiene is complete
+      modality: confirm
+    - id: scan_vial
+      instruction: Scan the ordered vial
+      modality: barcode
+      expect: vial_ndc
+    - id: scan_diluent
+      instruction: Scan the ordered diluent container
+      modality: barcode
+      expect: diluent_ndc
+    - id: add_diluent_volume
+      instruction: Enter the diluent volume added
+      modality: numeric_entry
+      expect: diluent_volume_ml
+      unit: mL
+      tolerance_percent: 5
+    - id: label_confirm
+      instruction: Confirm the product label
+      modality: confirm

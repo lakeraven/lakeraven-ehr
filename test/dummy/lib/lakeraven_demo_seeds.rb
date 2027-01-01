@@ -181,6 +181,16 @@ module LakeravenDemoSeeds
       appointment_on: Date.new(2026, 2, 1),
       visit: { datetime: Time.new(2026, 1, 15, 9, 0, 0), visit_ien: 1, provider_ien: 101, provider: "MARTINEZ,SARAH" })
 
+    # The medication profile (BEHORXFN GETRXS) is where RPMS holds an RxNorm code:
+    # Metformin has one (so its MedicationRequest references Medication/1-2R-O),
+    # Lisinopril has none (so its MedicationRequest keeps the inline concept).
+    rpms.answer(RpmsRpc::Medication, :profile, 1, with: [
+      { order_id: "2R;O", type: "OP", name: "Metformin 500mg", status: "ACTIVE", rxnorm: "861007", ndc: nil,
+        instructions: [], comments: [] },
+      { order_id: "1R;O", type: "OP", name: "Lisinopril 10mg", status: "ACTIVE", rxnorm: nil, ndc: nil,
+        instructions: [], comments: [] }
+    ])
+
     # Procedures (V CPT). V CPT carries no status.
     rpms.answer(RpmsRpc::Procedure, :for_patient, 1,
       with: [ { ien: "1", visit_ien: "1", date: Date.new(2026, 1, 15), cpt_code: "80053", name: "Comprehensive metabolic panel" } ])

@@ -34,6 +34,10 @@
       <% end %>
 
       <div class="patient-banner__actions">
+        <% if banner.chart_link_dfn && banner.demographics %>
+          <%= link_to "Back to chart", patient_chart_path(banner.chart_link_dfn) %>
+        <% end %>
+
         <%# Another patient can be found without closing this chart (S-CHT-01.9). %>
         <% if patient_search_allowed? %>
           <%= link_to "Switch patient",

@@ -218,6 +218,8 @@ module Lakeraven
         "lakeraven/ehr/practitioners#index",  # Directory data
         "lakeraven/ehr/practitioners#show",   # Directory data
         "lakeraven/ehr/organizations#show",   # Directory data
+        "lakeraven/ehr/practitioner_roles#index", # Directory data
+        "lakeraven/ehr/practitioner_roles#show",  # Directory data
         "lakeraven/ehr/locations#index",      # Directory data
         "lakeraven/ehr/locations#show",       # Directory data
         "lakeraven/ehr/value_sets#index",     # Terminology
@@ -226,6 +228,7 @@ module Lakeraven
         "lakeraven/ehr/diagnosis_searches#show",    # Terminology: SNOMED CT concepts from RPMS's BSTS, no patient
         "lakeraven/ehr/diagnosis_searches#concept", # Terminology: one concept's detail, no patient
         "lakeraven/ehr/immunization_forecasts#show", # Vaccine names due from RPMS's forecast, or its reason; no Part 2 content; revisit with Part 2 (#494)
+        "lakeraven/ehr/health_summaries#show", # A patient's RPMS health summary as HTML (#1339): RPMS report text carries no Part 2 security label for the seam to act on (labels on ingest are #908); revisit with Part 2 (#494)
         "lakeraven/ehr/measures#index",       # Measure definitions
         "lakeraven/ehr/measures#import"       # Measure definitions
       ].freeze
@@ -236,6 +239,7 @@ module Lakeraven
         "lakeraven/ehr/charts#show",
         "lakeraven/ehr/screenings#index",
         "lakeraven/ehr/screenings#show",
+        "lakeraven/ehr/lab_results#index", # Released lab results (#1337): can hold Part 2 content (a drug screen), shown only from Observations passed through filter_fhir_for_egress
         "lakeraven/ehr/allergy_intolerances#index",
         "lakeraven/ehr/conditions#index",
         "lakeraven/ehr/medication_requests#index",
@@ -244,13 +248,19 @@ module Lakeraven
         "lakeraven/ehr/service_requests#index",
         "lakeraven/ehr/immunizations#index",
         "lakeraven/ehr/procedures#index",
+        "lakeraven/ehr/goals#index",
+        "lakeraven/ehr/specimens#index",
         "lakeraven/ehr/allergy_intolerances#show",
         "lakeraven/ehr/conditions#show",
         "lakeraven/ehr/medication_requests#show",
+        "lakeraven/ehr/medications#show",
         "lakeraven/ehr/observations#show",
         "lakeraven/ehr/service_requests#show",
         "lakeraven/ehr/immunizations#show",
         "lakeraven/ehr/procedures#show",
+        "lakeraven/ehr/goals#show",
+        "lakeraven/ehr/specimens#show",
+        "lakeraven/ehr/related_people#show",
         "lakeraven/ehr/encounters#show",
         "lakeraven/ehr/coverage_eligibility_requests#create",
         "lakeraven/ehr/measure_reports#index",
@@ -578,6 +588,7 @@ module Lakeraven
         { path: "/lakeraven-ehr/ServiceRequest", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/Immunization", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/Procedure", method: :get, params: { patient: "1" } },
+        { path: "/lakeraven-ehr/Goal", method: :get, params: { patient: "1" } },
         { path: "/lakeraven-ehr/AllergyIntolerance/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Allergy, :assessment, 1,
             with: { assessed: true, nka: false,
@@ -591,6 +602,14 @@ module Lakeraven
             with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE",
                       stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
         } },
+        { path: "/lakeraven-ehr/Medication/1-7R-O", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::Medication, :active_for_patient, "1",
+            with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE",
+                      stop_date: Date.new(2027, 12, 31), instructions: [], comments: [] } ])
+          RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1",
+            with: [ { order_id: "7R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", rxnorm: "861007",
+                      ndc: nil, instructions: [], comments: [] } ])
+        } },
         { path: "/lakeraven-ehr/Observation/1-8", method: :get },
         { path: "/lakeraven-ehr/ServiceRequest/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "7", status: "A", purpose: "Cardiology" } ])
@@ -598,8 +617,19 @@ module Lakeraven
         { path: "/lakeraven-ehr/Immunization/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Immunization, :for_patient, 1, with: [ { ien: "7", vaccine_display: "Influenza" } ])
         } },
+        { path: "/lakeraven-ehr/Specimen", method: :get, params: { patient: "1" }, setup: -> { answer_specimen } },
+        { name: "Specimen show", dynamic_path: -> { "/lakeraven-ehr/Specimen/1-#{specimen_fixture.to_fhir_specimen(1)[:id]}" },
+          method: :get, setup: -> { answer_specimen } },
         { path: "/lakeraven-ehr/Procedure/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1, with: [ { ien: "7", name: "Office visit" } ])
+        } },
+        { path: "/lakeraven-ehr/Goal/1-7", method: :get, setup: -> {
+          RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+            with: [ { ien: 7, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
+        } },
+        { path: "/lakeraven-ehr/RelatedPerson/1-emergency-contact", method: :get, setup: -> {
+          RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+            with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
         } },
         { path: "/lakeraven-ehr/Encounter/1-7", method: :get, setup: -> {
           RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
@@ -656,6 +686,51 @@ module Lakeraven
               safety_acknowledged_at: Time.utc(2026, 3, 1),
               safety_acknowledged_by: "99999"
             )
+          }
+        },
+        # Released lab results (#1337). The HTML page renders only the
+        # Observations that come back from the filter; html_marker is the
+        # test name its one released result is shown under.
+        { path: "/lakeraven-ehr/patients/1/labs", method: :get, session_auth: true, html_marker: "GLUCOSE",
+          setup: -> {
+            scopes = "user/Patient.read user/Observation.read"
+            app = Doorkeeper::Application.find_or_create_by!(name: Lakeraven::EHR::SmartAuthentication::BROWSER_SSO_APP_NAME) do |a|
+              a.redirect_uri = "https://example.test/callback"
+              a.scopes = scopes
+              a.confidential = true
+            end
+
+            token = Doorkeeper::AccessToken.create!(
+              application: app,
+              scopes: scopes,
+              resource_owner_id: "99999",
+              expires_in: 3600
+            )
+            token.update_column(:browser_session, true) if token.has_attribute?(:browser_session)
+
+            post "/lakeraven-ehr/test_session", params: {
+              duz: "99999", user_type: "provider",
+              smart_token: token.plaintext_token || token.token
+            }
+
+            # The patient-context POST needs a real CSRF token, as for screenings.
+            @forgery_was = ActionController::Base.allow_forgery_protection if @forgery_was.nil?
+            ActionController::Base.allow_forgery_protection = true
+            get "/lakeraven-ehr/login"
+            csrf_token = css_select("meta[name=csrf-token]").first&.[]("content")
+
+            post "/lakeraven-ehr/patients/1/context", params: { authenticity_token: csrf_token }
+
+            # One released chemistry specimen, collected inside the page's
+            # default last-90-days window (relative to the real today).
+            collected = (Date.today - 10).to_time.change(hour: 8)
+            RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [
+              { area: "CH", collected_at: collected, specimen_ien: 72, specimen: "SERUM", accession: "CH 1 1",
+                provider: "PROVIDER,TEST",
+                tests: [ { test_ien: 175, name: "GLUCOSE", value: "182", flag: "H", units: "mg/dL", range: "70-110", loinc: "2345-7" } ],
+                text: [ "Report Released Date/Time: #{collected.strftime('%m/%d/%Y')}" ],
+                released_at: collected + 6.hours, status: :final }
+            ])
           }
         },
         { name: "screenings show", dynamic_path: -> { "/lakeraven-ehr/patients/1/screenings/#{(Lakeraven::EHR::ScreeningResponse.last&.id || 1)}" }, method: :get, session_auth: true,
@@ -862,9 +937,11 @@ module Lakeraven
           }
 
           if is_html
+            # What the row's seeded data shows on the page (screenings: "Mild").
+            marker = endpoint[:html_marker] || "Mild"
             call_proc.call
             assert_response :success
-            assert_includes response.body, "Mild", "Expected seeded data (mild) to appear before filtering"
+            assert_includes response.body, marker, "Expected seeded data (#{marker}) to appear before filtering"
 
             calls = 0
             stub_egress_filter(->(payload) {
@@ -876,7 +953,7 @@ module Lakeraven
 
             assert_response :success, "Expected successful response but got #{response.status}. Body: #{response.body}"
             assert_operator calls, :>=, 1, "HTML endpoint must invoke Part2EgressFilter"
-            refute_includes response.body, "Mild", "Expected clinical content to be removed when filter returns empty bundle"
+            refute_includes response.body, marker, "Expected clinical content to be removed when filter returns empty bundle"
           else
             marker = { "resourceType" => "Basic", "id" => "FILTER-MARKER" }
             marker_ndjson = "{\"resourceType\":\"Basic\",\"id\":\"FILTER-MARKER\"}\n"
@@ -1066,6 +1143,17 @@ module Lakeraven
       end
 
       private
+
+      def specimen_fixture
+        LabSpecimen.new(collected_at: Time.new(2026, 11, 2, 8, 0), released_at: Time.new(2026, 11, 2, 14, 0),
+                        specimen: "BLOOD", accession: "CH 1201 4", area: "CH", results: [])
+      end
+
+      def answer_specimen
+        row = { area: "CH", collected_at: Time.new(2026, 11, 2, 8, 0), specimen: "BLOOD", accession: "CH 1201 4",
+                tests: [], text: [], released_at: Time.new(2026, 11, 2, 14, 0), status: :final }
+        RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [ row ])
+      end
 
       # session_auth rows (screenings) authenticate through the browser session
       # their setup opens; the class's system bearer token would replace it.

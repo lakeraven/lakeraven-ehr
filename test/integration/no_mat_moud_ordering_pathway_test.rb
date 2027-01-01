@@ -85,7 +85,7 @@ class NoMatMoudOrderingPathwayTest < ActionDispatch::IntegrationTest
     end
 
     ORDER_TYPES.each do |type|
-      declared = Array(statement::RESOURCES.dig(type, :interactions)) | Array(served[type])
+      declared = Array(Lakeraven::EHR::FHIR::RoutedCapabilities.call.dig(type, :interactions)) | Array(served[type])
       assert_empty declared & WRITE_INTERACTIONS, "#{type} must stay read-only"
     end
   end

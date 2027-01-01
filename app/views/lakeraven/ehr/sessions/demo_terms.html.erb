@@ -1,13 +1,16 @@
 <% page_title "Before you sign in" %>
 
-<%# The public demo's terms, shown in place of the sign-in form until the visitor accepts them (#952).
+<% config = Lakeraven::EHR.configuration
+   intro = { "public" => "This is a public demonstration.",
+             "reviewer" => "This is a private reviewer instance." }.fetch(config.demo_terms_kind, "This is a demonstration instance.") %>
+<%# The demo's terms, shown in place of the sign-in form until the visitor accepts them (#952).
     A plain page and a form, so it works with no JavaScript and reads in order.
-    Keep it consistent with the full terms at Configuration#demo_terms_url. %>
+    Wording and links are per-deployment settings (#1306). %>
 <div class="mx-auto mt-8 max-w-xl">
   <div class="card">
     <h1>Before you sign in</h1>
     <p>
-      This is a public demonstration.
+      <%= intro %>
       Please read these terms; signing in means you agree to them.
     </p>
 
@@ -22,22 +25,30 @@
       <li>
         <strong>Never enter real patient information.</strong>
         That includes your own, a family member's, or anyone else's.
-        Anyone can sign in with the published sign-in pairs, so others can see and change what you enter.
+        <% if config.demo_terms_kind == "public" %>
+          Anyone can sign in with the published sign-in pairs, so others can see and change what you enter.
+        <% else %>
+          Others who use it can see and change what you enter.
+        <% end %>
       </li>
       <li>
         <strong>No promise of uptime or of keeping data.</strong>
         It may be slow, down, or changed without notice.
         It is reset from time to time, and anything entered is erased.
       </li>
-      <li>
-        <strong>Feedback goes in GitHub issues.</strong>
-        <a href="<%= Lakeraven::EHR.configuration.demo_feedback_url %>">Open an issue</a>, and leave out anything about a real person.
-      </li>
+      <% if config.demo_feedback_url %>
+        <li>
+          <strong>Feedback is welcome.</strong>
+          <a href="<%= config.demo_feedback_url %>">Send feedback</a>, and leave out anything about a real person.
+        </li>
+      <% end %>
     </ul>
 
-    <p class="mt-4">
-      <a href="<%= Lakeraven::EHR.configuration.demo_terms_url %>">Read the full terms of use</a>.
-    </p>
+    <% if config.demo_terms_url %>
+      <p class="mt-4">
+        <a href="<%= config.demo_terms_url %>">Read the full terms of use</a>.
+      </p>
+    <% end %>
 
     <%= form_with url: accept_demo_terms_path,
           method: :post,
