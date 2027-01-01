@@ -20,7 +20,7 @@ module Lakeraven
         # not read — there is no one to attach it to.
         return PatientBanner.closed unless PatientBanner.identifiable?(patient)
 
-        PatientBanner.for_patient(patient, allergies: allergy_status(patient), show_clear: true)
+        PatientBanner.for_patient(patient, allergies: allergy_status(patient), show_clear: true, open_dfn: @dfn)
       end
 
       private
@@ -58,7 +58,7 @@ module Lakeraven
       end
 
       def allergy_status(patient)
-        return AllergyListStatus.not_loaded unless @can_read.call("AllergyIntolerance")
+        return AllergyListStatus.withheld unless @can_read.call("AllergyIntolerance")
 
         dfn = canonical_allergy_dfn(patient)
         return AllergyListStatus.not_loaded unless dfn

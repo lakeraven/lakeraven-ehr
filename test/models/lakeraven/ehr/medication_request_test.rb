@@ -20,6 +20,36 @@ module Lakeraven
         assert_equal "daily", mr.frequency
       end
 
+      test "to_fhir references a Medication and omits the inline concept when medication_reference is set" do
+        mr = MedicationRequest.new(ien: "1-2R-O", patient_dfn: "1", medication_display: "Metformin 500mg",
+                                   status: "active", intent: "order", medication_reference: "1-2R-O")
+
+        fhir = mr.to_fhir
+
+        assert_equal({ reference: "Medication/1-2R-O", display: "Metformin 500mg" }, fhir[:medicationReference])
+        refute fhir.key?(:medicationCodeableConcept), "a reference replaces the inline concept"
+      end
+
+      test "to_fhir keeps the inline concept when medication_reference is blank" do
+        [ nil, "" ].each do |blank|
+          mr = MedicationRequest.new(ien: "1-1R-O", patient_dfn: "1", medication_display: "Lisinopril 10mg",
+                                     status: "active", intent: "order", medication_reference: blank)
+
+          fhir = mr.to_fhir
+
+          assert_equal({ text: "Lisinopril 10mg" }, fhir[:medicationCodeableConcept])
+          refute fhir.key?(:medicationReference)
+        end
+      end
+
+      test "medication_reference defaults to nil and to_fhir is the inline concept" do
+        mr = MedicationRequest.new(patient_dfn: "1", medication_code: "11289", medication_display: "warfarin")
+
+        assert_nil mr.medication_reference
+        assert_equal "warfarin", mr.to_fhir.dig(:medicationCodeableConcept, :text)
+        refute mr.to_fhir.key?(:medicationReference)
+      end
+
       test "active? for active status" do
         assert MedicationRequest.new(status: "active").active?
       end

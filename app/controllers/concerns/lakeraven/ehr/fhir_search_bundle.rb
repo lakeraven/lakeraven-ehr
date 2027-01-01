@@ -55,7 +55,13 @@ module Lakeraven
       # make.
       INCLUDE_READERS = {
         "Patient" => ->(id) { Patient.find_by_dfn(id)&.to_fhir },
-        "Practitioner" => ->(id) { Practitioner.find_by_ien(id)&.to_fhir }
+        "Practitioner" => ->(id) { Practitioner.find_by_ien(id)&.to_fhir },
+        "Medication" => lambda { |id|
+          dfn = FHIR::PatientScopedId.patient_dfn(id)
+          medications = dfn ? Medication.for_patient(dfn).map(&:to_fhir) : []
+          medications.map { |medication| medication.merge(id: FHIR::PatientScopedId.build(dfn, medication[:id])) }
+                     .find { |medication| medication[:id] == id }
+        }
       }.freeze
 
       private
@@ -259,31 +265,34 @@ module Lakeraven
       # the resource as served, so a match is what the client reads in it. A
       # value is code, system|code, |code (no system) or system| (any code in
       # that system); a comma-separated list matches any of them. Several
-      # parameters combine with AND. An empty or repeated-as-array value is
-      # refused with a 400, like a bad _count.
+      # parameters, and a repeated one, combine with AND. An empty, malformed
+      # or array- or hash-style value is refused with a 400, like a bad _count.
 
-      # [[Token, [[system, code], ...]], ...] for the parameters present.
+      # [[Token, [TokenSearch, ...]], ...] one pair per occurrence present.
       def parse_fhir_token_searches
-        FHIR::SearchCapabilities.token_params_for(fhir_resource_type).filter_map do |name, token|
-          next unless params.key?(name)
+        FHIR::SearchCapabilities.token_params_for(fhir_resource_type).flat_map do |name, token|
+          next [] unless fhir_token_param?(name)
 
-          raw = params[name]
-          values = raw.is_a?(String) ? raw.split(",").map(&:strip) : []
-          if values.empty? || values.any? { |value| value.empty? || value == "|" }
-            return refuse_search_parameter(name, "a token: #{FHIR::SearchCapabilities::TOKEN_FORMS}")
-          end
+          lists = fhir_token_lists(name)
+          return refuse_search_parameter(name, "a token: #{FHIR::SearchCapabilities::TOKEN_FORMS}") if lists.nil?
 
-          [ token, values.map { |value| split_token(value) } ]
+          lists.map { |wanted| [ token, wanted ] }
         end
       end
 
-      # [system, code]: nil where the value does not constrain it, and "" for
-      # the explicit "no system" of |code.
-      def split_token(value)
-        return [ nil, value ] unless value.include?("|")
+      def fhir_token_param?(name)
+        params.key?(name) || raw_query.key?(name) ||
+          raw_query.keys.any? { |key| key.start_with?("#{name}[") }
+      end
 
-        system, code = value.split("|", 2)
-        [ system, code.presence ]
+      # One TokenSearch list per occurrence, or nil when any occurrence is
+      # not a token list (including array- or hash-style params).
+      def fhir_token_lists(name)
+        return nil if raw_query.keys.any? { |key| key.start_with?("#{name}[") }
+        return nil if params.key?(name) && !params[name].is_a?(String) && !raw_query[name].is_a?(Array)
+
+        lists = Array(raw_query[name] || params[name]).map { |value| FHIR::TokenSearch.parse_list(value) }
+        lists unless lists.empty? || lists.any?(&:nil?)
       end
 
       def apply_token_searches(entries)
@@ -297,11 +306,8 @@ module Lakeraven
 
       def token_matches?(resource, token, wanted)
         codings = token.paths.flat_map { |path| dig_fhir(resource, path) }.flat_map { |value| token_codings(value, token) }
-        wanted.any? do |system, code|
-          codings.any? do |(coding_system, coding_code)|
-            (code.nil? || coding_code == code) &&
-              (system.nil? || coding_system.to_s == system)
-          end
+        wanted.any? do |search|
+          codings.any? { |(coding_system, coding_code)| search.matches?(coding_system, coding_code) }
         end
       end
 
@@ -451,14 +457,15 @@ module Lakeraven
       end
 
       # The checks a direct read of the same resource makes: read scope for
-      # its type, and for a Patient the token's own compartment
+      # its type, and for a Patient, or a Medication (whose id names its
+      # patient), the token's own compartment
       # (SmartAuthentication#authorize_patient_context!).
       def may_read_included?(type, id)
         return false unless can_read?(type)
-        return true unless type == "Patient" && patient_context_scope?
+        return true unless %w[Patient Medication].include?(type) && patient_context_scope?
 
         bound = current_token.resource_owner_id.to_s
-        bound.present? && bound == id
+        bound.present? && bound == (type == "Patient" ? id : FHIR::PatientScopedId.patient_dfn(id))
       end
 
       def withheld_include_outcome(withheld)

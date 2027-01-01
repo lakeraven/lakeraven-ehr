@@ -132,7 +132,9 @@ module Lakeraven
       # gives backend clients a named service account (ADR 0011 §6), a request
       # that reaches for RPMS is refused, never served on another user's
       # connection.
-      rescue_from RpmsRpc::NotConfiguredError do
+      rescue_from RpmsRpc::NotConfiguredError, with: :render_no_rpms_identity
+
+      def render_no_rpms_identity
         Rails.logger.warn("[rpms] API request with no RPMS identity: #{controller_path}##{action_name}")
         render_operation_outcome(
           status: :service_unavailable,

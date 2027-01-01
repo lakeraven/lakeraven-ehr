@@ -65,7 +65,7 @@ module Lakeraven
           documentation: "Required without _id: Patient/<id> or <id>. A token bound to a patient may name only that patient."
         )
         TOKEN_FORMS = "A value is code, system|code, |code or system|; comma-separated values match any of them."
-        DATE_FORMS = "A prefix (eq, ne, gt, lt, ge, le, sa, eb) and a date of any precision; " \
+        DATE_FORMS = "A prefix (#{DateSearch::PREFIXES.join(', ')}) and a date of any precision; " \
                      "repeat the parameter for a range. Any other value is refused with a 400 OperationOutcome."
 
         # Sorts and includes: only what the resource the server builds
@@ -94,6 +94,12 @@ module Lakeraven
           "Practitioner" => {
             search: { "name" => Param.new(type: "string", documentation: "Name, as the RPMS person lookup matches it.") },
             sort: { "_id" => ID, "name" => NAME }
+          },
+          "PractitionerRole" => {
+            search: {
+              "practitioner" => Param.new(type: "reference",
+                documentation: "Required: Practitioner/<duz> or <duz>, a positive whole number.")
+            }
           },
           "Location" => {
             search: { "name" => Param.new(type: "string", documentation: "Required: the start of the name, any case.") }
@@ -139,7 +145,9 @@ module Lakeraven
               )
             },
             sort: { "_id" => ID, "status" => STATUS },
-            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT }
+            include: { "MedicationRequest:patient" => SUBJECT, "MedicationRequest:subject" => SUBJECT,
+                        "MedicationRequest:medication" => Include.new(paths: [ %i[medicationReference reference] ],
+                                                                      target: "Medication") }
           },
           "Encounter" => {
             search: {
@@ -160,10 +168,18 @@ module Lakeraven
               "authored" => DateParam.new(documentation: "When it was authored. #{DATE_FORMS}", paths: [ %i[authoredOn] ])
             }
           },
+          "Specimen" => {
+            search: { "_id" => ID_PARAM, "patient" => PATIENT_OR_ID_PARAM }
+          },
           "Procedure" => {
             search: {
               "patient" => PATIENT_PARAM,
               "date" => DateParam.new(documentation: "When it was performed. #{DATE_FORMS}", paths: [ %i[performedDateTime] ])
+            }
+          },
+          "Goal" => {
+            search: {
+              "patient" => PATIENT_PARAM
             }
           },
           "Observation" => {

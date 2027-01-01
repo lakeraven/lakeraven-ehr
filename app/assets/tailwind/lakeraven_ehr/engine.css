@@ -295,7 +295,8 @@
 
 /* Allergies are red unless RPMS says none are recorded: they are what a
    clinician must not miss before writing anything on this chart. An unknown
-   list ("Not loaded") stays red. */
+   list (withheld, or could not be loaded with no names) is amber, never
+   green. */
 @utility patient-banner__allergies {
   @apply flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-red-200 border-l-red-700 bg-red-50 px-4 py-2 text-sm text-red-900;
 
@@ -306,6 +307,10 @@
 
 @utility patient-banner__allergies--none {
   @apply border-emerald-200 border-l-emerald-700 bg-emerald-50 text-emerald-900;
+}
+
+@utility patient-banner__allergies--warning {
+  @apply border-amber-200 border-l-amber-700 bg-amber-50 text-amber-900;
 }
 
 @utility patient-banner__allergies-label {

@@ -142,6 +142,23 @@ module Lakeraven
       def screenings_allowed? = can_read?(ScreeningsController::SCREENING_RESOURCE)
       helper_method :screenings_allowed?
 
+      # The chart links to the patient's health summary for a credential that
+      # may read DocumentReference: the check HealthSummariesController makes
+      # (#1339).
+      # The link needs DocumentReference read and a backend with PCC screens
+      # (the health summary page refuses without either).
+      def health_summary_allowed?
+        BackendRegistry.current.provides?(:pcc_screens) &&
+          can_read?(HealthSummariesController::DOCUMENT_REFERENCE_RESOURCE)
+      end
+      helper_method :health_summary_allowed?
+
+      # The chart links to the patient's released lab results for a
+      # credential that may read Observation: the check LabResultsController
+      # makes (#1337).
+      def lab_results_allowed? = can_read?(LabResultsController::LAB_RESOURCE)
+      helper_method :lab_results_allowed?
+
       # The chart renders in the engine layout, like every other page with a
       # patient open. The layout asks for the banner and for capabilities.
       # The banner is the chart's own (assign_patient_banner), read from the
@@ -763,6 +780,7 @@ module Lakeraven
         assign_chart_from_bundle(bundle)
         assign_patient_banner
         assign_chart_actions
+        @visit_chief_complaints = ChartVisitChiefComplaints.for_chart(@patient.dfn, readable: readable?("Encounter"))
         render :show, layout: "lakeraven/ehr/application"
       end
 
@@ -788,11 +806,15 @@ module Lakeraven
         @patient_banner = PatientBanner.for_chart(@patient, @allergy_list_status)
       end
 
+      # A filter answer that is not a countable bundle is no list at all: nil
+      # names read as not loaded, never as an empty list (no known allergies).
       def chart_allergy_status
-        @allergy_source.to_list_status(@allergies.map(&:display_allergen))
+        names = @allergies.map(&:display_allergen) if @chart_bundle_countable
+        @allergy_source.to_list_status(names)
       end
 
       def assign_chart_from_bundle(bundle)
+        @chart_bundle_countable = countable_bundle?(bundle)
         grouped = resources_by_type(bundle)
         observations = grouped["Observation"]
         @patient = chart_patient(grouped["Patient"]&.first)
@@ -803,6 +825,10 @@ module Lakeraven
         @immunizations = chart_immunizations(grouped["Immunization"])
         @encounters = chart_encounters(grouped["Encounter"])
         @screenings = chart_screenings(observations)
+      end
+
+      def countable_bundle?(bundle)
+        fhir_field(bundle, "resourceType") == "Bundle" && fhir_field(bundle, "entry").is_a?(Array)
       end
 
       def resources_by_type(bundle)

@@ -48,7 +48,11 @@ module Lakeraven
         "2708-6"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-pulse-oximetry",
         "29463-7" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-body-weight",
         "8302-2"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-body-height",
-        "39156-5" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-bmi"
+        "39156-5" => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-bmi",
+        "9843-4"  => "http://hl7.org/fhir/us/core/StructureDefinition/us-core-head-circumference",
+        "59576-9" => "http://hl7.org/fhir/us/core/StructureDefinition/pediatric-bmi-for-age",
+        "77606-2" => "http://hl7.org/fhir/us/core/StructureDefinition/pediatric-weight-for-height",
+        "8289-1"  => "http://hl7.org/fhir/us/core/StructureDefinition/head-occipital-frontal-circumference-percentile"
       }.freeze
 
       # Map ORQQVI VITALS type strings to LOINC codes and UCUM units.
@@ -69,8 +73,22 @@ module Lakeraven
         "POX"   => { code: "2708-6",  display: "Oxygen Saturation",   unit: "%" },
         "WT"    => { code: "29463-7", display: "Body Weight",         unit: "[lb_av]" },
         "HT"    => { code: "8302-2",  display: "Body Height",         unit: "[in_i]" },
-        "BMI"   => { code: "39156-5", display: "BMI",                 unit: "kg/m2" }
+        "BMI"   => { code: "39156-5", display: "BMI",                 unit: "kg/m2" },
+        "HC"    => { code: "9843-4",  display: "Head Occipital-frontal circumference", unit: "[in_i]" },
+        "BMIP"  => { code: "59576-9", display: "BMI Percentile",      unit: "%" },
+        "WLP"   => { code: "77606-2", display: "Weight for Length Percentile", unit: "%" },
+        "HCP"   => { code: "8289-1",  display: "Head Circumference Percentile", unit: "%" }
       }.freeze
+
+      # US Core 6.1.0 pulse oximetry requires both LOINC codes.
+      PULSE_OXIMETRY_CODES = %w[2708-6 59408-5].freeze
+
+      # RPMS's plain text for a UCUM unit. The value is never converted.
+      RPMS_UNIT_UCUM = { "in" => "[in_i]", "cm" => "cm", "lb" => "[lb_av]", "kg" => "kg" }.freeze
+
+      # The kind of quantity each aliased UCUM unit measures. An RPMS alias
+      # becomes its UCUM code only for a type whose mapped unit is the same kind.
+      UNIT_KIND = { "[in_i]" => :length, "cm" => :length, "[lb_av]" => :mass, "kg" => :mass }.freeze
 
       # The unit as a clinician reads it, for each UCUM code the map uses.
       # FHIR keeps the UCUM code; only the chart shows these (#976).
@@ -92,7 +110,6 @@ module Lakeraven
       VITAL_NAMES = {
         "PA" => "Pain",
         "PN" => "Pain",
-        "HC" => "Head Circumference",
         "WC" => "Waist Circumference",
         "AG" => "Abdominal Girth",
         "FH" => "Fundal Height",
@@ -106,9 +123,6 @@ module Lakeraven
         "PF" => "Peak Flow",
         "BPF" => "Best Peak Flow",
         "EGA" => "Estimated Gestational Age",
-        "BMIP" => "BMI Percentile",
-        "HCP" => "Head Circumference Percentile",
-        "WLP" => "Weight for Length Percentile",
         "BFP" => "Body Fat Percentage",
         "MAP" => "Mean Arterial Pressure",
         "RATE" => "O2 Rate",
@@ -197,7 +211,8 @@ module Lakeraven
 
       # Recorded text when the row states it. A blank (or absent) units
       # field is not a unit; the map's UCUM unit is the fallback. The
-      # recorded text is display-only — it never becomes valueQuantity.code.
+      # recorded text is display-only here; quantity_hash decides whether
+      # it also becomes valueQuantity.code.
       def self.stated_vital_unit(hash, mapping)
         recorded = if hash.key?(:units)
           hash[:units]
@@ -279,7 +294,8 @@ module Lakeraven
         result = {}
         if code
           system = resolve_code_system
-          result[:coding] = [ { code: code, system: system }.compact ]
+          codes = code == VITAL_SIGNS_CODES[:oxygen_saturation] ? PULSE_OXIMETRY_CODES : [ code ]
+          result[:coding] = codes.map { |c| { code: c, system: system }.compact }
         end
         result[:text] = display if display
         result
@@ -312,10 +328,11 @@ module Lakeraven
         quantity_hash(number)
       end
 
-      # code and system come from the UCUM map only when the recorded unit
-      # is blank or equals that map unit. Other recorded text is the unit
-      # alone — never a code that disagrees with it ("Celsius" must not
-      # carry [degF]). A blank recorded unit with a map unit takes unit,
+      # code and system come from the UCUM map when the recorded unit is
+      # blank or equals that map unit, or when it is an RPMS alias ("in",
+      # "kg") of the same kind of quantity as the type's mapped unit. Other
+      # recorded text is the unit alone — never a code that disagrees with
+      # it ("Celsius" must not carry [degF]; BP in "in" gets no [in_i]). A blank recorded unit with a map unit takes unit,
       # code, and system from the map. A survey score has no vital mapping;
       # its unit attribute is already the UCUM code ("{score}"), so unit,
       # code, and system are that same text. Omit all three when both the
@@ -323,9 +340,12 @@ module Lakeraven
       def quantity_hash(number)
         recorded = unit.presence
         mapped = mapped_ucum_unit
+        recorded = RPMS_UNIT_UCUM[recorded] if vital_sign? && same_kind_alias?(recorded, mapped)
         fields = { value: number }
 
-        if mapped && (recorded.nil? || recorded == mapped)
+        if recorded && RPMS_UNIT_UCUM.value?(recorded) && UNIT_KIND[recorded] == UNIT_KIND[mapped]
+          fields.merge!(unit: recorded, code: recorded, system: UCUM_SYSTEM)
+        elsif mapped && (recorded.nil? || recorded == mapped)
           fields[:unit] = mapped
           fields[:code] = mapped
           fields[:system] = UCUM_SYSTEM
@@ -338,6 +358,11 @@ module Lakeraven
         end
 
         fields
+      end
+
+      def same_kind_alias?(recorded, mapped)
+        alias_code = RPMS_UNIT_UCUM[recorded]
+        alias_code && UNIT_KIND[alias_code] && UNIT_KIND[alias_code] == UNIT_KIND[mapped]
       end
 
       def mapped_ucum_unit

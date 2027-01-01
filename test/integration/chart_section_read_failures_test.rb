@@ -1033,7 +1033,8 @@ class NonChartBannerAllergySignInAgainTest < ActionDispatch::IntegrationTest
         banner = assert_patient_banner!
         assert_includes banner.text, "Alice Anderson", "the banner still names the patient"
         refute_match(/could not be shown/i, banner.text, "the banner must not fall to the closed state")
-        assert_allergies_state!("not-loaded", text_fragment: "Not loaded")
+        assert_allergies_state!("not-loaded", text_fragment: "Allergies could not be loaded")
+        assert_allergies_could_not_be_loaded!
         refute_includes response.body, "None recorded"
         refute_includes response.body, "No Known Allergies"
         refute_includes response.body, MARKER, "the exception message must not reach the page"

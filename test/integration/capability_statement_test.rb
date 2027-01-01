@@ -39,7 +39,8 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_equal %w[3], JSON.parse(response.body)["entry"].map { |e| e.dig("resource", "id") }
       assert_refused("Patient", birthdate: "yesterday")
       assert_refused("Patient", birthdate: "1990-13-01")
-      assert_refused("Patient", birthdate: "ap1990")
+      assert_equal %w[3], search_ids("Patient", birthdate: "ap1990")
+      assert_refused("Patient", birthdate: "zz1990")
     },
     %w[Patient gender] => lambda {
       assert_equal %w[2], search_ids("Patient", gender: "male")
@@ -51,6 +52,13 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       ids = search_ids("Practitioner", name: "CHEN")
       assert_includes ids, "102"
       refute_includes ids, "101"
+    },
+    %w[PractitionerRole practitioner] => lambda {
+      assert_equal %w[101-1 101-2], search_ids("PractitionerRole", practitioner: "Practitioner/101")
+      assert_equal %w[101-1 101-2], search_ids("PractitionerRole", practitioner: "101")
+      assert_empty search_ids("PractitionerRole", practitioner: "102")
+      assert_refused("PractitionerRole", {})
+      assert_refused("PractitionerRole", practitioner: "abc")
     },
     %w[Observation category] => lambda {
       refute_empty search_ids("Observation", patient: "1", category: "vital-signs")
@@ -156,6 +164,12 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
       assert_equal %w[1-11], search_ids("ServiceRequest", _id: "1-11")
       assert_empty search_ids("ServiceRequest", _id: "1-12")
     },
+    %w[Specimen _id] => lambda {
+      PATIENT_SEEDS.fetch("Specimen").call
+      id = search_ids("Specimen", patient: "1").first
+      assert_equal [ id ], search_ids("Specimen", _id: id)
+      assert_empty search_ids("Specimen", _id: "1-no-such-record")
+    },
     %w[ServiceRequest category] => lambda {
       RpmsStandIn.answer(RpmsRpc::Referral, :for_patient, 1, with: [ { ien: "11", status: "A", purpose: "Cardiology" } ])
       assert_equal %w[1-11], search_ids("ServiceRequest", patient: "1", category: "http://snomed.info/sct|3457005")
@@ -220,11 +234,26 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
           instructions: [], comments: [] }
       ])
     },
+    "Goal" => -> {
+      RpmsStandIn.answer(RpmsRpc::PatientGoal, :for_patient, 1,
+        with: [ { ien: 5, setting: "GOAL SET", status: "A", name: "Walk 30 minutes a day" } ])
+    },
     "Procedure" => -> {
       RpmsStandIn.answer(RpmsRpc::Procedure, :for_patient, 1,
         with: [ { ien: "7001", name: "Office visit", date: Date.new(2026, 3, 10), provider: "MARTINEZ,SARAH" } ])
+    },
+    # RpmsRpc::Lab.results as LabGateway.released_results reads it (#1024).
+    "Specimen" => -> {
+      RpmsStandIn.answer(RpmsRpc::Lab, :results, 1, with: [
+        { area: "CH", collected_at: Time.new(2026, 11, 2, 8, 0), specimen_ien: 72, specimen: "BLOOD", accession: "CH 1201 4",
+          provider: "PROVIDER,TEST", tests: [], text: [], released_at: Time.new(2026, 11, 2, 14, 0), status: :final }
+      ])
     }
   }.freeze
+
+  PRACTITIONER_ROLES = { duz: 101, name: "MARTINEZ,SARAH", provider_class: "PHYSICIAN", service_section: "MEDICINE",
+                         divisions: [ { ien: 1, name: "Example Health Center" }, { ien: 2, name: "Sample Valley Clinic" } ],
+                         user_classes: [] }.freeze
 
   READ_SEEDS = PATIENT_SEEDS.merge(
     "AllergyIntolerance" => -> {
@@ -241,11 +270,17 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     "Encounter" => -> {
       RpmsStandIn.answer(RpmsRpc::Encounter, :visits, 1,
         with: [ { location: "Clinic", category: "AMBULATORY", visit_ien: 11, location_ien: 1, service_category: "A" } ])
+    },
+    "RelatedPerson" => -> {
+      RpmsStandIn.answer(Lakeraven::EHR::PatientProfileGateway, :contacts, 1,
+        with: { emergency: { name: "TESTCONTACT,ALEX" }, next_of_kin: {} })
     }
   ).freeze
 
   setup do
     setup_smart_auth(scopes: "system/*.*")
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 101, with: PRACTITIONER_ROLES)
+    RpmsStandIn.answer(RpmsRpc::Practitioner, :roles, 102, with: nil)
     # The engine ships no ValueSets: a host contributes them as JSON files.
     @valueset_dir = Dir.mktmpdir
     File.write(File.join(@valueset_dir, "capability-probe.json"),
@@ -288,6 +323,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
     assert_equal routed.keys.sort, declared_resources.keys.sort
   end
 
+  test "Goal is declared with read, search-type, patient and the US Core profile" do
+    get METADATA
+
+    goal = declared_resources.fetch("Goal")
+    assert_equal %w[read search-type], goal["interaction"].map { |i| i["code"] }.sort
+    assert_includes goal["searchParam"].map { |param| param["name"] }, "patient"
+    assert_equal [ "http://hl7.org/fhir/us/core/StructureDefinition/us-core-goal" ], goal["supportedProfile"]
+  end
+
   test "the declared interactions are the routed ones" do
     get METADATA
 
@@ -300,6 +344,33 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
       assert_equal expected.sort, declared.sort, "#{type} interactions"
     end
+  end
+
+  test "no engine route under a FHIR type has a shape this file cannot classify" do
+    offenders = Lakeraven::EHR::Engine.routes.routes.filter_map do |route|
+      segments = route.path.spec.to_s.delete_suffix("(.:format)").split("/").reject(&:empty?)
+      next unless segments.first&.match?(/\A[A-Z]/)
+      next unless route_kind(route.verb, segments.drop(1)).nil?
+
+      "#{route.verb} #{route.path.spec.to_s.delete_suffix('(.:format)')}"
+    end
+
+    assert_empty offenders, "FHIR routes the capability check cannot classify: #{offenders.join(', ')}"
+  end
+
+  test "Medication is declared with the read interaction only, and the US Core profile" do
+    get METADATA
+
+    medication = declared_resources["Medication"]
+    assert medication, "Medication must be declared"
+    assert_equal %w[read], medication["interaction"].map { |i| i["code"] }
+    assert_includes Array(medication["supportedProfile"]),
+                    "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication"
+    assert_includes Lakeraven::EHR::FHIR::CapabilityStatement::US_CORE_PROFILES.fetch("Medication").then { |v| Array(v) },
+                    "http://hl7.org/fhir/us/core/StructureDefinition/us-core-medication"
+    refute medication.key?("searchParam"), "Medication has no search, so no search parameters"
+    assert Lakeraven::EHR::FHIR::CapabilityStatement::SOURCES["Medication"].present?, "Medication needs a SOURCES entry"
+    assert medication["documentation"].present?, "Medication states where its data comes from"
   end
 
   test "the declared operations are the routed ones" do
@@ -444,13 +515,15 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
 
   def patient_compartment_types
     %w[AllergyIntolerance Condition MedicationRequest Observation Encounter ServiceRequest Immunization
-       Procedure]
+       Procedure Goal Specimen]
   end
 
   def search_params_for(type, resource)
     required = Array(resource["searchParam"]).any? do |param|
       param["name"] == "patient" && param["documentation"].start_with?("Required")
     end
+    return { practitioner: "101" } if type == "PractitionerRole"
+
     required ? { patient: "1" } : {}
   end
 
@@ -490,18 +563,34 @@ class CapabilityStatementTest < ActionDispatch::IntegrationTest
   def read_probe_id(type)
     case type
     when "Practitioner" then "101"
+    when "PractitionerRole" then "101-1"
     when "AuditEvent"
       Lakeraven::EHR::AuditEvent.create!(event_type: "rest", action: "R", outcome: "0",
                                          entity_type: "Patient", entity_identifier: "1").id
     when "ValueSet" then "capability-probe"
     when "Patient", "Organization", "Location" then "1"
+    when "Medication" then medication_read_probe_id
     else patient_scoped_read_probe_id(type)
     end
+  end
+
+  # Medication has no search: the id a read takes is the one a MedicationRequest
+  # references (#1023).
+  def medication_read_probe_id
+    READ_SEEDS["MedicationRequest"].call
+    RpmsStandIn.answer(RpmsRpc::Medication, :profile, 1, with: [
+      { order_id: "11R;O", type: "OP", name: "METFORMIN 500MG TAB", status: "ACTIVE", rxnorm: "861007",
+        instructions: [], comments: [] }
+    ])
+    search_resources("MedicationRequest", patient: "1")
+      .filter_map { |r| r.dig("medicationReference", "reference") }.first.to_s.delete_prefix("Medication/")
   end
 
   # A search hands back the id a read takes (FHIR::PatientScopedId).
   def patient_scoped_read_probe_id(type)
     READ_SEEDS[type]&.call
+    return "1-emergency-contact" if type == "RelatedPerson" # read by id only, no search
+
     search_ids(type, patient: "1").first
   end
 
