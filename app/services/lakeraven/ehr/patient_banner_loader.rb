@@ -20,7 +20,7 @@ module Lakeraven
         # not read — there is no one to attach it to.
         return PatientBanner.closed unless PatientBanner.identifiable?(patient)
 
-        PatientBanner.for_patient(patient, allergies: allergy_status(patient), show_clear: true)
+        PatientBanner.for_patient(patient, allergies: allergy_status(patient), show_clear: true, open_dfn: @dfn)
       end
 
       private

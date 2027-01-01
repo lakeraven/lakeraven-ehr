@@ -52,13 +52,93 @@ module Lakeraven
         get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
 
         assert_response :ok
-        JSON.parse(response.body)["entry"].each do |entry|
+        entries = JSON.parse(response.body)["entry"]
+        uncoded = entries.reject { |entry| entry.dig("resource", "medicationReference") }
+        refute_empty uncoded, "expected an order without a Medication record"
+        uncoded.each do |entry|
           concept = entry.dig("resource", "medicationCodeableConcept")
           assert concept.is_a?(Hash), "expected medicationCodeableConcept on the FHIR resource"
           assert concept["text"].present?
           assert_nil concept["coding"],
                      "RxNorm coding must be absent when the gateway row has no medication code"
         end
+        entries.each do |entry|
+          resource = entry["resource"]
+          refute resource.key?("medicationReference") && resource.key?("medicationCodeableConcept"),
+                 "#{resource['id']} carries both medicationReference and medicationCodeableConcept"
+        end
+      end
+
+      test "an order with an RxNorm-coded Medication references it and has no inline concept" do
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+
+        assert_response :ok
+        metformin = JSON.parse(response.body)["entry"].map { |e| e["resource"] }.find { |r| r["id"] == "1-2R-O" }
+        assert metformin, "expected the seeded Metformin order"
+
+        assert_equal "Medication/1-2R-O", metformin.dig("medicationReference", "reference")
+        assert_equal "Metformin 500mg", metformin.dig("medicationReference", "display")
+        refute metformin.key?("medicationCodeableConcept")
+      end
+
+      test "an order whose drug has no RxNorm code keeps the inline concept and no reference" do
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+
+        lisinopril = JSON.parse(response.body)["entry"].map { |e| e["resource"] }.find { |r| r["id"] == "1-1R-O" }
+        assert lisinopril, "expected the seeded Lisinopril order"
+
+        assert_equal "Lisinopril 10mg", lisinopril.dig("medicationCodeableConcept", "text")
+        refute lisinopril.key?("medicationReference")
+      end
+
+      test "the reference resolves to a Medication carrying the RxNorm code" do
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+        reference = JSON.parse(response.body)["entry"].filter_map { |e| e.dig("resource", "medicationReference", "reference") }.first
+        assert reference, "expected a medicationReference"
+
+        get "/lakeraven-ehr/#{reference}", headers: @headers
+
+        assert_response :ok
+        medication = JSON.parse(response.body)
+        assert_equal "Medication", medication["resourceType"]
+        assert_equal reference.delete_prefix("Medication/"), medication["id"]
+        assert_equal "861007", medication.dig("code", "coding", 0, "code")
+        assert_equal "http://www.nlm.nih.gov/research/umls/rxnorm", medication.dig("code", "coding", 0, "system")
+        assert_equal "Metformin 500mg", medication.dig("code", "text")
+      end
+
+      test "a profile row for an order the active list does not have changes no MedicationRequest" do
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+        before = JSON.parse(response.body)["entry"].map { |e| e["resource"] }
+
+        RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1", with: [
+          { order_id: "2R;O", type: "OP", name: "Metformin 500mg", status: "ACTIVE", rxnorm: "861007", instructions: [], comments: [] },
+          { order_id: "77R;O", type: "OP", name: "Aspirin 81mg", status: "ACTIVE", rxnorm: "243670", instructions: [], comments: [] }
+        ])
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+
+        assert_equal before, JSON.parse(response.body)["entry"].map { |e| e["resource"] }
+        refute_includes JSON.parse(response.body)["entry"].map { |e| e.dig("resource", "id") }, "1-77R-O"
+      end
+
+      test "a profile row whose RxNorm is not digits gives an inline concept and no readable Medication" do
+        RpmsStandIn.answer(RpmsRpc::Medication, :profile, "1", with: [
+          { order_id: "2R;O", type: "OP", name: "Metformin 500mg", status: "ACTIVE", rxnorm: "N/A", instructions: [], comments: [] },
+          { order_id: "1R;O", type: "OP", name: "Lisinopril 10mg", status: "ACTIVE", rxnorm: "123abc", instructions: [], comments: [] }
+        ])
+
+        get "/lakeraven-ehr/MedicationRequest", params: { patient: "1" }, headers: @headers
+
+        assert_response :ok
+        resources = JSON.parse(response.body)["entry"].map { |e| e["resource"] }
+        refute_empty resources
+        resources.each do |resource|
+          refute resource.key?("medicationReference"), "#{resource['id']} must stay inline"
+          assert resource.dig("medicationCodeableConcept", "text").present?
+        end
+
+        get "/lakeraven-ehr/Medication/1-2R-O", headers: @headers
+        assert_response :not_found
       end
 
       DATA_ABSENT_REASON_URL = "http://hl7.org/fhir/StructureDefinition/data-absent-reason"

@@ -55,9 +55,9 @@ module Lakeraven
       # grant is emitted as its own scope, below, so it is not folded into
       # this read string.
       CHART_READ_TYPES = %w[
-        Patient Practitioner Organization Location Encounter
+        Patient Practitioner PractitionerRole Organization Location Encounter
         Observation Condition AllergyIntolerance MedicationRequest Medication
-        Procedure Immunization DiagnosticReport CarePlan Provenance
+        Procedure Immunization DiagnosticReport CarePlan Provenance Goal Specimen
       ].freeze
 
       # In-clinic consent (#793). The chart option may read a signed consent

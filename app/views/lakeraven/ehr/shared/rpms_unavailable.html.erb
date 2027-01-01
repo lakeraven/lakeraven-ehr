@@ -7,6 +7,9 @@
   class="alert alert--error"
   role="alert"
 >
+  <% if @rpms_lead %>
+    <p><%= @rpms_lead %></p>
+  <% end %>
   <% if @rpms_refusal %>
     <p>
       RPMS refused this request: <%= @rpms_refusal %>

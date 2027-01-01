@@ -251,13 +251,17 @@ class FhirSearchPagingTest < ActionDispatch::IntegrationTest
 
   FHIR_SEARCH_PATHS.each do |path|
     test "#{path} pages: a Bundle with self link, and a bad _count is a 400" do
-      search = path.end_with?("/Location") ? { name: "CLINIC" } : { patient: "1" }
+      search =
+        if path.end_with?("/Location") then { name: "CLINIC" }
+        elsif path.end_with?("/PractitionerRole") then { practitioner: "101" }
+        else { patient: "1" }
+        end
       get path, params: search, headers: @headers
       assert_response :ok
       assert_equal "Bundle", bundle["resourceType"]
       assert_equal "20", query_of(link("self"))["_count"]
 
-      get path, params: { patient: "1", _count: "abc" }, headers: @headers
+      get path, params: search.merge(_count: "abc"), headers: @headers
       assert_response :bad_request
       assert_equal "OperationOutcome", bundle["resourceType"]
     end
