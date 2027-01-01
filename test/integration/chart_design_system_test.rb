@@ -85,7 +85,7 @@ class ChartDesignSystemTest < ActionDispatch::IntegrationTest
 
       actions = "#patient-banner .patient-banner__allergy-actions"
       assert_select "#{actions} a.button-secondary", text: "Record an allergy"
-      assert_select "#{actions} button.button-secondary", text: "No known allergies"
+      assert_select "#{actions} button.button-secondary", text: "Record no known allergies"
     end
   end
 end

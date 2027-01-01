@@ -72,8 +72,14 @@ module Lakeraven
           filtered_names: filtered_names,
           verified_absence: verified_absence?,
           dropped_count: dropped_count,
-          conflict: @conflict
+          conflict: @conflict,
+          withheld: withheld?
         )
+      end
+
+      # No read scope or an RPMS refusal: the list was kept back, not lost.
+      def withheld?
+        status == :unauthorized || failure&.cause == RpmsReadFailure::REFUSED
       end
 
       # A reply that is not a list is a failed read, not "none recorded".
